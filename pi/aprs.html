@@ -74,6 +74,16 @@ pre.pk .is { color: var(--is); } pre.pk .tx { color: var(--warn); } pre.pk .echo
 #maphint { position: absolute; z-index: 500; left: 50%; transform: translateX(-50%); top: 10px; background: var(--card); border: 1px solid var(--accent); border-radius: 8px; padding: 6px 12px; display: none; }
 .lpop b { font-size: 14px; } .lpop .small { margin-top: 3px; }
 .legend { font-size: 12px; }
+.chk { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 4px 0 6px; font-size: 13px; }
+.chk label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; }
+.chk .h { color: var(--dim); width: 100%; font-size: 12px; margin-top: 4px; }
+#folbar { position: absolute; z-index: 500; left: 50%; transform: translateX(-50%); top: 10px; background: var(--card); border: 1px solid #ff5ec4; border-radius: 8px; padding: 5px 12px; white-space: nowrap; }
+.wptip { font-size: 12px; line-height: 1.35; }
+.lpop button { padding: 3px 8px; font-size: 12px; margin: 2px 2px 0 0; }
+#solobar { display: none; align-items: center; gap: 10px; padding: 6px 12px; border-bottom: 1px solid var(--edge); background: var(--card); }
+body.solo header, body.solo #side, body.solo #msg { display: none; }
+body.solo #solobar { display: flex; }
+body.solo #wrap { grid-template-columns: 1fr; grid-template-rows: 1fr; }
 </style>
 </head>
 <body>
@@ -84,9 +94,10 @@ pre.pk .is { color: var(--is); } pre.pk .tx { color: var(--warn); } pre.pk .echo
   <button id="go" class="primary">Start APRS</button><button id="stop" hidden>Stop APRS</button><button id="beacon">Beacon now</button><button id="setpos" title="Click the map to set your position">📍 My position</button>
   <a href="/" class="small">Radio panel</a>
 </header>
+<div id="solobar"><b id="solocall"></b><span class="small" id="solotxt"></span><span class="spacer"></span><button onclick="window.close()">Close</button></div>
 <div id="msg"></div>
 <div id="wrap">
-  <div style="position:relative"><div id="map" style="position:absolute;inset:0"></div><div id="maphint">Click the map where your station is · <a href="#" id="poscancel">cancel</a></div></div>
+  <div style="position:relative"><div id="map" style="position:absolute;inset:0"></div><div id="folbar" hidden>Following <b id="folcall"></b> <span class="small" id="foltxt"></span> · <a href="#" id="folstop">stop</a></div><div id="maphint">Click the map where your station is · <a href="#" id="poscancel">cancel</a></div></div>
   <div id="side">
     <div class="tabs"><button data-t="st" class="on">Stations</button><button data-t="msgs">Messages<span id="ucount" class="ucount" hidden></span></button><button data-t="pk">Packets</button><button data-t="maps">Maps</button><button data-t="set">Settings</button></div>
     <div class="pane show" id="p-st">
@@ -102,6 +113,22 @@ pre.pk .is { color: var(--is); } pre.pk .tx { color: var(--warn); } pre.pk .echo
     </div>
     <div class="pane" id="p-pk"><div class="small">Heard on the radio · <span style="color:var(--is)">from the internet</span> · <span style="color:var(--warn)">sent by this station</span> · <span style="color:var(--good)">yours, heard back</span></div><pre class="pk" id="pk"></pre></div>
     <div class="pane" id="p-maps">
+      <h3 style="margin:2px 0 4px;font-size:14px">Stations on the map</h3>
+      <div class="chk" id="fchk">
+        <span class="h">Show</span>
+        <label><input type="checkbox" data-f="rf"> heard on the radio</label><label><input type="checkbox" data-f="is"> from the internet</label>
+        <span class="h">Kinds</span>
+        <label><input type="checkbox" data-f="mob"> moving</label><label><input type="checkbox" data-f="fix"> fixed</label><label><input type="checkbox" data-f="wx"> weather</label>
+        <label><input type="checkbox" data-f="dg"> digipeaters, iGates</label><label><input type="checkbox" data-f="obj"> objects</label>
+        <span class="h">Track lines</span>
+        <label><input type="checkbox" data-f="trf"> radio</label><label><input type="checkbox" data-f="tis"> internet</label>
+      </div>
+      <div class="f"><label>Tracks from</label><select id="f-trk"><option value="1">the last hour</option><option value="6">the last 6 hours</option><option value="24">the last day</option><option value="72">the last 3 days</option><option value="-1">all that is kept</option></select></div>
+      <div class="f"><label>Only these</label><input id="f-only" placeholder="e.g. N0CALL-9, KF5*" autocomplete="off" spellcheck="false" style="text-transform:uppercase"></div>
+      <div class="chk"><label><input type="checkbox" id="f-onlyon"> show only the stations in that list</label></div>
+      <div class="f"><label>Forget stations</label><select id="m-keep"></select></div>
+      <p class="small">The filters are kept in this browser and change only the map. Click a station on the map to follow it or open it in its own window.
+        Track points are recorded each time a station moves 75 m; hover over one to see when the station was there.</p>
       <div class="f"><label>Map shown</label><select id="m-layer"><option value="auto">Automatic: online with internet, offline without</option><option value="osm">Online: OpenStreetMap</option></select></div>
       <h3 style="margin:12px 0 4px;font-size:14px">Download maps for use without internet</h3>
       <div class="f"><label>Around</label><select id="m-centre"><option value="me">my position</option><option value="map">the centre of the map now</option></select></div>
@@ -227,19 +254,96 @@ function popup(s) {
   return `<div class="lpop"><b>${esc(s.call)}</b> ${esc(SYMN[s.sym] || "")}${s.obj ? " · object by " + esc(s.by) : ""}${wxHtml(s.wx, s.wx_t ? Math.max(0, Math.round(J.now - s.wx_t)) : null, s.wx_unit)}${s.comment || s.text ? "<div>" + esc(s.comment || s.text) + "</div>" : ""}` +
     `<div class="small">${s.km != null ? dist(s.km) + ", " + s.brg + "° · " : ""}${ago(s.age)} ago · ${src}${s.speed ? " · " + spd(s.speed) : ""}${s.alt_ft != null ? " · " + alt(s.alt_ft) : ""}</div>` +
     (s.sym_bad ? `<div class="small" style="color:var(--warn)">Its symbol is not valid ("${esc(s.sym_bad)}"): the station's radio sends a symbol table APRS doesn't allow.</div>` : "") +
-    `<div style="margin-top:5px"><button onclick="msgTo('${esc(s.obj ? s.by : s.call)}')">Message</button></div></div>`;
+    (SOLO ? "" : `<div style="margin-top:5px"><button data-act="msg" data-c="${esc(s.obj ? s.by : s.call)}">Message</button>` +
+      `<button data-act="fol" data-c="${esc(s.call)}">${FOL === s.call ? "Stop following" : "Follow"}</button><button data-act="pop" data-c="${esc(s.call)}">Pop out</button>` +
+      `<button data-act="only" data-c="${esc(s.call)}" title="Add it to 'Only these' on the Maps tab">${onlyHas(s.call) ? "In my list" : "Add to my list"}</button></div>`) + `</div>`;
 }
 window.msgTo = c => { tab("msgs"); $("to").value = c; selWho = c; drawMsgs(); $("text").focus(); };
+document.addEventListener("click", e => {
+  const b = e.target.closest(".lpop button[data-act]"); if (!b) return; const c = b.dataset.c;
+  if (b.dataset.act === "msg") msgTo(c);
+  if (b.dataset.act === "fol") follow(FOL === c ? null : c);
+  if (b.dataset.act === "pop") window.open("/aprs?solo=" + encodeURIComponent(c), "aprs-" + c.replace(/\W/g, "_"), "width=900,height=650");
+  if (b.dataset.act === "only" && !onlyHas(c)) { $("f-only").value = ($("f-only").value.trim() ? $("f-only").value.trim() + ", " : "") + c; fSave(); msg(c + " added to 'Only these' on the Maps tab"); }
+  map.closePopup();
+});
+// ---- what the map shows (Maps tab; kept in this browser) and the station being followed
+const SOLO = new URLSearchParams(location.search).get("solo");
+const MOB = new Set(["/>", "/j", "/k", "/R", "/a", "/f", "/s", "/v", "/u", "/U", "/X", "/^", "/'", "/b", "/O", "/<", "/p", "/[", "\\>", "\\j", "\\k", "\\v", "\\s", "\\^"]);
+const FDEF = { rf: true, is: true, mob: true, fix: true, wx: true, dg: true, obj: true, trf: true, tis: true, trk: 6, only: "", onlyOn: false };
+let F = (() => { try { return { ...FDEF, ...JSON.parse(store("ynr.mapf") || "{}") }; } catch (e) { return { ...FDEF }; } })();
+function kindOf(s) {
+  const c = s.sym ? s.sym[1] : "";
+  if (s.obj) return "obj"; if (s.wx || c === "_") return "wx"; if (c === "#" || c === "&") return "dg";
+  if ((s.trk_n || 0) > 1 || s.speed > 0 || MOB.has(s.sym)) return "mob"; return "fix";
+}
+const onlyRx = () => F.only.toUpperCase().split(/[\s,;]+/).filter(Boolean).map(w => new RegExp("^" + w.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$"));
+const onlyHas = c => onlyRx().some(r => r.test(c.toUpperCase()));
+function shown(s) {
+  if (SOLO) return s.call === SOLO;
+  if (s.call === FOL) return true;
+  if (F.onlyOn && F.only.trim() && !onlyHas(s.call)) return false;
+  return (s.rf ? F.rf : F.is) && F[kindOf(s)];
+}
+function fDraw() {
+  document.querySelectorAll("#fchk input[data-f]").forEach(el => el.checked = !!F[el.dataset.f]);
+  $("f-trk").value = String(F.trk); if (document.activeElement !== $("f-only")) $("f-only").value = F.only; $("f-onlyon").checked = F.onlyOn;
+}
+function fSave() { F.only = $("f-only").value.toUpperCase(); F.onlyOn = $("f-onlyon").checked; F.trk = +$("f-trk").value; store("ynr.mapf", JSON.stringify(F)); if (J) drawMap(); }
+document.querySelectorAll("#fchk input[data-f]").forEach(el => el.onchange = () => { F[el.dataset.f] = el.checked; fSave(); });
+$("f-trk").onchange = $("f-onlyon").onchange = fSave; $("f-only").oninput = fSave;
+fDraw();
+let FOL = SOLO || null, FT = null, ftLast = null;
+const folLayer = L.layerGroup().addTo(map), cv = L.canvas({ padding: .3 });
+function follow(c) {
+  FOL = c; FT = null; ftLast = null; folLayer.clearLayers(); $("folbar").hidden = !c || !!SOLO; $("folcall").textContent = c || "";
+  if (c && marks[c]) map.setView(marks[c].getLatLng(), Math.max(map.getZoom(), 13));
+  if (J) { drawMap(); }
+}
+$("folstop").onclick = e => { e.preventDefault(); follow(null); };
+async function folFetch(last) {
+  const c = FOL; ftLast = last;
+  try { const r = await fetch("/api/aprs/track?call=" + encodeURIComponent(c), { headers: headers(), cache: "no-store" }); if (c !== FOL) return; FT = r.ok ? await r.json() : null; } catch (e) { return; }
+  drawFol();
+}
+const fmtT = (t, ref) => { const d = new Date(t * 1000), r = ref ? new Date(ref * 1000) : null;
+  const tm = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+  return r && r.toDateString() === d.toDateString() ? tm : d.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + tm; };
+const dur = s => s < 3600 ? Math.max(1, Math.round(s / 60)) + " min" : s < 86400 ? (s / 3600).toFixed(s < 36000 ? 1 : 0) + " h" : (s / 86400).toFixed(1) + " days";
+function mDist(a, b, c, d) { const k = Math.cos((a + c) / 2 * Math.PI / 180); return 111195 * Math.hypot(c - a, (d - b) * k); }
+function wpTip(i) {
+  const tr = FT.track, p = tr[i], near = tr.filter(t => mDist(p[0], p[1], t[0], t[1]) < FT.m).sort((a, b) => a[2] - b[2]);
+  const R = near.map(t => t[3] - t[2] < 60 ? fmtT(t[2]) : fmtT(t[2]) + " – " + fmtT(t[3], t[2]) + " <span class=dim>(" + dur(t[3] - t[2]) + ")</span>");
+  const now = i === tr.length - 1 ? "<div><b>last heard here</b></div>" : "";
+  return `<div class="wptip"><b>${esc(FOL)}</b> · point ${i + 1} of ${tr.length}${near.length > 1 ? " · here " + near.length + " times" : ""}${now}<div>${R.slice(-12).join("<br>")}</div>${R.length > 12 ? "<div class=dim>and " + (R.length - 12) + " earlier</div>" : ""}</div>`;
+}
+function drawFol() {
+  folLayer.clearLayers(); if (!FOL || !FT || !FT.track) return;
+  const tr = FT.track, line = L.polyline(tr.map(t => [t[0], t[1]]), { color: "#ff5ec4", weight: 3, opacity: .9 }).addTo(folLayer);
+  tr.forEach((t, i) => L.circleMarker([t[0], t[1]], { renderer: cv, radius: i === tr.length - 1 ? 6 : 4, color: "#ff5ec4", weight: 2, fillColor: "#fff", fillOpacity: 1 })
+    .bindTooltip(() => wpTip(i), { direction: "top", sticky: false }).addTo(folLayer));
+  const span = tr.length ? tr[tr.length - 1][3] - tr[0][2] : 0;
+  const txt = tr.length > 1 ? `· ${tr.length} track points over ${dur(span)}` : "· not moving yet";
+  $("foltxt").textContent = txt; if (SOLO) $("solotxt").textContent = txt.slice(2);
+  if (SOLO && !fitted && tr.length > 1) { fitted = true; map.fitBounds(line.getBounds(), { maxZoom: 15, padding: [30, 30] }); }
+}
 function drawMap() {
-  const seen = new Set();
+  const seen = new Set(), win = F.trk < 0 ? 0 : J.now - F.trk * 3600;
   tracks.clearLayers();
   for (const s of J.stations) {
-    if (s.lat == null) continue; seen.add(s.call);
+    if (s.lat == null || !shown(s)) continue; seen.add(s.call);
     let m = marks[s.call];
     if (!m) { m = marks[s.call] = L.marker([s.lat, s.lon]).addTo(layer); }
     m.setLatLng([s.lat, s.lon]); m.setIcon(icon(s)); m.bindPopup(popup(s));
-    if (s.track) L.polyline(s.track, { color: s.rf ? "#ff9f43" : "#4aa3ff", weight: 2, opacity: .8, dashArray: s.rf ? null : "4 4" }).addTo(tracks);
+    if (s.call === FOL) {
+      if (s.last !== ftLast) folFetch(s.last);
+      if (!SOLO || fitted) { const b = map.getBounds().pad(-0.2); if (!b.contains(m.getLatLng())) map.panTo(m.getLatLng()); }
+      if (SOLO) { $("solocall").textContent = s.call; document.title = s.call + " · APRS"; if (!fitted && !(s.trk_n > 1)) { fitted = true; map.setView([s.lat, s.lon], 14); } }
+      continue;
+    }
+    if (s.track && (s.rf ? F.trf : F.tis)) { const pts = s.track.filter(t => t[2] >= win); if (pts.length > 1) L.polyline(pts.map(t => [t[0], t[1]]), { color: s.rf ? "#ff9f43" : "#4aa3ff", weight: 2, opacity: .8, dashArray: s.rf ? null : "4 4" }).addTo(tracks); }
   }
+  if (FOL && !seen.has(FOL)) { folLayer.clearLayers(); if (SOLO) $("solotxt").textContent = "not in the station list any more"; }
   for (const k of Object.keys(marks)) if (!seen.has(k)) { layer.removeLayer(marks[k]); delete marks[k]; }
   const me = J.settings;
   if (me.lat != null) {
@@ -247,7 +351,7 @@ function drawMap() {
     if (!meMark) meMark = L.marker([me.lat, me.lon], { zIndexOffset: 1000 }).addTo(map);
     meMark.setLatLng([me.lat, me.lon]); meMark.setIcon(icon(s, true)); meMark.bindPopup(`<b>${esc(s.call)}</b> (this station)`);
   }
-  if (!fitted) {
+  if (!fitted && !SOLO) {
     fitted = true;
     if (me.lat != null) map.setView([me.lat, me.lon], 10);
     else { const pts = J.stations.filter(s => s.lat != null).map(s => [s.lat, s.lon]); if (pts.length) map.fitBounds(pts, { maxZoom: 11, padding: [30, 30] }); }
@@ -290,7 +394,7 @@ function drawPk() {
 function drawSettings() {
   if (Date.now() - setAt < 1500) return; const s = J.settings, a = document.activeElement;
   for (const [id, v] of [["s-call", s.call], ["s-comment", s.comment], ["s-lat", s.lat ?? ""], ["s-lon", s.lon ?? ""]]) if (a !== $(id)) $(id).value = v;
-  $("s-sym").value = s.sym; $("s-beacon").value = String(s.beacon); $("s-path").value = s.path; $("s-freq").value = String(s.freq); $("s-is").checked = s.show_is; $("s-keep").value = String(s.keep_h); { const el = $("s-drive"); if (![...el.options].some(o => +o.value === s.drive)) { const o = document.createElement("option"); o.value = s.drive; o.textContent = s.drive + " dB"; el.appendChild(o); } el.value = String(s.drive); }
+  $("s-sym").value = s.sym; $("s-beacon").value = String(s.beacon); $("s-path").value = s.path; $("s-freq").value = String(s.freq); $("s-is").checked = s.show_is; $("s-keep").value = $("m-keep").value = String(s.keep_h); { const el = $("s-drive"); if (![...el.options].some(o => +o.value === s.drive)) { const o = document.createElement("option"); o.value = s.drive; o.textContent = s.drive + " dB"; el.appendChild(o); } el.value = String(s.drive); }
   { const el = $("s-km"); if (![...el.options].some(o => +o.value === s.is_km)) { const o = document.createElement("option"); o.value = s.is_km; o.textContent = dist(s.is_km); el.appendChild(o); } el.value = String(s.is_km); }
 }
 const set = o => { setAt = Date.now(); post({ op: "set", ...o }).then(ok => { if (ok && !lastReply.note) msg("saved"); poll(); }); };
@@ -305,6 +409,7 @@ $("s-freq").onchange = () => set({ freq: +$("s-freq").value });
 $("s-is").onchange = () => set({ show_is: $("s-is").checked });
 $("s-km").onchange = () => set({ is_km: +$("s-km").value });
 $("s-keep").onchange = () => set({ keep_h: +$("s-keep").value });
+$("m-keep").innerHTML = $("s-keep").innerHTML; $("m-keep").onchange = () => set({ keep_h: +$("m-keep").value });
 $("s-drive").onchange = () => set({ drive: +$("s-drive").value });
 // ---- offline maps (Maps tab)
 const areaLayer = L.layerGroup().addTo(map);
@@ -384,6 +489,7 @@ async function poll() {
     if (J.unread && $("p-msgs").classList.contains("show")) post({ op: "read" });
   } catch (e) { $("dot").className = "dot down"; }
 }
+if (SOLO) { document.body.classList.add("solo"); $("solocall").textContent = SOLO; document.title = SOLO + " · APRS"; setTimeout(() => map.invalidateSize(), 50); }
 poll(); setInterval(poll, 2500);
 </script>
 </body>

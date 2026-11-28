@@ -22,7 +22,7 @@ and new ones from other computers are refused until that computer releases it (o
 Whoever is using the radio is asked first. The administration page (/admin) sets the passwords, the bands and ranges
 where transmitting is locked, and the high-SWR shutdown (ft897_access.py).
 """
-import argparse, array, collections, datetime, shutil, fcntl, json, os, queue, re, signal, socket, struct, subprocess, sys, threading, time, glob
+import argparse, array, collections, datetime, shutil, fcntl, json, math, os, queue, re, signal, socket, struct, subprocess, sys, threading, time, glob, urllib.parse
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from http.cookies import SimpleCookie, CookieError
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -1500,7 +1500,9 @@ def ap_load():
         with open(APRS_STNS) as f: j = json.load(f)
         ap["stations"] = {k: s for k, s in (j.get("stations") or {}).items()
                           if isinstance(s, dict) and isinstance(s.get("last"), (int, float)) and s.get("rf_last") and s.get("call") == k}
-        for s in ap["stations"].values(): s["src"] = "rf"
+        for s in ap["stations"].values():
+            s["src"] = "rf"
+            if "track" in s: s["track"] = trk_fix(s["track"] or [])
         n = len(ap["stations"]); gone = ap_prune(); ap["dirty"] = False
         if n: log(f"APRS: remembered {n - gone} station(s) heard on the radio" + (f"; forgot {gone} not heard for {apset['keep_h']} h" if gone else ""))
     except (OSError, ValueError, TypeError, AttributeError): pass
@@ -1552,6 +1554,18 @@ def ap_reader(name, pr):
     if mine and not stopping:
         ap["err"] = f"{name} stopped (exit {rc}): see its log"; log(f"APRS: {name} stopped (exit {rc}); stopping the rest")
         threading.Thread(target=ap_stop, args=(f"{name} stopped",), daemon=True).start()
+TRK_M, TRK_MAX = 75, 2000         # a new track waypoint when the station has moved this many metres; at most this many kept
+def trk_m(a, b, c, d):
+    """Metres between two positions (close enough at these distances)."""
+    k = math.cos(math.radians((a + c) / 2)); return 111195 * math.hypot(c - a, (d - b) * k)
+def trk_fix(tr):
+    """Old saved tracks ([lat, lon, t]) -> waypoints [lat, lon, first, last]."""
+    return [[t[0], t[1], int(t[2]), int(t[3] if len(t) > 3 else t[2])] for t in tr if isinstance(t, list) and len(t) >= 3]
+def trk_add(s, lat, lon, now):
+    """Tracks go by distance, not time: while the station stays within TRK_M of its last waypoint, that waypoint's time range grows."""
+    tr = s.setdefault("track", []); lat, lon, now = round(lat, 5), round(lon, 5), int(now)
+    if tr and trk_m(tr[-1][0], tr[-1][1], lat, lon) < TRK_M: tr[-1][3] = now
+    else: tr.append([lat, lon, now, now]); del tr[:-TRK_MAX]
 def ap_station(p, src):
     """Remembers a station heard on the radio ("rf") or from the internet ("is")."""
     who = p.get("name") if p.get("kind") in ("object", "item") else p.get("src")
@@ -1561,9 +1575,7 @@ def ap_station(p, src):
         s = ap["stations"].setdefault(who, {"call": who, "first": now, "n": 0, "rf_last": 0.0})
         s["last"] = now; s["n"] += 1; s["src"] = src
         if src == "rf": s["rf_last"] = now; s["path"] = ",".join(p.get("path") or []); ap["dirty"] = True
-        if "lat" in p and "lon" in p:                          # a short track, for stations that move
-            tr = s.setdefault("track", []); pt = [round(p["lat"], 5), round(p["lon"], 5), int(now)]
-            if not tr or abs(tr[-1][0] - pt[0]) + abs(tr[-1][1] - pt[1]) > 0.0003: tr.append(pt); del tr[:-30]
+        if "lat" in p and "lon" in p: trk_add(s, p["lat"], p["lon"], now)
         if p.get("wx"): s["wx"] = p["wx"]; s["wx_t"] = int(now)
         if p.get("wx_unit"): s["wx_unit"] = p["wx_unit"]
         for k in ("lat", "lon", "comment", "speed", "course", "kind", "text", "alt_ft"):
@@ -1768,8 +1780,8 @@ def ap_full():
         for s in sorted(ap["stations"].values(), key=lambda s: -s["last"])[:300]:
             x = dict(s); x["age"] = int(now - s["last"])
             if len(s.get("track") or []) < 2: x.pop("track", None)
-            else: x["track"] = [t[:2] for t in s["track"]]
-            x["rf"] = now - s["rf_last"] < 1800       # heard on the radio in the last 30 min
+            else: x["track"] = [[t[0], t[1], t[3]] for t in s["track"][-200:]]; x["trk_n"] = len(s["track"])
+            x["rf"] = s["rf_last"] > 0                # heard on the radio (kept until "Forget stations" drops it), not only seen on the internet
             if me[0] is not None and "lat" in s: x["km"], x["brg"] = aprs.dist_bearing(me[0], me[1], s["lat"], s["lon"])
             S.append(x)
         j = {"settings": dict(apset), "stations": S, "packets": list(ap["pk"])[-150:], "msgs": ap["msgs"][-300:], "bulletins": sorted(ap["bln"].values(), key=lambda b: -b["t"])[:50],
@@ -1784,6 +1796,9 @@ def ap_op(ip, j):
         if apset != old:
             ap_save()
             if apset["keep_h"] != old["keep_h"]: ap_prune(); ap_save_stns()
+            if old["show_is"] and not apset["show_is"]:          # internet stations off: drop the ones never heard on the radio
+                with ap_lock:
+                    for k in [k for k, s in ap["stations"].items() if not s.get("rf_last")]: del ap["stations"][k]
             if ap_running() and any(apset[k] != old[k] for k in ("call", "sym", "comment", "beacon", "lat", "lon", "path", "freq", "drive")):
                 return 0, "saved: stop and start APRS to use them"
         return 0, ""
@@ -2418,7 +2433,7 @@ class Web(BaseHTTPRequestHandler):
                 with acc.lock: j.update(cfg=json.loads(json.dumps(cfg)), trips=dict(acc.trips), problem=acc.problem, version=VERSION, aprs_pass_set=bool(acc.aprs_pass()))
                 with lock: j["rig"] = dict(st["rig"])
             return self.reply(200, j)
-        if self.path == "/aprs":
+        if self.path.split("?")[0] == "/aprs":
             try:
                 with open(os.path.join(os.path.dirname(PANEL), "aprs.html"), "rb") as f: return self.reply(200, f.read(), "text/html; charset=utf-8")
             except OSError: return self.reply(404, b"aprs.html missing", "text/plain")
@@ -2435,6 +2450,10 @@ class Web(BaseHTTPRequestHandler):
         if self.path == "/api/state":
             ip, _ = self.ident(); return self.reply(200, state_for(ip, acc.role(self.token(), ip)))
         if self.path == "/api/aprs": return self.reply(200, ap_full())
+        if self.path.startswith("/api/aprs/track?"):          # one station's whole track, with when it was at each waypoint
+            c = (urllib.parse.parse_qs(self.path.split("?", 1)[1]).get("call") or [""])[0]
+            with ap_lock: s = ap["stations"].get(c); tr = [list(t) for t in (s.get("track") or [])] if s else None
+            return self.reply(200, {"call": c, "track": tr, "now": time.time(), "m": TRK_M}) if s else self.reply(404, {"error": "no such station"})
         if self.path == "/api/maps": return self.reply(200, maps_info())
         m = re.fullmatch(r"/tiles/([a-z0-9-]{1,20})/(\d{1,2})/(\d{1,7})/(\d{1,7})(\.\w{3,4})?", self.path.split("?")[0])
         if m:                                              # offline map tiles, from the downloaded areas

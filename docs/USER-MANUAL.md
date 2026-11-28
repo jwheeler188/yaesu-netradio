@@ -392,9 +392,18 @@ APRS has **its own page**, `http://<Pi address>:8080/aprs`: the **APRS** part of
 
 - **Top bar:** whether APRS is running and on which frequency, internet, digipeater and iGate status, **Start / Stop APRS**,
   **Beacon now** (your position, once) and **📍 My position** (then click the map where your station is).
-- **Map:** every station with a position, with its APRS symbol and call; your own in green. Moving stations leave a short track
-  (orange; dashed blue if from the internet). Click a station for its comment, distance and bearing, how it was heard, its speed and
-  altitude, and a **Message** button. Online the map is OpenStreetMap; without internet it uses the maps downloaded to the Pi (below).
+- **Map:** every station with a position, with its APRS symbol and call; your own in green. Moving stations leave a track
+  (orange; dashed blue if from the internet). A track point is recorded each time a station moves 75 m, not on a timer: while a
+  station sits in one place, that point's time range just grows. Click a station for its comment, distance and bearing, how it was
+  heard, its speed and altitude, and these buttons:
+  - **Message**.
+  - **Follow:** the map keeps the station in view and draws its whole kept track in pink, with a dot at each track point.
+    Hover over a dot to see when the station was there: a time, or a range with how long it stayed. If it came back to
+    the same spot (within 75 m) on another trip or day, every visit is listed. **stop** in the bar at the top ends it.
+  - **Pop out:** the same, in a window of its own with only that station, until you close it.
+  - **Add to my list:** adds the station to **Only these** on the Maps tab.
+
+  Online the map is OpenStreetMap; without internet it uses the maps downloaded to the Pi (below).
 - **Weather stations:** their popup shows temperature, humidity, wind (direction, speed, gusts), pressure, rain (last hour, 24
   hours, since midnight), snow and sunlight, whatever the station sends, in your units; the list shows their temperature.
 - **Stations:** the same stations as a list, newest first, with distance and bearing, how long ago, and the path. Type in
@@ -407,6 +416,11 @@ APRS has **its own page**, `http://<Pi address>:8080/aprs`: the **APRS** part of
   "✓ delivered", or "✗ no answer" after 5 tries (about 11 minutes). "✗ refused by their radio" means the other station's radio sent
   back a reject: usually its message memory is full, or it is set not to accept messages. Bulletins heard show below. The tab shows a red count of unread messages, and the panel's **APRS page** button the same number.
 - **Packets:** everything heard, with what came from the internet in blue and what this station sent in amber.
+- **Maps, stations on the map:** live filters, kept in your browser, that change only the map: stations **heard on the radio** and
+  **from the internet**; the kinds **moving**, **fixed**, **weather**, **digipeaters, iGates** and **objects**; **track lines** for
+  radio and internet stations, and how far back they go (**Tracks from** the last hour to all that is kept). **Only these** takes calls
+  separated by commas, with `*` as a wildcard (`KF5*`); tick **show only the stations in that list** to hide the rest. A followed
+  station is always shown. **Forget stations** is here too (the same setting as on the Settings tab).
 - **Maps (offline maps):** download maps to the Pi so the map works with no internet. Choose **Around** (your position or
   the centre of the map now), **Radius**, **Detail up to** (zoom 10 region, 12 towns and main roads, 14 streets, 16 most detail),
   **Street detail within** (the zooms above 12 only within this distance: much smaller files) and the **Map** (USGS topo or
