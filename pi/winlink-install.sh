@@ -105,4 +105,30 @@ say "Building xara (a few minutes on a Pi 4)${OFF:+, offline from the bundled cr
 mkdir -p "$HOME/.local/bin"; install -m 755 "$ROOT/target/release/xara" "$HOME/.local/bin/xara"
 rm -rf "$B"
 say "Installed $("$HOME/.local/bin/xara" --version) as ~/.local/bin/xara"
+
+# ---- optional: VOACAP (voacapl) so Pat can rank gateways by predicted link quality. Downloaded and built here (not bundled:
+# its licence isn't stated); in /usr/local/bin because the bridge service's PATH has no ~/.local/bin. Pat finds it by itself.
+VV=0.7.7; VSUM=744ba977bb97394e3ba68fd53e82fc0d51ef1234023ebee89b4fe4bbc98c922c
+if command -v voacapl >/dev/null; then say "VOACAP (voacapl) is installed already"
+else
+  read -r -p "Also install VOACAP for Pat's link-quality sort (downloads its source from GitHub, builds for a few minutes)? [y/N] " a
+  if [[ "$a" == [yY]* ]]; then
+    vp=(); for p in gfortran autoconf automake; do dpkg -s "$p" >/dev/null 2>&1 || vp+=("$p"); done
+    if (( ${#vp[@]} )); then say "Installing ${vp[*]}"; upd; sudo apt-get install -y -q "${vp[@]}"; fi
+    VB="$HOME/.cache/ft897-voacapl-build"; rm -rf "$VB"; mkdir -p "$VB"
+    curl -sSfL -o "$VB/voacapl.tar.gz" "https://github.com/jawatson/voacapl/archive/refs/tags/v$VV.tar.gz" || die "voacapl download failed"
+    (cd "$VB" && echo "$VSUM  voacapl.tar.gz" | sha256sum -c - >/dev/null) || die "voacapl checksum does not match"
+    python3 - "$VB/voacapl.tar.gz" "$VB" <<'PY'
+import sys, tarfile
+with tarfile.open(sys.argv[1]) as t: t.extractall(sys.argv[2], filter="data")
+PY
+    say "Building voacapl $VV (a few minutes on a Pi 4)"
+    # autoreconf first: the shipped aclocal.m4 is from automake 1.15 and fails with newer automake ("version mismatch")
+    (cd "$VB/voacapl-$VV" && autoreconf -fi >/dev/null 2>&1 && ./configure --prefix=/usr/local >/dev/null && make -j2 >/dev/null) || die "voacapl did not build (see above)"
+    (cd "$VB/voacapl-$VV" && sudo make install >/dev/null) || die "voacapl did not install"
+    rm -rf "$VB"
+    [[ -d "$HOME/itshfbc" ]] || makeitshfbc >/dev/null
+    voacapl "$HOME/itshfbc" >/dev/null 2>&1 && say "VOACAP works: Pat's gateway list can now sort by predicted quality" || say "voacapl is installed but its test run failed: check ~/itshfbc"
+  fi
+fi
 say "Winlink is ready: open the panel's Winlink tab (restart the bridge first if it was already running)"

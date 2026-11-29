@@ -90,7 +90,7 @@ kb(op="set",rev=False)
 
 # click to tune: the signal nearest the click
 kb(op="set",mode="psk31")
-open(RXF,"wb").write(signal(kbm.PskTx,"tune tune tune tune tune tune tune tune",1240)); time.sleep(4)
+open(RXF,"wb").write(signal(kbm.PskTx,"tune "*24,1240)); time.sleep(4)   # (long enough to still be playing at the click)
 r=kb(op="tune",f=1228); t("a click 12 Hz off lands on the signal",r[0]==200 and abs(r[1]["f"]-1240)<=4,r)
 
 t("settings kept",json.load(open("kb.json"))["mode"]=="psk31")

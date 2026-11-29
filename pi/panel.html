@@ -93,7 +93,8 @@ a.btn { color: var(--dim); font-size: 13px; text-decoration: none; padding: 4px 
 #rxfax img.live { width: 100%; background: #111; border-radius: 6px; min-height: 60px; image-rendering: auto; }
 .rxmsg { border-bottom: 1px solid var(--edge); padding: 4px 0; } .rxmsg pre { margin: 2px 0 0; white-space: pre-wrap; font: 12px/1.35 ui-monospace, Menlo, Consolas, monospace; }
 #rxclock .big { font: 600 44px/1.1 ui-monospace, Menlo, Consolas, monospace; letter-spacing: 1px; }
-#rxsched td, #rxsched th { padding: 2px 6px; font-size: 12px; text-align: left; }
+#schtl td, #schtl th, #schtab td, #schtab th { padding: 2px 6px; font-size: 12px; text-align: left; }
+#schtl tr.now td { font-weight: 600; } #schtl .skipped, #schtl .taken, #schtl .refused { color: var(--warn); }
 #svpic, #svlive { width: 100%; border-radius: 6px; background: #111; display: block; }
 #svlive { min-height: 120px; }
 #wfkb { position: absolute; top: 0; bottom: 16px; left: 0; right: 0; pointer-events: none; }
@@ -366,13 +367,11 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
             <button id="rxfstart" title="Start a chart now (tuned in the middle of one: there was no start tone)">Start now</button><button id="rxfstop">Stop</button>
             <span class="small">Clock correction</span><input id="rxppm" type="number" step="1" style="width:76px" title="The sound card's clock error in ppm: measured at each chart that starts with phasing; fix it here if a chart leans"><span class="small">ppm</span></div>
           <div class="small" id="rxfst"></div>
+          <div class="small" id="rxprop" title="VOACAP prediction for this hour, from the Pi's position, this month's sunspot number, each station's power, an isotropic antenna there and a short whip here. Reliability is the chance the chart is readable."></div>
           <img class="live" id="rxflive" alt="">
           <div id="rxfgal" class="svgal"></div>
-          <details style="margin-top:8px"><summary class="small">Schedule (UTC): receive a chart by itself when nobody is using the radio, then put the radio back</summary>
-            <table id="rxsched"></table>
-            <div class="drow" style="margin-top:4px"><select id="rxsst"></select><select id="rxsfk"></select><input id="rxsutc" placeholder="HH:MM" style="width:70px"><input id="rxsmin" type="number" value="20" min="5" max="60" style="width:60px"><span class="small">min</span><button id="rxsadd">Add</button>
-              <a class="small" href="https://www.weather.gov/marine/radiofax_charts" target="_blank" rel="noopener">NOAA radiofax schedules</a></div>
-          </details>
+          <div class="small" style="margin-top:6px">Charts at set times by themselves: the <b>Schedule</b> tab below.
+            <a href="https://www.weather.gov/marine/radiofax_charts" target="_blank" rel="noopener">NOAA radiofax schedules</a></div>
         </div>
         <div id="rxnav" hidden>
           <div class="drow"><select id="rxnk"></select><button id="rxntune">Tune</button><span class="small" id="rxnst"></span><button id="rxnclear">Clear</button></div>
@@ -411,7 +410,7 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
   </div>
 
   <div class="card">
-    <div class="tabs"><button data-tab="audio">Audio &amp; filters</button><button data-tab="fav">Favorites</button><button data-tab="reps">Repeaters</button><button data-tab="wl">Winlink</button><button data-tab="opt">Options</button><button data-tab="conn">Connected</button></div>
+    <div class="tabs"><button data-tab="audio">Audio &amp; filters</button><button data-tab="fav">Favorites</button><button data-tab="reps">Repeaters</button><button data-tab="wl">Winlink</button><button data-tab="sch">Schedule</button><button data-tab="opt">Options</button><button data-tab="conn">Connected</button></div>
     <div class="pane" id="pane-audio">
       <div class="small" id="audinfo"></div>
       <div class="ctl2" id="audctl">
@@ -448,6 +447,27 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
       <div class="reps"><table><thead><tr><th></th><th>Output</th><th>Shift</th><th>Tone</th><th>Call</th><th>Place</th><th></th></tr></thead><tbody id="rbody"></tbody></table></div>
       <div class="small" style="margin-top:6px">Export a CSV from your own <a href="https://www.repeaterbook.com" target="_blank" rel="noopener">RepeaterBook</a> account and import it here (personal use). Data courtesy of RepeaterBook.com. CHIRP CSV files work too.</div>
     </div>
+    <div class="pane" id="pane-sch">
+      <div class="small" id="schst">–</div>
+      <div class="drow" style="margin-top:4px"><button id="schpause">⏸ Pause</button><button id="schresume" hidden>▶ Resume</button>
+        <button id="schadd">+ Add</button><button id="schdef" title="Adds New Orleans (on) and Point Reyes (off) weather fax times that aren't in the list yet">Add the default weather fax times</button></div>
+      <div id="schform" hidden style="margin-top:6px;padding:6px;border:1px solid var(--edge);border-radius:6px">
+        <div class="drow"><select id="schwhat"></select><input id="schname" placeholder="Name" style="width:200px">
+          <select id="schst2"></select><select id="schk"></select></div>
+        <div class="drow" style="margin-top:4px"><span class="small">Start</span><input id="schutc" placeholder="HH:MM" style="width:64px"><span class="small">UTC, for</span>
+          <input id="schmin" type="number" min="1" max="1440" value="30" style="width:64px"><span class="small">min</span><span id="schdays" class="small"></span>
+          <button id="schsave">Save</button><button id="schcancel">Cancel</button></div>
+        <div class="small" id="schhint"></div>
+      </div>
+      <div style="margin-top:8px"><b class="small">Next 24 hours</b><table id="schtl"></table></div>
+      <details style="margin-top:6px" open><summary class="small">Entries</summary><table id="schtab"></table></details>
+      <details style="margin-top:6px"><summary class="small">Log</summary><pre id="schlog" style="max-height:160px;overflow:auto;font-size:12px;background:var(--lcd);color:var(--lcdtext);border-radius:6px;padding:6px 8px;margin:4px 0 0;white-space:pre-wrap"></pre></details>
+      <div class="small" style="margin-top:6px">Runs modes by themselves at set times (UTC, every day or on chosen days). When windows overlap, the one that started last runs,
+        then the longer one comes back (APRS all day with weather charts in between). The schedule only ever replaces what it started itself:
+        if anyone else is using the radio, a slot waits up to 5 minutes and is then skipped. Using the controls during a scheduled run makes it yours;
+        <b>Resume</b> hands it back. When nothing more is scheduled, the radio goes back to how it was. Transmitting entries (APRS) need a frequency where
+        automatic control is allowed (FCC 97.221: 6 m and up, or the listed HF segments).</div>
+    </div>
     <div class="pane" id="pane-wl">
       <div class="small" id="wlstat">–</div>
       <div class="row"><label class="t">Call sign</label><input id="wlcall" style="width:110px;text-transform:uppercase" autocomplete="off" spellcheck="false">
@@ -455,7 +475,7 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
         <span class="small" id="wlbwl">Bandwidth</span><select id="wlbw"><option value="500">VARA 500</option><option value="2300">VARA 2300</option><option value="2750">VARA 2750</option></select><select id="wlfm" hidden title="Narrow for 12.5 kHz channels; wide is faster where the gateway allows it"><option value="narrow">narrow</option><option value="wide">wide</option></select>
         <span class="small" id="wldrivel">Drive</span><input type="range" id="wldrive" min="-30" max="0" step="1" style="width:100px" aria-label="Drive"><span id="wldrivev" class="small" style="min-width:56px"></span></div>
       <div class="small" id="wladv" style="margin-top:4px"></div>
-      <div class="row small" id="wlpat" style="margin-top:6px" title="Pat's Connect window and its gateway list offer only these (reload Pat's page after a change). PACTOR, AX.25+linux and AX.25+serial-tnc need hardware this Pi doesn't have, so they are never shown."><span>Transports shown in Pat:</span></div>
+      <div class="row small" id="wlpat" style="margin-top:6px" title="Pat's Connect window and its gateway list offer only these (reload Pat's page after a change). PACTOR needs an SCS modem: it can be shown, but a Connect over it is refused. AX.25+linux and AX.25+serial-tnc need hardware this Pi doesn't have, so they are never shown."><span>Transports shown in Pat:</span></div>
       <div class="small" style="margin-top:8px">Start Winlink under the radio display: pick the link (VARA HF, VARA FM, AX.25 packet, ARDOP or Telnet), then ▶ Start, then ✉ Mailbox.
         In Pat, Connect with the same link and pick a gateway from its list: Pat tunes the radio. Pat asks for your Winlink password the first time; it stays on the Pi.
         Over the radio, Winlink has the radio to itself (no voice client, no APRS) and every transmit lock and safety check still applies. Telnet goes over the internet and leaves the radio alone.</div>
@@ -936,7 +956,11 @@ const RXV = { k: null, liveAt: 0, gal: "", msgs: "", opts: "" };
 const rxPost = o => post("/api/rx", o);
 document.querySelectorAll(".rxtabs button").forEach(b => b.onclick = () => rxPost({ op: "set", kind: b.dataset.k }));
 function rxFreqOpts(sel, list, cur, fmt) { const h = list.map(v => `<option value="${v}">${fmt(v)}</option>`).join(""); if (sel.dataset.h !== h) { sel.innerHTML = h; sel.dataset.h = h; } if (document.activeElement !== sel) sel.value = String(cur); }
-$("rxst").onchange = () => { const st = S.rx.stations.find(x => x[0] === $("rxst").value); rxPost({ op: "set", fax_station: st[0], fax_khz: st[1][0] }); };
+function propBest(name) {                              // the best predicted frequency on the air now: [kHz, %] or null
+  const p = S.rx.prop && S.rx.prop.ok && S.rx.prop.st[name]; if (!p) return null;
+  let b = null; for (const [k, v] of Object.entries(p)) if (v[2] && (!b || v[0] > b[1])) b = [+k, v[0]]; return b;
+}
+$("rxst").onchange = () => { const st = S.rx.stations.find(x => x[0] === $("rxst").value), b = propBest(st[0]); rxPost({ op: "set", fax_station: st[0], fax_khz: b && b[1] > 0 ? b[0] : st[1][0] }); };
 $("rxtune").onclick = () => rxPost({ op: "set", fax_khz: +$("rxfk").value, kind: "fax" });
 $("rxfk").onchange = () => rxPost({ op: "set", fax_khz: +$("rxfk").value });
 $("rxfstart").onclick = () => rxPost({ op: "fax_start" }); $("rxfstop").onclick = () => rxPost({ op: "fax_stop" });
@@ -946,12 +970,6 @@ $("rxnclear").onclick = () => { if (confirm("Forget the NAVTEX messages kept on 
 $("rxwk").onchange = $("rxwtune").onclick = () => rxPost({ op: "set", wwv_khz: +$("rxwk").value, kind: "clock" });
 $("rxpk").onchange = $("rxptune").onclick = () => rxPost({ op: "set", wspr_khz: +$("rxpk").value, kind: "wspr" });
 $("rxpclear").onclick = () => { if (confirm("Forget the WSPR spots kept on the Pi?")) rxPost({ op: "wspr_clear" }); };
-$("rxsst").onchange = () => { const st = S.rx.stations.find(x => x[0] === $("rxsst").value); $("rxsfk").innerHTML = st[1].map(f => `<option>${f}</option>`).join(""); };
-$("rxsadd").onclick = () => { const t = $("rxsutc").value.trim(); if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(t)) return msg("time as HH:MM, in UTC");
-  rxPost({ op: "set", tune: false, sched: [...S.rx.sched, { station: $("rxsst").value, khz: +$("rxsfk").value, utc: t, minutes: +$("rxsmin").value, on: true }] }); $("rxsutc").value = ""; };
-$("rxsched").onclick = e => { const b = e.target.closest("[data-id]"); if (!b) return; const L = S.rx.sched.map(x => ({ ...x }));
-  if (b.dataset.act === "del") rxPost({ op: "set", tune: false, sched: L.filter(x => x.id !== b.dataset.id) });
-  if (b.dataset.act === "on") rxPost({ op: "set", tune: false, sched: L.map(x => x.id === b.dataset.id ? { ...x, on: b.checked } : x) }); };
 function rxRender(on) {
   $("rxbox").hidden = !on; if (!on) return;
   const x = S.rx, k = x.kind;
@@ -965,19 +983,22 @@ function rxRender(on) {
     const h = w.spots.length ? "<tr><th>UTC</th><th>Call</th><th>Grid</th><th>Distance</th><th>SNR</th><th>Audio</th><th>Drift</th><th>Power</th><th>Band</th></tr>" + w.spots.map(p => `<tr><td>${esc(p.utc)}</td><td><b>${esc(p.call)}</b></td><td>${esc(p.grid)}</td><td>${p.km != null ? Math.round(p.km * mi) + (mi === 1 ? " km" : " mi") : ""}</td><td>${p.snr} dB</td><td>${Math.round((p.mhz * 1e6 - x.wspr_khz * 1e3))} Hz</td><td>${p.drift}</td><td>${p.dbm} dBm</td><td>${esc(p.band)}</td></tr>`).join("") : '<tr><td class="small">Nothing heard yet: a slot takes two minutes, decoding a few seconds more.</td></tr>';
     if ($("rxpspots").innerHTML !== h) $("rxpspots").innerHTML = h;
   }
-  const so = x.stations.map(s => `<option>${esc(s[0])}</option>`).join("");
-  if (RXV.opts !== so) { RXV.opts = so; $("rxst").innerHTML = so; $("rxsst").innerHTML = so; $("rxsst").onchange(); }
+  const so = x.stations.map(s => { const b = propBest(s[0]); return `<option value="${esc(s[0])}">${esc(s[0])}${b ? ` · best ${b[0]} kHz, ${b[1]}%` : ""}</option>`; }).join("");
+  if (RXV.opts !== so) { RXV.opts = so; $("rxst").innerHTML = so; }
   if (k === "fax") {
     if (document.activeElement !== $("rxst")) $("rxst").value = x.fax_station;
-    const st = x.stations.find(s => s[0] === x.fax_station); rxFreqOpts($("rxfk"), st ? st[1] : [x.fax_khz], x.fax_khz, f => f + " kHz");
+    const st = x.stations.find(s => s[0] === x.fax_station), pp = x.prop && x.prop.ok && x.prop.st[x.fax_station];
+    rxFreqOpts($("rxfk"), st ? st[1] : [x.fax_khz], x.fax_khz, f => { const v = pp && pp[String(f)]; return f + " kHz" + (v ? ` · ${v[0]}%` + (v[2] ? "" : " (off the air now)") : ""); });
+    const ph = !x.prop ? "" : x.prop.ok ? `Predicted for ${String(x.prop.hour).padStart(2, "0")}:00 UTC (VOACAP, sunspot number ${x.prop.ssn}): ` +
+      x.stations.map(s => { const b = propBest(s[0]); return b ? `${esc(s[0].split(" ").slice(-1)[0])} ${b[0]} kHz ${b[1]}%` : ""; }).filter(Boolean).join(" · ") + "."
+      : "No propagation prediction: " + esc(x.prop.err || "?");
+    if ($("rxprop").innerHTML !== ph) $("rxprop").innerHTML = ph;
     if (document.activeElement !== $("rxppm")) $("rxppm").value = x.fax.ppm;
     const f = x.fax; $("rxfst").innerHTML = (x.sched_now ? "<b>Scheduled chart.</b> " : "") + (f.state === "wait" ? "Waiting for a chart's start tone (or press Start now)." : f.state === "phasing" ? "Start tone heard: lining up on the phasing signal…" : `Receiving: line ${f.lines}.`) + ` Dial ${(x.dial / 1e6).toFixed(4)} MHz, USB.`;
     if (f.state === "image" && Date.now() - RXV.liveAt > 3000) { RXV.liveAt = Date.now(); $("rxflive").src = "/wefax/live.png?" + RXV.liveAt; }
     else if (f.state !== "image" && x.charts[0] && !$("rxflive").src.includes(x.charts[0].name)) $("rxflive").src = "/wefax/" + x.charts[0].name;
     const g = x.charts.slice(0, 24).map(c => c.name).join();
     if (g !== RXV.gal) { RXV.gal = g; $("rxfgal").innerHTML = x.charts.slice(0, 24).map(c => `<a href="/wefax/${c.name}" target="_blank"><img src="/wefax/${c.name}" loading="lazy" alt=""><span>${new Date(c.t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })} ${esc(c.station)}</span></a>`).join("") || '<span class="small">No charts yet.</span>'; }
-    const sh = x.sched.map(s => `<tr><td><input type="checkbox" data-act="on" data-id="${esc(s.id)}" ${s.on ? "checked" : ""}></td><td>${esc(s.utc)} UTC</td><td>${esc(s.station)}</td><td>${s.khz} kHz</td><td>${s.minutes} min</td><td><button data-act="del" data-id="${esc(s.id)}">Delete</button></td></tr>`).join("");
-    const shh = sh ? "<tr><th></th><th>Time</th><th>Station</th><th>Frequency</th><th>Length</th><th></th></tr>" + sh : '<tr><td class="small">Nothing scheduled.</td></tr>'; if ($("rxsched").innerHTML !== shh) $("rxsched").innerHTML = shh;
   }
   if (k === "navtex" && x.nav) {
     rxFreqOpts($("rxnk"), x.navtex_freqs.map(n => n[1]), x.nav_khz, f => (x.navtex_freqs.find(n => n[1] === f) || [f + " kHz"])[0]);
@@ -1134,7 +1155,7 @@ function render() {
 async function poll() {
   try {
     const r = await fetch("/api/state", { headers: headers(), cache: "no-store" });
-    S = await r.json(); lastOk = Date.now(); render(); wlRender();
+    S = await r.json(); lastOk = Date.now(); render(); wlRender(); schRender();
     modeRow();
   } catch (e) { }
   try { renderAudio(); repSync(); } catch (e) { console.error(e); }
@@ -1198,7 +1219,7 @@ $("wlfm").onchange = () => wlSet({ fm: $("wlfm").value });
 function wlShow(L) { $("wlbw").hidden = L !== "hf"; $("wlfm").hidden = L !== "fm"; $("wlbwl").hidden = !(L === "hf" || L === "fm"); $("wldrive").hidden = $("wldrivel").hidden = $("wldrivev").hidden = L === "telnet"; }
 $("wldrive").oninput = () => { $("wldrivev").textContent = $("wldrive").value + " dBFS"; clearTimeout(wlSet.t); wlSet.t = setTimeout(() => wlSet({ drive: +$("wldrive").value, drive_link: S && S.winlink ? S.winlink.link : undefined }), 300); };
 const WLN = { hf: "VARA HF", fm: "VARA FM", packet: "packet", ardop: "ARDOP" };
-const PATT = [["varahf", "VARA HF"], ["varafm", "VARA FM"], ["ax25", "AX.25"], ["ardop", "ARDOP"], ["telnet", "Telnet"], ["ax25+agwpe", "AX.25+agwpe"]];
+const PATT = [["varahf", "VARA HF"], ["varafm", "VARA FM"], ["ax25", "AX.25"], ["ardop", "ARDOP"], ["telnet", "Telnet"], ["ax25+agwpe", "AX.25+agwpe"], ["pactor", "PACTOR"]];
 for (const [k, n] of PATT) {
   const l = document.createElement("label"); l.style.marginLeft = "8px";
   l.innerHTML = `<input type="checkbox" data-patt="${k}"> ${n}`; $("wlpat").appendChild(l);
@@ -1217,6 +1238,66 @@ async function wlStart(link) {
     return post("/api/winlink", { op: "start", link, stop_voice: true });
   }
   post("/api/winlink", { op: "start", link });
+}
+
+// ---------- mode scheduler
+const schPost = o => post("/api/sched", o);
+const DAYN = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+let schEdit = null;                                       // the entry being edited (null = a new one)
+$("schdays").innerHTML = DAYN.map((d, i) => `<label><input type="checkbox" data-d="${i}" checked>${d}</label>`).join(" ");
+$("schpause").onclick = () => schPost({ op: "pause" }); $("schresume").onclick = () => schPost({ op: "resume" });
+$("schdef").onclick = () => schPost({ op: "defaults" });
+function schOpts() {
+  const w = $("schwhat").value, F = S.sched.freqs; $("schst2").hidden = w !== "fax"; $("schk").hidden = w === "aprs";
+  if (w === "fax") {
+    if (!$("schst2").options.length) $("schst2").innerHTML = F.fax.map(s => `<option>${esc(s[0])}</option>`).join("");
+    const st = F.fax.find(s => s[0] === $("schst2").value) || F.fax[0];
+    $("schk").innerHTML = '<option value="auto">auto (best predicted on the air)</option>' + st[1].map(f => `<option value="${f}">${f} kHz</option>`).join("");
+  } else if (w === "navtex") $("schk").innerHTML = F.navtex.map(x => `<option value="${x[1]}">${esc(x[0])}</option>`).join("");
+  else if (w === "clock") $("schk").innerHTML = F.clock.map(f => `<option value="${f}">WWV ${f / 1000} MHz</option>`).join("");
+  else if (w === "wspr") $("schk").innerHTML = F.wspr.map(x => `<option value="${x[1]}">${esc(x[0])} (${x[1]} kHz)</option>`).join("");
+  $("schhint").textContent = w === "aprs" ? "APRS uses the frequency and settings on the APRS page; it transmits, so it must be where automatic control is allowed." : w === "fax" ? "auto: at the start, the frequency VOACAP predicts best among those on the air then (without VOACAP: the lower one at night, the higher one by day)." : "";
+}
+$("schwhat").onchange = $("schst2").onchange = schOpts;
+function schForm(e) {
+  schEdit = e || null; $("schform").hidden = false;
+  if (!$("schwhat").options.length) $("schwhat").innerHTML = Object.entries(S.sched.kinds).map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join("");
+  $("schwhat").value = e ? e.what : "fax"; $("schst2").value = e && e.station || "New Orleans NMG"; schOpts();
+  if (e && e.khz != null) $("schk").value = String(e.khz);
+  $("schname").value = e ? e.name : ""; $("schutc").value = e ? e.utc : ""; $("schmin").value = e ? e.minutes : 30;
+  for (const c of $("schdays").querySelectorAll("input")) c.checked = !e || e.days.includes(+c.dataset.d);
+}
+$("schadd").onclick = () => schForm(null); $("schcancel").onclick = () => { $("schform").hidden = true; };
+$("schsave").onclick = async () => {
+  const w = $("schwhat").value, k = $("schk").value;
+  const entry = { what: w, name: $("schname").value.trim(), utc: $("schutc").value.trim(), minutes: +$("schmin").value,
+    days: [...$("schdays").querySelectorAll("input")].filter(c => c.checked).map(c => +c.dataset.d), on: schEdit ? schEdit.on : true };
+  if (w === "fax") { entry.station = $("schst2").value; entry.khz = k === "auto" ? "auto" : +k; } else if (w !== "aprs") entry.khz = +k;
+  if (schEdit) entry.id = schEdit.id;
+  if (await schPost({ op: schEdit ? "update" : "add", entry })) $("schform").hidden = true;
+};
+$("schtab").onclick = e => { const b = e.target.closest("[data-sid]"); if (!b) return; const id = b.dataset.sid;
+  if (b.dataset.act === "on") schPost({ op: "on", id, on: b.checked });
+  if (b.dataset.act === "edit") schForm(S.sched.entries.find(x => x.id === id));
+  if (b.dataset.act === "del" && confirm("Delete this entry?")) schPost({ op: "delete", id }); };
+const hm = iso => iso.slice(11, 16);
+function schRender() {
+  const x = S && S.sched; if (!x) return;
+  $("schpause").hidden = x.paused; $("schresume").hidden = !x.paused;
+  const r = x.run, nx = x.next;
+  const t = (x.paused ? "<b>Paused:</b> nothing is started or stopped. " : r ? `<b>Now:</b> ${esc(r.name)} until ${new Date(r.end * 1000).toISOString().slice(11, 16)} UTC. ` : "Nothing scheduled is running. ") +
+    (x.waiting ? esc(x.waiting) + ". " : "") + (nx ? `Next: ${esc(nx.name)} at ${hm(nx.start)} UTC.` : "");
+  if ($("schst").innerHTML !== t) $("schst").innerHTML = t;
+  const STN = { now: "now", later: "", running: "running", done: "done", skipped: "skipped", taken: "taken over", interrupted: "paused for another", refused: "not allowed" };
+  const tl = x.timeline.map(o => `<tr class="${o.state === "running" ? "now" : ""}"><td>${hm(o.start)}–${hm(o.end)}</td><td>${esc(o.name)}</td><td class="${esc(o.state)}">${esc(STN[o.state] ?? o.state)}${o.note ? ": " + esc(o.note) : ""}</td></tr>`).join("") || '<tr><td class="small">Nothing in the next 24 hours.</td></tr>';
+  if ($("schtl").innerHTML !== tl) $("schtl").innerHTML = tl;
+  const det = e => e.what === "fax" ? `${esc(e.station)}, ${e.khz === "auto" ? "auto" : e.khz + " kHz"}` : e.what === "aprs" ? "APRS page settings" : e.khz + " kHz";
+  const days = e => e.days.length === 7 ? "daily" : e.days.map(d => DAYN[d]).join(" ");
+  const tb = x.entries.map(e => `<tr><td><input type="checkbox" data-act="on" data-sid="${esc(e.id)}" ${e.on ? "checked" : ""}></td><td>${esc(e.utc)}</td><td>${e.minutes} min</td><td>${days(e)}</td><td>${esc(e.name)}</td><td class="small">${esc(x.kinds[e.what] || e.what)}: ${det(e)}</td>` +
+    `<td><button data-act="edit" data-sid="${esc(e.id)}">Edit</button><button data-act="del" data-sid="${esc(e.id)}">Delete</button></td></tr>`).join("");
+  const th = tb ? "<tr><th></th><th>UTC</th><th>Length</th><th>Days</th><th>Name</th><th>What</th><th></th></tr>" + tb : '<tr><td class="small">No entries yet.</td></tr>';
+  if ($("schtab").innerHTML !== th) $("schtab").innerHTML = th;
+  const lg = x.log.join("\n"); if ($("schlog").textContent !== lg) { $("schlog").textContent = lg; $("schlog").scrollTop = 1e6; }
 }
 
 function wlRender() {

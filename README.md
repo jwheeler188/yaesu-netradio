@@ -157,8 +157,12 @@ correction), and sent from the computer's camera or a picture file with your cal
 which the bridge also serves on port 8443 with a certificate it makes for itself.
 
 **Receive** (mode button, nothing transmitted): HF weather fax from the NOAA / Coast Guard stations (start tone, phasing and
-slant correction, charts kept, optional schedule that only uses an idle radio), NAVTEX on 518 / 490 / 4209.5 kHz, and a radio
+slant correction, charts kept), NAVTEX on 518 / 490 / 4209.5 kHz, and a radio
 clock that decodes WWV's time code. All tested on real signals: a Point Reyes chart, and WWV's time matching the Pi's clock.
+
+**Schedule** (Schedule tab): modes at set UTC times (weather fax, NAVTEX, WWV clock, WSPR, APRS). Overlapping entries nest
+(APRS all day, weather charts in between), it only ever replaces what it started itself, using the controls takes a run over,
+and transmitting entries are held to the FCC 97.221 automatic-control frequencies. Comes with New Orleans weather fax times.
 
 **Winlink on the Pi** (optional, Winlink tab): xara (VARA HF-compatible modem) and Pat run on the Pi; open Pat's mailbox in the
 browser, connect to a gateway, Pat tunes the radio. xara reaches the radio through a loopback sound card and the bridge's own audio

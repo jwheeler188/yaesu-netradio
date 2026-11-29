@@ -1,0 +1,129 @@
+"""W5PL FT-897D network radio - the mode scheduler's timetable (no radio here: the bridge does the switching).
+
+Entries run every day (or on chosen weekdays) from a UTC time for some minutes. At any moment the entry whose window covers
+now and started most recently is the one that should run, so a long entry (APRS all day) is interrupted by a short one inside
+it (a weather chart at 06:05) and comes back afterwards. The bridge only ever replaces runs the scheduler started itself;
+a radio that anyone else is using is left alone (the slot is skipped after a grace time).
+"""
+import datetime, os, re
+
+KINDS = {"fax": "Weather fax", "navtex": "NAVTEX", "clock": "Radio clock (WWV)", "wspr": "WSPR", "aprs": "APRS"}
+TRANSMITS = {"aprs"}                          # kinds that transmit: they need a frequency where automatic control is allowed
+GRACE_S = 300                                 # a slot waits this long for a busy radio, then it is skipped
+DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+# "auto" for a fax station: the lower frequency at night, the higher by day (UTC hours of daylight on the US Gulf coast)
+FAX_AUTO = {"New Orleans NMG": (8503.9, 4317.9), "Point Reyes NMC": (12786.0, 8682.0), "Boston NMF": (9110.0, 6340.5),
+            "Kodiak NOJ": (8459.0, 4298.0), "Honolulu KVM70": (11090.0, 9982.5)}
+# frequencies a station uses only part of the day (UTC, from NOAA's schedules); the others are on at every broadcast
+FAX_ON = {("Boston NMF", 4235.0): ("02:30", "10:39"), ("Boston NMF", 12750.0): ("14:00", "22:39"),
+          ("New Orleans NMG", 17146.4): ("12:00", "20:45"), ("Point Reyes NMC", 4346.0): ("01:40", "16:08"),
+          ("Point Reyes NMC", 22527.0): ("18:40", "23:56"), ("Honolulu KVM70", 9982.5): ("05:19", "15:56"),
+          ("Honolulu KVM70", 16135.0): ("17:19", "03:56")}
+def on_air(station, khz, now):
+    w = FAX_ON.get((station, float(khz)))
+    if not w: return True
+    t = now.strftime("%H:%M"); a, b = w
+    return a <= t <= b if a <= b else (t >= a or t <= b)
+def daytime(hour): return 13 <= hour < 23
+def fax_khz(e, now, rel=None):
+    """The frequency for an entry: its own, or for "auto" the best predicted one on the air now (rel: {kHz: 0..1} from
+    VOACAP), else the station's lower frequency at night and the higher one by day."""
+    if e.get("khz") != "auto": return float(e["khz"])
+    st = e.get("station")
+    if rel:
+        on = {k: v for k, v in rel.items() if on_air(st, k, now)}
+        if on and max(on.values()) > 0: return max(on, key=on.get)
+    d, n = FAX_AUTO.get(st, (8503.9, 4317.9))
+    k = d if daytime(now.hour) else n
+    return k if on_air(st, k, now) else (n if k == d else d)
+
+# FCC 97.221(b): automatically controlled digital stations below 6 m only in these segments (MHz). Elsewhere below 50 MHz
+# 97.221(c) allows it only when answering a station under local or remote control, at most 500 Hz wide: a timetable
+# doesn't answer anyone, so a scheduled transmitting entry must be in one of these, or on 6 m and up.
+AUTO_HF = ((3.585, 3.600), (7.100, 7.105), (10.140, 10.150), (14.0950, 14.0995), (14.1005, 14.112), (18.105, 18.110),
+           (21.090, 21.100), (24.925, 24.930), (28.120, 28.189))
+def rule_check(kind, hz):
+    """-> "" if the entry may run unattended, else why not."""
+    if kind not in TRANSMITS: return ""
+    if not hz: return "the transmit frequency is not known"
+    mhz = hz / 1e6
+    if mhz >= 50 or any(lo <= mhz <= hi for lo, hi in AUTO_HF): return ""
+    return (f"{mhz:.4f} MHz: a station under automatic control may transmit below 6 m only in the FCC 97.221(b) segments "
+            "(e.g. 7.100-7.105, 14.0950-14.0995 MHz); a schedule can't be on this frequency")
+
+def new_id(): return os.urandom(4).hex()
+# New Orleans (the default: the Gulf), surface analyses and the forecast blocks; Point Reyes off until chosen.
+# Times from NOAA's hfgulf.txt / hfreyes.txt (dated 2024 / 2023): editable.
+DEFAULTS = [
+    {"name": "New Orleans surface analyses", "what": "fax", "station": "New Orleans NMG", "khz": "auto", "utc": "00:05", "minutes": 30},
+    {"name": "New Orleans surface analyses", "what": "fax", "station": "New Orleans NMG", "khz": "auto", "utc": "06:05", "minutes": 30},
+    {"name": "New Orleans forecasts", "what": "fax", "station": "New Orleans NMG", "khz": "auto", "utc": "06:55", "minutes": 95},
+    {"name": "New Orleans surface analyses", "what": "fax", "station": "New Orleans NMG", "khz": "auto", "utc": "12:05", "minutes": 30},
+    {"name": "New Orleans surface analyses", "what": "fax", "station": "New Orleans NMG", "khz": "auto", "utc": "18:05", "minutes": 30},
+    {"name": "New Orleans forecasts", "what": "fax", "station": "New Orleans NMG", "khz": "auto", "utc": "18:55", "minutes": 95},
+    {"name": "Point Reyes analyses", "what": "fax", "station": "Point Reyes NMC", "khz": "auto", "utc": "03:05", "minutes": 65, "on": False},
+    {"name": "Point Reyes analyses", "what": "fax", "station": "Point Reyes NMC", "khz": "auto", "utc": "15:05", "minutes": 65, "on": False},
+]
+def defaults():
+    return [dict({"id": new_id(), "on": True, "days": list(range(7)), "only_idle": True}, **d) for d in DEFAULTS]
+
+def clean(x, fax_stations, freqs):
+    """One entry from the panel -> the entry, or ValueError(why). fax_stations: names; freqs: {kind: [kHz, ...]} allowed."""
+    if not isinstance(x, dict): raise ValueError("bad entry")
+    what = x.get("what")
+    if what not in KINDS: raise ValueError("choose what to run")
+    t = str(x.get("utc") or "")
+    if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", t): raise ValueError(f"{t or 'no time'}: give the start as HH:MM UTC")
+    m = x.get("minutes")
+    if not isinstance(m, (int, float)) or isinstance(m, bool) or not 1 <= m <= 1440: raise ValueError("the length is 1 to 1440 minutes")
+    days = x.get("days", list(range(7)))
+    if not isinstance(days, list) or not days or any(d not in range(7) for d in days): raise ValueError("choose at least one day")
+    e = {"id": re.sub(r"[^0-9a-z]", "", str(x.get("id") or ""))[:12] or new_id(), "on": x.get("on") is not False, "what": what,
+         "name": str(x.get("name") or KINDS[what]).strip()[:60] or KINDS[what], "utc": t, "minutes": int(m), "days": sorted(set(days)),
+         "only_idle": True}
+    if what == "fax":
+        if x.get("station") not in fax_stations: raise ValueError("choose a fax station")
+        e["station"] = x["station"]
+        k = x.get("khz", "auto")
+        if k != "auto" and not (isinstance(k, (int, float)) and any(abs(k - f) < 0.05 for f in freqs.get(x["station"], ()))):
+            raise ValueError(f"{k} kHz is not one of {x['station']}'s frequencies")
+        e["khz"] = k if k == "auto" else float(k)
+    elif what in ("navtex", "clock", "wspr"):
+        k = x.get("khz")
+        if not isinstance(k, (int, float)) or not any(abs(k - f) < 0.05 for f in freqs.get(what, ())): raise ValueError("choose a frequency")
+        e["khz"] = float(k)
+    return e
+
+def _starts(e, now):
+    """The starts of e's windows that may cover now or come within a day: yesterday, today, tomorrow (UTC)."""
+    h, mi = map(int, e["utc"].split(":"))
+    base = now.replace(hour=h, minute=mi, second=0, microsecond=0)
+    for d in (-1, 0, 1):
+        s = base + datetime.timedelta(days=d)
+        if s.weekday() in e["days"]: yield s
+def key(e, start): return f"{e['id']}@{start:%Y-%m-%dT%H:%M}"
+def end_of(e, start): return start + datetime.timedelta(minutes=e["minutes"])
+
+def target(entries, now, status):
+    """-> (entry, start) that should run now, or None. Windows already finished with (skipped, taken over, done) don't count."""
+    best = None
+    for i, e in enumerate(entries):
+        if not e["on"]: continue
+        for s in _starts(e, now):
+            if s <= now < end_of(e, s) and status.get(key(e, s), {}).get("state") not in ("skipped", "taken", "done", "refused"):
+                if best is None or (s, i) >= (best[1], best[2]): best = (e, s, i)
+    return (best[0], best[1]) if best else None
+
+def timeline(entries, now, status, hours=24):
+    """Every window that ends after now and starts within `hours`, in order, with what happened or will."""
+    out = []
+    for e in entries:
+        if not e["on"]: continue
+        for s in _starts(e, now):
+            if end_of(e, s) > now and s < now + datetime.timedelta(hours=hours):
+                k = key(e, s); st_ = status.get(k, {})
+                out.append({"key": k, "id": e["id"], "name": e["name"], "what": e["what"], "start": s.strftime("%Y-%m-%dT%H:%MZ"),
+                            "end": end_of(e, s).strftime("%Y-%m-%dT%H:%MZ"), "state": st_.get("state", "now" if s <= now else "later"),
+                            "note": st_.get("note", "")})
+    return sorted(out, key=lambda r: r["start"])

@@ -142,6 +142,10 @@ licence, included in `third_party/xara`), ardopcf (the ARDOP modem, MIT licence,
   other sound cards keep their numbers), offers to install Rust with rustup if Rust 1.85 or newer isn't there (about
   250 MB in your home folder, no sudo, checked against its published checksum), builds xara with no internet (about
   3 minutes on a Pi 4) and installs it as `~/.local/bin/xara`. Steps already done are skipped.
+- **VOACAP (optional):** at the end it offers to install [voacapl](https://github.com/jawatson/voacapl), the propagation
+  predictor. With it, Pat's gateway list can sort by predicted link quality. It is downloaded from GitHub (checked against its
+  checksum), built on the Pi (a few minutes, needs `gfortran`, `autoconf` and `automake`, which it installs) and goes in
+  `/usr/local/bin`, with its data in `~/itshfbc`. It isn't bundled with this project because its licence isn't stated.
 - **Pat:** Ubuntu 24.04's own `pat` is 0.15.1, which has no settings page. For a newer one, put Pat's package
   (`pat_<version>_linux_arm64.deb` from [github.com/la5nta/pat/releases](https://github.com/la5nta/pat/releases)) in the
   `winlink/` folder before running the installer. A newer xara source archive (`xara….zip` / `.tar.gz`) there is used
@@ -390,9 +394,14 @@ decodes them. **Nothing is transmitted in this mode**: PTT and every sending fea
   (`pi/wefax/`, newest 50). **Start now** begins at once if you tune in partway through (no start tone heard; the lines start
   wherever they happen to, and the saved clock correction keeps them straight). Charts are sent at set times: see NOAA's
   [radiofax schedules](https://www.weather.gov/marine/radiofax_charts).
-- **Schedule** (under the chart): station, frequency, UTC time and minutes. At that time, if nobody is using the radio (nothing
-  running, no voice client, no one touched the controls for 10 minutes), the Pi tunes, receives, and afterwards puts the radio
-  back as it was; if it's in use, that one is skipped. Touching any control while it runs leaves the radio with you.
+- **Propagation:** with VOACAP installed (`pi/winlink-install.sh` offers it), the station menu shows each station's best
+  frequency for this hour and its predicted reliability (the chance a chart is readable), and the frequency menu shows every
+  frequency's %, marking those that are off the air at this hour. Picking a station tunes its best predicted frequency.
+  The prediction uses the Pi's position (the APRS position, else the Winlink grid), this month's sunspot number (from
+  Pat's copy of SIDC's prediction), each station's 4 kW, and a short whip here. It is a monthly average for the hour, not
+  today's conditions.
+- **Charts by themselves at set times:** the **Schedule** tab (5.17). A weather fax schedule made in an earlier version moves
+  there by itself.
 - **NAVTEX:** marine safety messages on 518 kHz (international, English), 490 kHz (national) and 4209.5 kHz. **Tune** puts the
   dial 1 kHz below. Messages (ZCZC … NNNN) are listed newest first with their id (station letter, type, number) and kept
   (`pi/navtex.json`); a message heard again is not listed twice. Stations send in set 10-minute slots every 4 hours, and 518
@@ -464,8 +473,9 @@ lower speeds, add `--unregistered` to xara's start-up options, or build without 
    the radio, and Pat shows why. PACTOR isn't available here. Pat asks for your Winlink password
    the first time; it stays in Pat's settings on the Pi.
    **Transports shown in Pat** (Winlink settings) picks which transports Pat's Connect window and its gateway list offer:
-   VARA HF, VARA FM, AX.25, ARDOP and Telnet out of the box, AX.25+agwpe if you tick it. PACTOR, AX.25+linux and
-   AX.25+serial-tnc need hardware the Pi doesn't have, so they never appear. Reload Pat's page after a change; a Connect
+   VARA HF, VARA FM, AX.25, ARDOP and Telnet out of the box; AX.25+agwpe and PACTOR if you tick them. PACTOR needs an SCS
+   modem, which isn't supported here, so a Connect over it is refused. AX.25+linux and AX.25+serial-tnc need hardware the Pi
+   doesn't have, so they never appear. Reload Pat's page after a change; a Connect
    on a transport that is turned off is refused.
 3. **■ Stop** when you are done (or **⏹ Stop all**).
 
@@ -549,6 +559,33 @@ APRS has **its own page**, `http://<Pi address>:8080/aprs`: the **APRS** part of
 QSO, CQs and beacons, broadcasts, VMail, alerts, the QSO log, and what is connected now. It never changes anything in VarAC and
 can't control it: VarAC runs in its own window, set up and operated as its author intends. The page reads
 `~/VarAC/VarAC.db` (the bridge's `--varac-db` option changes that) and says so if it isn't there.
+
+### 5.17 Schedule (modes at set times)
+
+The **Schedule** tab (next to Winlink) runs modes by themselves at set times: weather fax, NAVTEX, the radio clock, WSPR and
+APRS. Each entry has a start time in **UTC**, a length (1 minute to a whole day) and the days it runs (every day, or chosen weekdays).
+
+- **Overlapping entries:** the one that started last runs, and the longer one comes back after it. For example, APRS all day
+  (00:00 for 1440 minutes) with weather charts at 06:05 gives APRS, then the charts, then APRS again.
+- **It only replaces what it started itself.** If anyone else is using the radio (someone has control, a voice or data client
+  or a CAT app is connected, PSK/RTTY, CW, SSTV, Receive, Winlink or APRS was started by a person, or the controls were used
+  in the last 10 minutes), a slot waits up to 5 minutes and is then **skipped** ("radio in use"). It never switches while
+  transmitting.
+- **Manual control wins:** using any control during a scheduled run makes it yours ("taken over") and the schedule leaves the
+  radio alone. **⏸ Pause** stops it starting or stopping anything; **▶ Resume** hands the radio back. What is already running
+  and matches the current slot is taken back without a restart.
+- **Afterwards:** when nothing more is scheduled, the radio goes back to the frequency and mode it had before the first run.
+- **Weather fax defaults:** **Add the default weather fax times** adds New Orleans (NMG; the analyses at 00:05, 06:05, 12:05 and
+  18:05 UTC, and the forecast blocks at 06:55 and 18:55) and Point Reyes (NMC, 03:05 and 15:05, switched off). They are on
+  **auto** frequency: when the slot starts, the one VOACAP predicts best among those on the air then (without VOACAP, the
+  lower one at night and the higher one by day). A new Pi starts with them. The times are from
+  NOAA's schedules (dated 2023–2024), so check and edit them. From December 1 to May 14 the tropical cyclone slot carries the
+  48-hour high wind/wave warning chart instead.
+- **FCC 97.221:** an entry that transmits (APRS) runs under automatic control, so it must be on 6 m or higher, or in the HF
+  segments where automatic control is allowed (for example 7.100–7.105 or 14.0950–14.0995 MHz). Others are refused when saved
+  and again when they start. Receive-only entries can be anywhere.
+- **Next 24 hours** shows each window with what happened: running, done, skipped, taken over, or paused for another entry.
+  The **Log** keeps the last 200 lines. The schedule, its state and the log are kept in `pi/schedule.json` across restarts.
 
 ## 6. Audio settings reference
 

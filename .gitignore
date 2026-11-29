@@ -45,4 +45,6 @@ pi/receive.json
 pi/wefax/
 pi/navtex.json
 pi/wspr.json
+pi/schedule.json
+pi/voacap-run/
 pi/wspr-run/

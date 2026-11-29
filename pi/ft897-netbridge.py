@@ -32,6 +32,8 @@ import ft897_cw as cwm
 import ft897_kb as kbm
 import ft897_sstv as svm
 import ft897_rx as rxm
+import ft897_sched as sch
+import ft897_prop
 import ft897_aprs as aprs
 import ft897_varac
 import ft897_maps as maps
@@ -1044,7 +1046,7 @@ def rx_clean(j):
             if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", t) or not num(x.get("khz")) or not 1600 <= x["khz"] <= 30000: continue
             L.append({"id": str(x.get("id") or os.urandom(4).hex())[:12], "station": str(x.get("station") or "")[:40], "khz": float(x["khz"]),
                       "utc": t, "minutes": int(max(5, min(60, x.get("minutes") or 20))), "on": x.get("on") is not False, "last": str(x.get("last") or "")[:10]})
-        rxset["sched"] = L; ch.append("sched")
+        rxset["sched"] = L; ch.append("sched")          # (old weather fax schedule: sched_load moves it into the scheduler)
     return ch
 def rx_save():
     try:
@@ -1183,36 +1185,6 @@ def rx_idle():
     """Nobody is using the radio: nothing running, no voice client, no one touched the controls for 10 minutes."""
     return not (st["keyed"] or st["lsb"] or st["cw"] or st["kb"] or st["sv"] or st["rx"] or wl_running() or ap_running()
                 or st["audio"] is not None or time.time() - st["user_at"] < 600)
-def rx_sched_loop():
-    """Scheduled weather fax: on time, if the radio is free, tune and receive; afterwards put the radio back as it was."""
-    while True:
-        time.sleep(15); now = datetime.datetime.now(datetime.timezone.utc); hm = now.strftime("%H:%M"); day = now.strftime("%Y-%m-%d")
-        S = st["rx_sched"]
-        if S:
-            if not st["rx"] or st["user_at"] > S["started"]: st["rx_sched"] = None; continue      # someone took over: leave it to them
-            if time.time() > S["until"]:
-                fax_rx.stop("scheduled time over"); st["rx_sched"] = None; rx_set(False, "schedule ended")
-                for c in (f"M {S['mode']} 0", f"F {S['freq']}"):
-                    if S["mode"] and S["freq"]: rig.cmd(c)
-                if S["virt"] == "DCW": cw_on(S["carrier"])
-                elif S["virt"] == "DKB": kb_on()
-                elif S["virt"] == "DSV": sv_on()
-                log("weather fax: schedule over, the radio is back as it was")
-            continue
-        for x in rxset["sched"]:
-            if not x["on"] or x["utc"] != hm or x["last"] == day: continue
-            x["last"] = day; rx_save()
-            if not rx_idle(): log(f"weather fax: {x['station']} {x['utc']} UTC skipped: the radio is in use"); continue
-            r = rig.cmd("f")[1]; m = rig.cmd("m")[1]
-            try: f = int(float(r.get("Frequency", 0)))
-            except ValueError: f = 0
-            prev = {"freq": f, "mode": m.get("Mode"), "virt": cur_mode(), "carrier": vhz(st["rig"].get("freq") or 0)}
-            rxset["fax_khz"] = x["khz"]; rxset["fax_station"] = x["station"] or rxset["fax_station"]
-            c, e = rx_on("fax")
-            if c: log(f"weather fax: schedule could not tune: {e}"); continue
-            st["rx_sched"] = dict(prev, started=time.time(), until=time.time() + 60 * x["minutes"], id=x["id"])
-            log(f"weather fax: scheduled {x['station']} {x['khz']} kHz for {x['minutes']} min")
-            break
 def rx_op(ip, j, admin=False):
     op = j.get("op")
     if op == "set":
@@ -1249,7 +1221,7 @@ def rx_op(ip, j, admin=False):
 def rx_state():
     k = rxset["kind"]; fs = fax_rx.state
     out = {**rxset, "on": bool(st["rx"]), "dial": rx_dial(), "stations": rxm.FAX_STATIONS, "navtex_freqs": rxm.NAVTEX_FREQS, "wwv_freqs": rxm.WWV_FREQS,
-           "sched_now": st["rx_sched"]["id"] if st["rx_sched"] else None, "charts": fax_list()[:rxset["keep"]],
+           "sched_now": (sched["run"] or {}).get("id") if (sched["run"] or {}).get("what") in RX_KINDS else None, "prop": prop_state(), "charts": fax_list()[:rxset["keep"]],
            "fax": {"state": fs, "lines": len(fax_rx.rows) if fs == "image" else 0, "ppm": round(fax_rx.ppm, 1)}}
     if k == "navtex" or not st["rx"]:
         with rx_lock: out["nav"] = {"q": nav_rx.quality(), "text": nav_rx.text[-1500:], "msgs": rx_nav["msgs"][:50]}
@@ -1266,6 +1238,235 @@ def fax_live_png():
         if fax_rx.state != "image" or not fax_rx.rows: return None
         rows = list(fax_rx.rows)
     return rxm.png_grey(rows, rxm.FAX_W)
+
+# ---------------------------------------------------------------- propagation (ft897_prop.py): VOACAP for the fax stations
+# Needs voacapl (optional, pi/winlink-install.sh), a place (APRS position or the Winlink grid) and this month's sunspot number
+# (Pat keeps SIDC's prediction). Recomputed when the month, sunspot number or place changes (all stations take ~0.2 s).
+PROP = ft897_prop.Prop(os.path.join(os.path.dirname(os.path.abspath(__file__)), "voacap-run") if a.dummy else os.path.expanduser("~/.local/state/ft897-voacap"))
+def prop_loop():
+    while True:
+        now = datetime.datetime.now(datetime.timezone.utc)
+        if not PROP.ready(): PROP.err = "VOACAP (voacapl) is not installed: pi/winlink-install.sh offers it"
+        else:
+            ll = my_ll(); ssn = ft897_prop.pat_ssn(now)
+            if not ll: PROP.err = "no position: set the APRS position or the Winlink grid"
+            elif ssn is None: PROP.err = "no sunspot number yet (Pat downloads SIDC's prediction when it starts)"
+            else:
+                try: PROP.refresh(rxm.FAX_STATIONS, ll, now, ssn); PROP.err = ""
+                except (OSError, subprocess.SubprocessError, ValueError) as e: PROP.err = f"VOACAP did not run: {e}"
+        time.sleep(3 if a.dummy else 120)
+def fax_rel(name, now):
+    """{kHz: reliability 0..1} predicted for a fax station at this hour ({} = no prediction)."""
+    return {k: v[0] for k, v in PROP.at(name, now.hour).items()}
+def prop_state():
+    now = datetime.datetime.now(datetime.timezone.utc)
+    if not PROP.tab: return {"ok": False, "err": PROP.err}
+    return {"ok": True, "err": PROP.err, "ssn": PROP.ssn, "hour": now.hour,
+            "st": {n: {f"{k:g}": [round(r * 100), round(snr), sch.on_air(n, k, now)] for k, (r, snr) in PROP.at(n, now.hour).items()} for n in PROP.tab}}
+
+# ---------------------------------------------------------------- mode scheduler (ft897_sched.py: the timetable)
+# Runs presets on a daily UTC timetable. It only replaces runs it started itself: when anyone else uses the radio the slot
+# waits (sch.GRACE_S) and is then skipped; touching the controls during a scheduled run takes it over (the scheduler steps
+# back until Resume or the next free slot). When the last run ends, the radio goes back to how it was before.
+SCHED_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "schedule.json")
+RX_KINDS = ("fax", "navtex", "clock", "wspr")
+sched = {"entries": [], "paused": False, "status": {}, "log": collections.deque(maxlen=200), "run": None, "prev": None,
+         "resume_at": 0.0, "adopt": False, "waiting": ""}
+sched_lock = threading.Lock()                       # (a leaf: nothing else is taken while it is held)
+def sched_freqs():
+    return {**{n: f for n, f in rxm.FAX_STATIONS}, "navtex": [f for _, f in rxm.NAVTEX_FREQS], "clock": [float(f) for f in rxm.WWV_FREQS],
+            "wspr": [f for _, f in WSPR_BANDS]}
+def slog(msg):
+    with sched_lock: sched["log"].append(f"{time.strftime('%Y-%m-%d %H:%M', time.gmtime())}Z {msg}")
+    log("schedule: " + msg)
+def sched_save():
+    with sched_lock:
+        cut = time.strftime("%Y-%m-%dT%H:%M", time.gmtime(time.time() - 3 * 86400))
+        sched["status"] = {k: v for k, v in sched["status"].items() if k.split("@")[1] >= cut}
+        d = {"entries": sched["entries"], "paused": sched["paused"], "status": sched["status"], "log": list(sched["log"]), "prev": sched["prev"]}
+    try:
+        with open(SCHED_FILE + ".tmp", "w") as f: json.dump(d, f)
+        os.replace(SCHED_FILE + ".tmp", SCHED_FILE)
+    except OSError as e: log(f"schedule.json not saved: {e}")
+def sched_load():
+    try:
+        with open(SCHED_FILE) as f: d = json.load(f)
+    except (OSError, ValueError): d = None
+    stations = [n for n, _ in rxm.FAX_STATIONS]; fr = sched_freqs()
+    if isinstance(d, dict):
+        for x in d.get("entries") or []:
+            try: sched["entries"].append(sch.clean(x, stations, fr))
+            except ValueError: pass
+        sched["paused"] = d.get("paused") is True
+        sched["status"] = {k: v for k, v in (d.get("status") or {}).items() if isinstance(v, dict) and "@" in k}
+        sched["log"].extend(str(x) for x in (d.get("log") or [])[-200:])
+        if isinstance(d.get("prev"), dict): sched["prev"] = d["prev"]
+    elif not a.dummy: sched["entries"] = sch.defaults()             # first time: the weather fax defaults (tests add them themselves)
+    if rxset["sched"]:                                               # the old weather fax schedule moves in here
+        for x in rxset["sched"]:
+            sched["entries"].append({"id": x["id"] or sch.new_id(), "on": x["on"], "what": "fax", "name": f"{x['station'] or 'Weather fax'}",
+                                     "station": x["station"] if x["station"] in stations else rxset["fax_station"], "khz": x["khz"],
+                                     "utc": x["utc"], "minutes": x["minutes"], "days": list(range(7)), "only_idle": True})
+        rxset["sched"] = []; rx_save(); log("schedule: the weather fax schedule was moved into the scheduler")
+    sched_save()
+def sched_busy():
+    """Why the radio is not free for the scheduler ("" = free). Its own run doesn't count."""
+    run = sched["run"]; ours = (run or {}).get("what")
+    if st["keyed"]: return "transmitting"
+    if st["owner"]: return f"{label_of(st['owner'])} has control"
+    if st["lsb"] or st["cw"] or st["kb"] or st["sv"]: return "a data mode is on"
+    if st["rx"] and ours not in RX_KINDS: return "the receive mode is on"
+    if wl_radio(): return "Winlink is running"
+    if ap_running() and ours != "aprs": return "APRS is running"
+    if st["audio"] is not None and st.get("audio_ip") != "127.0.0.1": return "a voice or data client is connected"
+    if any(v["ip"] != "127.0.0.1" for v in st["cat_clients"].values()): return "an app is on the CAT port"
+    u = st["user_at"]
+    if u > sched["resume_at"] and time.time() - u < 600 and not (run and u <= run["started"]): return "someone used the controls in the last 10 minutes"
+    return ""
+def sched_taken(run):
+    """Why the scheduler's own run is no longer its own ("" = still its own)."""
+    if st["user_at"] > run["started"] + 1 and st["user_at"] > sched["resume_at"]: return "the controls were used"
+    if run["what"] in RX_KINDS and not (st["rx"] and rxset["kind"] == run["what"]): return "the receive mode was left"
+    if run["what"] == "aprs" and not ap_running(): return "APRS was stopped"
+    b = sched_busy()
+    return "" if not b or b == "transmitting" else b
+def sched_run_ok(e):
+    return sch.rule_check(e["what"], apset["freq"] if e["what"] == "aprs" else int((e.get("khz") if e.get("khz") != "auto" else 0) or 0) * 1000)
+def sched_start(e, s, now, back=False):
+    k = sch.key(e, s); why = sched_run_ok(e)
+    if why:
+        with sched_lock: sched["status"][k] = {"state": "refused", "note": why}
+        slog(f"{e['name']}: not started: {why}"); return
+    if e["what"] in RX_KINDS:
+        if e["what"] == "fax": rxset["fax_station"] = e["station"]; rxset["fax_khz"] = sch.fax_khz(e, now, fax_rel(e["station"], now))
+        elif e["what"] == "navtex": rxset["nav_khz"] = e["khz"]
+        elif e["what"] == "clock": rxset["wwv_khz"] = e["khz"]
+        elif e["what"] == "wspr": rxset["wspr_khz"] = e["khz"]
+        c, err = rx_on(e["what"])
+    else: c, err = ap_start("127.0.0.1")
+    if c:
+        with sched_lock: sched["status"][k] = {"state": "skipped", "note": err}
+        slog(f"{e['name']}: could not start: {err}"); return
+    late = int((now - s).total_seconds() // 60)
+    where = f" on {rxset['fax_khz'] if e['what'] == 'fax' else e.get('khz') or apset['freq'] / 1000:g} kHz"
+    note = "back" if back else f"started {late} min late" if late >= 1 else ""
+    with sched_lock:
+        sched["run"] = {"key": k, "id": e["id"], "what": e["what"], "name": e["name"], "started": time.time(), "end": sch.end_of(e, s).timestamp()}
+        sched["status"][k] = {"state": "running", "note": note}; sched["waiting"] = ""
+    slog(f"{e['name']}: {'back' if back else 'started'}{where}" + (f" ({note})" if note and not back else ""))
+def sched_stop(run):
+    if run["what"] in RX_KINDS: fax_rx.stop("schedule"); rx_set(False, "schedule")
+    elif run["what"] == "aprs": ap_stop("schedule")
+def sched_restore():
+    p = sched["prev"]; sched["prev"] = None
+    if p and p.get("freq") and p.get("mode"):
+        for c in (f"M {p['mode']} 0", f"F {p['freq']}"): rig.cmd(c)
+def sched_adopt(e, s):
+    """After Resume: what is running already is what this slot wants -> the scheduler's own again, without a restart."""
+    if e["what"] == "aprs" and ap_running() or e["what"] in RX_KINDS and st["rx"] and rxset["kind"] == e["what"]:
+        with sched_lock:
+            sched["run"] = {"key": sch.key(e, s), "id": e["id"], "what": e["what"], "name": e["name"], "started": time.time(), "end": sch.end_of(e, s).timestamp()}
+            sched["status"][sch.key(e, s)] = {"state": "running", "note": "resumed"}
+        slog(f"{e['name']}: resumed (already running)"); return True
+    return False
+def sched_tick():
+    now = datetime.datetime.now(datetime.timezone.utc)
+    with sched_lock:
+        if sched["paused"]: return
+        entries = list(sched["entries"]); status = dict(sched["status"]); run = sched["run"]; adopt = sched["adopt"]; sched["adopt"] = False
+    T = sch.target(entries, now, status)
+    if run:
+        why = sched_taken(run)
+        if why:
+            with sched_lock: sched["status"][run["key"]] = {"state": "taken", "note": why}; sched["run"] = None; sched["prev"] = None
+            slog(f"{run['name']}: taken over ({why}): the radio is left as it is"); sched_save(); return
+        if T and sch.key(*T) == run["key"]: return
+        if T and T[0]["id"] == run["id"] and T[1].timestamp() <= run["end"] + 60:     # the same entry goes on (an all-day one at
+            k = sch.key(*T)                                                          # midnight): carried over, not restarted
+            with sched_lock:
+                sched["status"][run["key"]] = {"state": "done", "note": ""}; sched["status"][k] = {"state": "running", "note": "carried on"}
+                sched["run"] = dict(run, key=k, end=sch.end_of(*T).timestamp())
+            sched_save(); return
+        if st["keyed"]: return                                       # never in the middle of a transmission
+        over = time.time() >= run["end"] - 1
+        with sched_lock:
+            sched["status"][run["key"]] = {"state": "done", "note": ""} if over else {"state": "interrupted", "note": f"for {T[0]['name']}" if T else ""}
+            sched["run"] = None
+        sched_stop(run)
+        if T is None:
+            sched_restore(); slog(f"{run['name']}: over, the radio is back as it was"); sched_save(); return
+        slog(f"{run['name']}: {'over' if over else 'paused'}, next: {T[0]['name']}")
+    if not T: return
+    e, s = T; k = sch.key(e, s); stt = status.get(k, {})
+    if adopt and sched_adopt(e, s): sched_save(); return
+    why = sched_busy()
+    if why:
+        if stt.get("state") not in ("interrupted", "running") and (now - s).total_seconds() > min(sch.GRACE_S, e["minutes"] * 30):
+            with sched_lock: sched["status"][k] = {"state": "skipped", "note": f"radio in use: {why}"}; sched["waiting"] = ""
+            slog(f"{e['name']} {s:%H:%M}Z skipped: radio in use ({why})"); sched_save()
+        else:
+            with sched_lock: sched["waiting"] = f"{e['name']} is waiting: {why}"
+        return
+    if sched["prev"] is None and not run:
+        f = rig.cmd("f")[1]; m = rig.cmd("m")[1]
+        try: hz = int(float(f.get("Frequency", 0)))
+        except ValueError: hz = 0
+        sched["prev"] = {"freq": hz, "mode": m.get("Mode")} if hz else None
+    sched_start(e, s, now, back=stt.get("state") == "interrupted"); sched_save()
+def sched_loop():
+    while True:
+        time.sleep(1 if a.dummy else 5)
+        sched_tick()
+def sched_op(ip, j):
+    op = j.get("op"); stations = [n for n, _ in rxm.FAX_STATIONS]
+    if op in ("add", "update"):
+        try: e = sch.clean(j.get("entry"), stations, sched_freqs())
+        except ValueError as x: return 1, str(x)
+        why = sched_run_ok(e)
+        if why: return 1, why
+        with sched_lock:
+            L = sched["entries"]; i = next((n for n, y in enumerate(L) if y["id"] == e["id"]), None)
+            if op == "update" and i is None: return 1, "no such entry"
+            if op == "add": e["id"] = sch.new_id(); L.append(e)
+            else: L[i] = e
+        slog(f"{'added' if op == 'add' else 'changed'} by {label_of(ip)}: {e['name']} {e['utc']}Z {e['minutes']} min"); sched_save(); return 0, ""
+    if op == "on":
+        with sched_lock:
+            for y in sched["entries"]:
+                if y["id"] == j.get("id"): y["on"] = j.get("on") is True
+        sched_save(); return 0, ""
+    if op == "delete":
+        with sched_lock: sched["entries"] = [y for y in sched["entries"] if y["id"] != j.get("id")]
+        sched_save(); return 0, ""
+    if op == "defaults":
+        have = {(y["what"], y.get("station"), y["utc"]) for y in sched["entries"]}
+        add = [d for d in sch.defaults() if (d["what"], d.get("station"), d["utc"]) not in have]
+        with sched_lock: sched["entries"].extend(add)
+        slog(f"{len(add)} default weather fax entries added by {label_of(ip)}"); sched_save(); return 0, ""
+    if op == "pause":
+        with sched_lock:
+            sched["paused"] = True; run = sched["run"]; sched["run"] = None; sched["prev"] = None
+            if run: sched["status"][run["key"]] = {"state": "taken", "note": "paused"}
+        slog(f"paused by {label_of(ip)}" + (": the radio is left as it is" if run else "")); sched_save(); return 0, ""
+    if op == "resume":
+        now = datetime.datetime.now(datetime.timezone.utc)
+        with sched_lock:
+            sched["paused"] = False; sched["resume_at"] = time.time(); sched["adopt"] = True
+            for k, v in list(sched["status"].items()):         # windows still open that were taken over or skipped: try them again
+                y = next((e for e in sched["entries"] if e["id"] == k.split("@")[0]), None)
+                if y and v.get("state") in ("taken", "skipped"):
+                    s0 = datetime.datetime.strptime(k.split("@")[1], "%Y-%m-%dT%H:%M").replace(tzinfo=datetime.timezone.utc)
+                    if s0 <= now < sch.end_of(y, s0): del sched["status"][k]
+        slog(f"resumed by {label_of(ip)}"); sched_save(); return 0, ""
+    return 1, "unknown schedule command"
+def sched_state():
+    now = datetime.datetime.now(datetime.timezone.utc)
+    with sched_lock:
+        E = list(sched["entries"]); S = dict(sched["status"]); run = dict(sched["run"]) if sched["run"] else None
+        out = {"paused": sched["paused"], "waiting": sched["waiting"], "log": list(sched["log"])[-40:]}
+    tl = sch.timeline(E, now, S)
+    return {**out, "entries": E, "run": run, "timeline": tl, "next": next((r for r in tl if r["state"] == "later"), None),
+            "kinds": sch.KINDS, "freqs": {"navtex": rxm.NAVTEX_FREQS, "clock": rxm.WWV_FREQS, "wspr": WSPR_BANDS, "fax": rxm.FAX_STATIONS}}
 
 # ---------------------------------------------------------------- HTTPS (the same panel; browsers allow the webcam only on secure pages)
 TLS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tls")
@@ -1762,9 +1963,10 @@ def audio_server():
 
 # ---------------------------------------------------------------- Winlink on the Pi: xara (VARA-compatible modem) + Pat (mail)
 WL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "winlink.json")
-# Transports in Pat's Connect window that work on this Pi (Pat's names), and which are shown out of the box. PACTOR (no SCS
-# modem), AX.25+linux and AX.25+serial-tnc can't work here, so the bridge always takes them out of Pat's page.
-PAT_TRANSPORTS = {"varahf": "VARA HF", "varafm": "VARA FM", "ax25": "AX.25", "ardop": "ARDOP", "telnet": "Telnet", "ax25+agwpe": "AX.25+agwpe"}
+# Transports in Pat's Connect window that can be shown (Pat's names), and which are shown out of the box. PACTOR can be shown,
+# but a Connect over it is refused (it needs an SCS modem, not supported here). AX.25+linux and AX.25+serial-tnc can't work
+# here, so the bridge always takes them out of Pat's page.
+PAT_TRANSPORTS = {"varahf": "VARA HF", "varafm": "VARA FM", "ax25": "AX.25", "ardop": "ARDOP", "telnet": "Telnet", "ax25+agwpe": "AX.25+agwpe", "pactor": "PACTOR"}
 PAT_SHOW = ["varahf", "varafm", "ax25", "ardop", "telnet"]
 WLDEF = {"call": "", "locator": "", "bw": 2300, "drive": -12.0, "link": "hf", "fm": "wide", "drives": {}, "pat_show": PAT_SHOW}   # drive: as for WSJT-X, no ALC; drives: per link
 # link: "hf" VARA HF (xara, radio in DIG), "fm" VARA FM (xara, radio in FM), "packet" 1200 baud AX.25 (Dire Wolf, radio in FM),
@@ -2079,7 +2281,7 @@ def pat_hook(path):
             wl["log"].append(f"{time.strftime('%H:%M:%S')} bridge: Connect {url[:80]}")
     return None
 PAT_PAGES = ("/", "/ui", "/ui/")
-PAT_MODE = {"varahf": ("varahf",), "varafm": ("varafm",), "ardop": ("ardop",), "packet": ("ax25", "ax25+agwpe")}   # gateway list -> transports
+PAT_MODE = {"varahf": ("varahf",), "varafm": ("varafm",), "ardop": ("ardop",), "packet": ("ax25", "ax25+agwpe"), "pactor": ("pactor",)}   # gateway list -> transports
 def pat_filter(html):
     """Pat's page with the transports turned off (and those that can't work here) taken out of its Connect window and its
     gateway list's mode menu. Pat has no setting for this: the options are fixed in its page."""
@@ -3247,7 +3449,7 @@ def state_for(ip, role=""):
         cats = [{"ip": v["ip"], "name": host_name(v["ip"]), "since": int(now - v["since"])}
                 for v in st["cat_clients"].values() if v["ip"] != "127.0.0.1"]
         panels = [{"ip": k, "name": v["name"]} for k, v in st["panels"].items() if now - v["seen"] < 5]
-        return {"bridge": VERSION, "release": RELEASE, "radio": {"key": RADIO.key, "name": RADIO.name, "min": RADIO.min_hz, "max": RADIO.max_hz, "caps": RADIO.caps, "ticks": RADIO.ticks, "problem": radio.check()}, "you": ip, "rig_ok": st["rig_ok"] and not st["cat_dead"], "rig": {**st["rig"], "freq": hz, "mode": "DLSB" if st["lsb"] else "DCW", "dial": st["rig"].get("freq")} if st["lsb"] or st["cw"] else {**st["rig"], "mode": "DKB" if st["kb"] else "DSV" if st["sv"] else "DRX", "dial": st["rig"].get("freq")} if (st["kb"] or st["sv"] or st["rx"]) and st["rig"].get("mode") == "PKTUSB" else dict(st["rig"]), "lsb": st["lsb"], "cw": cw_state(), "kb": kb_state(), "sv": sv_state(), "rx": rx_state(), "winlink": wl_state(), "aprs": ap_summary(), "rpt": {**st["rpt"], "tx": tx_freq(hz, st["rig"].get("mode")) if hz else 0},
+        return {"bridge": VERSION, "release": RELEASE, "radio": {"key": RADIO.key, "name": RADIO.name, "min": RADIO.min_hz, "max": RADIO.max_hz, "caps": RADIO.caps, "ticks": RADIO.ticks, "problem": radio.check()}, "you": ip, "rig_ok": st["rig_ok"] and not st["cat_dead"], "rig": {**st["rig"], "freq": hz, "mode": "DLSB" if st["lsb"] else "DCW", "dial": st["rig"].get("freq")} if st["lsb"] or st["cw"] else {**st["rig"], "mode": "DKB" if st["kb"] else "DSV" if st["sv"] else "DRX", "dial": st["rig"].get("freq")} if (st["kb"] or st["sv"] or st["rx"]) and st["rig"].get("mode") == "PKTUSB" else dict(st["rig"]), "lsb": st["lsb"], "cw": cw_state(), "kb": kb_state(), "sv": sv_state(), "rx": rx_state(), "sched": sched_state(), "winlink": wl_state(), "aprs": ap_summary(), "rpt": {**st["rpt"], "tx": tx_freq(hz, st["rig"].get("mode")) if hz else 0},
                 "rig_age": round(now - st["rig"].get("ts", 0), 1), "rit": st["rit"], "smeter_live": st.get("smeter_live", False),
                 "rep_v": rep["v"], "dcs_codes": DCS, "listening": st["audio"] is not None,
                 "client": st.get("client") if st["audio"] is not None and now - st.get("client_ts", 0) < 5 else None,
@@ -3416,6 +3618,8 @@ class Web(BaseHTTPRequestHandler):
             if not allowed(ip):
                 if self.path == "/api/ptt" and not j.get("on"): return self.reply(200, {"ok": True})
                 return self.reply(403, {"error": why_not()})
+            if self.path in ("/api/ptt", "/api/aprs", "/api/winlink", "/api/rx", "/api/sstv", "/api/kb", "/api/cw"):
+                st["user_at"] = time.time()                  # someone is using the radio: the scheduler steps back
             if self.path == "/api/ptt":
                 c, err = web_ptt(ip, j.get("on") is True, j.get("start") is True)
             elif self.path == "/api/maps":
@@ -3429,6 +3633,8 @@ class Web(BaseHTTPRequestHandler):
                 c, err = wl_op(ip, j)
             elif self.path == "/api/rx":
                 c, err = rx_op(ip, j, admin)
+            elif self.path == "/api/sched":
+                c, err = sched_op(ip, j)
             elif self.path == "/api/sstv":
                 c, err = sv_op(ip, j, admin)
                 if c == 0 and isinstance(err, dict): return self.reply(200, {"ok": True, **err})
@@ -3507,7 +3713,7 @@ def on_stop(signum, frame):
     log("bridge stopped"); os._exit(0)
 
 if __name__ == "__main__":
-    acc.load(); rpt_load(); cw_load(); wl_load(); ap_load(); adv_load(); kb_load(); sv_load(); rx_load(); cw_dec.set_f(cwset["pitch"])
+    acc.load(); rpt_load(); cw_load(); wl_load(); ap_load(); adv_load(); kb_load(); sv_load(); rx_load(); sched_load(); cw_dec.set_f(cwset["pitch"])
     if acc.problem: log(acc.problem + ": no transmitting until the administration page is saved")
     signal.signal(signal.SIGTERM, on_stop); signal.signal(signal.SIGINT, on_stop)
     log(f"W5PL FT-897D network bridge {VERSION} (yaesu-netradio {RELEASE})" + (f", radio {RADIO.name}" if RADIO.key != "ft897d" else "") + (" (DUMMY test mode)" if a.dummy else ""))
@@ -3516,6 +3722,6 @@ if __name__ == "__main__":
             try: fn()
             except Exception as e:
                 import traceback; log(f"{fn.__name__} failed: {e!r}\n{traceback.format_exc()}"); time.sleep(2)
-    for fn in (rig_loop, watchdog, cat_server, audio_server, rx_loop, tx_loop, poller, web_server, cw_loop, cw_rx_loop, kb_loop, kb_rx_loop, sv_loop, sv_rx_loop, tls_server, rx_dec_loop, rx_sched_loop, ap_kiss_loop, ap_is_loop, ap_house_loop):
+    for fn in (rig_loop, watchdog, cat_server, audio_server, rx_loop, tx_loop, poller, web_server, cw_loop, cw_rx_loop, kb_loop, kb_rx_loop, sv_loop, sv_rx_loop, tls_server, rx_dec_loop, sched_loop, prop_loop, ap_kiss_loop, ap_is_loop, ap_house_loop):
         threading.Thread(target=supervised, args=(fn,), daemon=True).start()
     while True: time.sleep(3600)

@@ -73,11 +73,18 @@ play(wwv(41,13,333,26,4))
 w=waitfor(lambda: (R().get("clock") or {}).get("time"),250); c=(R().get("clock") or {}).get("time")
 t("... the time decoded from the time code (13:4x UTC, day 333, 2026)",c and c["hour"]==13 and 41<=c["minute"]<=44 and c["doy"]==333 and c["year"]==2026,c)
 
-# schedule
-now=datetime.datetime.now(datetime.timezone.utc); hm=(now+datetime.timedelta(minutes=1)).strftime("%H:%M")
-r=rx(op="set",tune=False,sched=[{"station":"Boston NMF","khz":9110.0,"utc":hm,"minutes":10}])
-t("schedule entry kept",r[0]==200 and R()["sched"] and R()["sched"][0]["utc"]==hm)
-t("bad time refused (ignored)",rx(op="set",tune=False,sched=[{"station":"x","khz":9110.0,"utc":"25:99"}])[0]==200 and R()["sched"]==[])
+# (scheduled charts: test_sched)
+# propagation: VOACAP for every fax station (only where voacapl is installed)
+import shutil
+if shutil.which("voacapl") or os.path.exists("/usr/local/bin/voacapl"):
+    req(A,"/api/winlink",{"op":"set","locator":"FN31pr"})
+    w=waitfor(lambda: (R().get("prop") or {}).get("ok"),20); P=R().get("prop") or {}
+    t("VOACAP prediction for every fax station, this hour",w is not None and set(P.get("st",{}))==set(n for n,_ in X.FAX_STATIONS) and P["ssn"]>0,P.get("err"))
+    nmg=P.get("st",{}).get("New Orleans NMG",{})
+    t("... each frequency: reliability %, SNR, on the air now",len(nmg)==4 and all(0<=v[0]<=100 and isinstance(v[2],bool) for v in nmg.values()),nmg)
+    hr=datetime.datetime.now(datetime.timezone.utc).hour
+    t("... 17146.4 kHz shown off the air outside 12:00-20:45 UTC",nmg.get("17146.4",[0,0,None])[2]==(12<=hr<=20),nmg.get("17146.4"))
+else: print("(VOACAP not installed: prediction checks skipped)")
 r=cmd(a="mode",mode="USB"); time.sleep(.8); t("another mode leaves Receive",not R()["on"])
 log=open("log_"+os.path.basename(sys.argv[0])[:-3]+".txt").read(); t("no tracebacks",log.count("Traceback")==0)
 print(f"{ok} passed, {bad} failed")
