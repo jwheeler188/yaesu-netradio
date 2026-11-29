@@ -313,7 +313,10 @@ class WwvRx:
             s = self.done_to
             if s >= self.base: self._read(s)
             nxt = s + 100; d = ((r - nxt) % 100 + 50) % 100 - 50
-            self.done_to = nxt + max(-2, min(2, d))
+            if abs(d) > 6:                                # the seconds start somewhere else now (another signal, or WWV after
+                self.soft.clear(); self.frame = None      # something else): what was read before doesn't belong to its minutes
+                self.done_to = nxt + d
+            else: self.done_to = nxt + max(-2, min(2, d))
     def _read(self, s):
         a = s - self.base; c = self.cv
         on = sum(c[a + j] for j in range(3, 20)); ref = (on / abs(on)).conjugate() if abs(on) else 1    # this second's own phase
@@ -349,9 +352,12 @@ class WwvRx:
         M = starts[-4:]                                       # up to four minutes
         bit = lambda j: sum(S[i + j][0] for i in M)
         val = lambda pairs: sum(w for j, w in pairs if bit(j) > 0)
-        hr = val([(20, 1), (21, 2), (22, 4), (23, 8), (25, 10), (26, 20)])
-        doy = val([(30, 1), (31, 2), (32, 4), (33, 8), (35, 10), (36, 20), (37, 40), (38, 80), (40, 100), (41, 200)])
-        yr = val([(4, 1), (5, 2), (6, 4), (7, 8), (51, 10), (52, 20), (53, 40), (54, 80)])
+        HR = [(20, 1), (21, 2), (22, 4), (23, 8), (25, 10), (26, 20)]
+        DOY = [(30, 1), (31, 2), (32, 4), (33, 8), (35, 10), (36, 20), (37, 40), (38, 80), (40, 100), (41, 200)]
+        YR = [(4, 1), (5, 2), (6, 4), (7, 8), (51, 10), (52, 20), (53, 40), (54, 80)]
+        # every bit clearly one way (a clean bit is about +-0.5 a minute): no time shown from a bit that is only a guess
+        if min(abs(bit(j)) for j, _ in HR + DOY + YR) < 0.2 * len(M): return
+        hr, doy, yr = val(HR), val(DOY), val(YR)
         dut = (1 if bit(50) > 0 else -1) * (0.1 * (bit(56) > 0) + 0.2 * (bit(57) > 0) + 0.4 * (bit(58) > 0))
         MW = [(10, 1), (11, 2), (12, 4), (13, 8), (15, 10), (16, 20), (17, 40)]
         def mscore(m):                                        # the last minute is m; the one before m-1, ...
