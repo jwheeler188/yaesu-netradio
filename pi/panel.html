@@ -455,6 +455,7 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
         <span class="small" id="wlbwl">Bandwidth</span><select id="wlbw"><option value="500">VARA 500</option><option value="2300">VARA 2300</option><option value="2750">VARA 2750</option></select><select id="wlfm" hidden title="Narrow for 12.5 kHz channels; wide is faster where the gateway allows it"><option value="narrow">narrow</option><option value="wide">wide</option></select>
         <span class="small" id="wldrivel">Drive</span><input type="range" id="wldrive" min="-30" max="0" step="1" style="width:100px" aria-label="Drive"><span id="wldrivev" class="small" style="min-width:56px"></span></div>
       <div class="small" id="wladv" style="margin-top:4px"></div>
+      <div class="row small" id="wlpat" style="margin-top:6px" title="Pat's Connect window and its gateway list offer only these (reload Pat's page after a change). PACTOR, AX.25+linux and AX.25+serial-tnc need hardware this Pi doesn't have, so they are never shown."><span>Transports shown in Pat:</span></div>
       <div class="small" style="margin-top:8px">Start Winlink under the radio display: pick the link (VARA HF, VARA FM, AX.25 packet, ARDOP or Telnet), then ▶ Start, then ✉ Mailbox.
         In Pat, Connect with the same link and pick a gateway from its list: Pat tunes the radio. Pat asks for your Winlink password the first time; it stays on the Pi.
         Over the radio, Winlink has the radio to itself (no voice client, no APRS) and every transmit lock and safety check still applies. Telnet goes over the internet and leaves the radio alone.</div>
@@ -1197,6 +1198,12 @@ $("wlfm").onchange = () => wlSet({ fm: $("wlfm").value });
 function wlShow(L) { $("wlbw").hidden = L !== "hf"; $("wlfm").hidden = L !== "fm"; $("wlbwl").hidden = !(L === "hf" || L === "fm"); $("wldrive").hidden = $("wldrivel").hidden = $("wldrivev").hidden = L === "telnet"; }
 $("wldrive").oninput = () => { $("wldrivev").textContent = $("wldrive").value + " dBFS"; clearTimeout(wlSet.t); wlSet.t = setTimeout(() => wlSet({ drive: +$("wldrive").value, drive_link: S && S.winlink ? S.winlink.link : undefined }), 300); };
 const WLN = { hf: "VARA HF", fm: "VARA FM", packet: "packet", ardop: "ARDOP" };
+const PATT = [["varahf", "VARA HF"], ["varafm", "VARA FM"], ["ax25", "AX.25"], ["ardop", "ARDOP"], ["telnet", "Telnet"], ["ax25+agwpe", "AX.25+agwpe"]];
+for (const [k, n] of PATT) {
+  const l = document.createElement("label"); l.style.marginLeft = "8px";
+  l.innerHTML = `<input type="checkbox" data-patt="${k}"> ${n}`; $("wlpat").appendChild(l);
+}
+$("wlpat").onchange = () => wlSet({ pat_show: [...$("wlpat").querySelectorAll("input[data-patt]")].filter(c => c.checked).map(c => c.dataset.patt) });
 function advHtml(ad, name, canSet) {
   if (!ad) return "";
   const col = ad.verdict === "lower" ? "var(--warn)" : ad.verdict === "raise" ? "var(--accent)" : "";
@@ -1217,6 +1224,7 @@ function wlRender() {
   const act = document.activeElement, fresh = Date.now() - wlSetAt > 1500;
   if (fresh && act !== $("wlcall")) $("wlcall").value = w.call; if (fresh && act !== $("wlloc")) $("wlloc").value = w.locator;
   if (fresh) { $("wlbw").value = String(w.bw); $("wlfm").value = w.fm; wlShow(w.link); }
+  if (fresh && w.pat_show) for (const c of $("wlpat").querySelectorAll("input[data-patt]")) c.checked = w.pat_show.includes(c.dataset.patt);
   if (fresh) { if (act !== $("wldrive")) { $("wldrive").value = w.drive; $("wldrivev").textContent = Math.round(w.drive) + " dBFS"; } }
   const parts = Object.entries(w.alive || {}).map(([k, v]) => (v ? "● " : "○ ") + k).join("  ");
   $("wlstat").textContent = w.missing ? "Not ready: " + w.missing : w.on ? `Winlink is running over ${w.link_name} (${parts}), started by ${w.by || "?"} ${ago(w.since)} ago.` + (w.err ? " " + w.err : "") : "Winlink is off." + (w.err ? " Last time: " + w.err : "");

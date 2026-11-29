@@ -463,6 +463,10 @@ lower speeds, add `--unregistered` to xara's start-up options, or build without 
    (and for VARA HF uses the bandwidth Pat asks for). Over the radio, a connected voice client or APRS keeps Pat from taking
    the radio, and Pat shows why. PACTOR isn't available here. Pat asks for your Winlink password
    the first time; it stays in Pat's settings on the Pi.
+   **Transports shown in Pat** (Winlink settings) picks which transports Pat's Connect window and its gateway list offer:
+   VARA HF, VARA FM, AX.25, ARDOP and Telnet out of the box, AX.25+agwpe if you tick it. PACTOR, AX.25+linux and
+   AX.25+serial-tnc need hardware the Pi doesn't have, so they never appear. Reload Pat's page after a change; a Connect
+   on a transport that is turned off is refused.
 3. **■ Stop** when you are done (or **⏹ Stop all**).
 
 The modem keys the radio through the bridge's CAT port, so every lock, the transmit time limit and the high-SWR shutdown

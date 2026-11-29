@@ -83,6 +83,19 @@ def pat(path):
 def procs(): return subprocess.run(["ps","-eo","args"],capture_output=True,text=True).stdout
 wl(op="set",link="hf",bw=2300,drive=-8); r=wl(op="start"); time.sleep(4); x=W_()
 t("VARA HF running, Pat's page answers through the bridge",r[0]==200 and x["on"] and pat("/")==(200,"fake Pat"),x["alive"])
+def ui():
+    c=http.client.HTTPConnection("127.0.0.1",18092,timeout=20); c.request("GET","/ui",headers={"Accept-Encoding":"gzip, deflate"}); r=c.getresponse(); b=r.read().decode(); return b
+def opts(b, sel): i=b.index('id="'+sel+'"'); return re.findall(r'<option value="([^"]*)"', b[i:b.index("</select>",i)])
+b=ui(); T=opts(b,"transportSelect"); M=opts(b,"modeSearchSelect")
+t("Pat's Connect window: VARA HF/FM, AX.25, ARDOP, Telnet; no PACTOR or the advanced AX.25 ones",sorted(T)==["ardop","ax25","telnet","varafm","varahf"] and "advanced" not in b,T)
+t("... its gateway list has no Pactor",M==["","ardop","packet","varafm","varahf"] and "40m" in b,M)
+r=wl(op="set",pat_show=["varahf","varafm","ax25","telnet","ax25+agwpe","pactor"]); x=W_()
+t("transports setting kept (only ones that work here)",r[0]==200 and x["pat_show"]==["varahf","varafm","ax25","telnet","ax25+agwpe"] and json.load(open("winlink.json"))["pat_show"]==x["pat_show"],x.get("pat_show"))
+b=ui(); T=opts(b,"transportSelect"); M=opts(b,"modeSearchSelect")
+t("... ARDOP off: gone from both lists, AX.25+agwpe on",sorted(T)==["ax25","ax25+agwpe","telnet","varafm","varahf"] and "ardop" not in M and "advanced" in b,(T,M))
+r=pat("/api/connect?url="+urllib.parse.quote("ardop:///N0CALL?freq=7102")); t("... and Connect with ARDOP refused, says why",r[0]==409 and "Transports shown in Pat" in r[1],r)
+r=pat("/api/connect?url="+urllib.parse.quote("pactor:///N0CALL")); t("PACTOR refused",r[0]==400,r)
+wl(op="set",pat_show=["varahf","varafm","ax25","ardop","telnet"])
 t("Pat itself listens on this Pi only",json.load(open("pat-config.json"))["http_addr"]=="127.0.0.1:18093")
 pat("/api/rmslist?mode=varafm&band=&force-download=false"); time.sleep(4); x=W_(); s=st(A)
 t("VARA FM picked in Pat: xara restarted for FM, radio in FM",x["link"]=="fm" and set(x["alive"])=={"audio","xara","pat"} and all(x["alive"].values()) and s["rig"]["mode"]=="FM",(x["link"],x["alive"],s["rig"]["mode"]))

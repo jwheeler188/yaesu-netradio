@@ -1762,14 +1762,18 @@ def audio_server():
 
 # ---------------------------------------------------------------- Winlink on the Pi: xara (VARA-compatible modem) + Pat (mail)
 WL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "winlink.json")
-WLDEF = {"call": "", "locator": "", "bw": 2300, "drive": -12.0, "link": "hf", "fm": "wide", "drives": {}}   # drive: as for WSJT-X, no ALC; drives: per link
+# Transports in Pat's Connect window that work on this Pi (Pat's names), and which are shown out of the box. PACTOR (no SCS
+# modem), AX.25+linux and AX.25+serial-tnc can't work here, so the bridge always takes them out of Pat's page.
+PAT_TRANSPORTS = {"varahf": "VARA HF", "varafm": "VARA FM", "ax25": "AX.25", "ardop": "ARDOP", "telnet": "Telnet", "ax25+agwpe": "AX.25+agwpe"}
+PAT_SHOW = ["varahf", "varafm", "ax25", "ardop", "telnet"]
+WLDEF = {"call": "", "locator": "", "bw": 2300, "drive": -12.0, "link": "hf", "fm": "wide", "drives": {}, "pat_show": PAT_SHOW}   # drive: as for WSJT-X, no ALC; drives: per link
 # link: "hf" VARA HF (xara, radio in DIG), "fm" VARA FM (xara, radio in FM), "packet" 1200 baud AX.25 (Dire Wolf, radio in FM),
 # "telnet" Pat alone over the internet (no radio: the voice client and APRS are left alone)
 WL_LINKS = {"hf": "VARA HF", "fm": "VARA FM", "packet": "packet (1200 baud)", "ardop": "ARDOP (HF)", "telnet": "Telnet (internet)"}
 # "ardop": ardopcf (radio in DIG); it asks Pat to key the radio, and Pat does that through the bridge's CAT port
 WL_ARDOP = 18515 if a.dummy else 8515             # ardopcf's host port (its data port is the next one), 127.0.0.1 only: localonly.c
 WL_AGW = 18010 if a.dummy else 8000                 # Dire Wolf's AGW port for Pat (127.0.0.1 only: see localonly.c)
-wlset = dict(WLDEF, drives={})
+wlset = dict(WLDEF, drives={}, pat_show=list(PAT_SHOW))
 def wl_drive(L=None):
     """The Drive for a link: its own once set, else the one shared setting (from before links had their own)."""
     return float(wlset["drives"].get(L or wlset["link"], wlset["drive"]))
@@ -1789,6 +1793,7 @@ def wl_clean(j):
     if j.get("bw") in (500, 2300, 2750): wlset["bw"] = j["bw"]
     if j.get("link") in WL_LINKS: wlset["link"] = j["link"]
     if j.get("fm") in ("narrow", "wide"): wlset["fm"] = j["fm"]
+    if isinstance(j.get("pat_show"), list): wlset["pat_show"] = [k for k in PAT_TRANSPORTS if k in j["pat_show"]]
     num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
     if isinstance(j.get("drives"), dict):
         wlset["drives"] = {k: float(max(-30, min(0, v))) for k, v in j["drives"].items() if k in WL_LINKS and k != "telnet" and num(v)}
@@ -2062,6 +2067,8 @@ def pat_hook(path):
     elif u.path == "/api/connect":
         url = (q.get("url") or [""])[0]; sch = url.split(":", 1)[0].lower(); L = PAT_SCHEME.get(sch)
         if L is None and sch: return 400, f"{sch} is not available on this Pi: use VARA HF, VARA FM, AX.25, ARDOP or Telnet"
+        if sch and sch not in wlset["pat_show"]:
+            return 409, f"{PAT_TRANSPORTS.get(sch, sch)} is turned off in the panel's Winlink settings (Transports shown in Pat)"
         if L:
             bw = None
             try: bw = int(urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).get("bw", ["0"])[0])
@@ -2071,6 +2078,38 @@ def pat_hook(path):
             if not wl_modem_ready(L): wl["log"].append(f"{time.strftime('%H:%M:%S')} bridge: Connect not passed on: the modem is not ready"); return 503, "the modem did not start in time: try Connect again"
             wl["log"].append(f"{time.strftime('%H:%M:%S')} bridge: Connect {url[:80]}")
     return None
+PAT_PAGES = ("/", "/ui", "/ui/")
+PAT_MODE = {"varahf": ("varahf",), "varafm": ("varafm",), "ardop": ("ardop",), "packet": ("ax25", "ax25+agwpe")}   # gateway list -> transports
+def pat_filter(html):
+    """Pat's page with the transports turned off (and those that can't work here) taken out of its Connect window and its
+    gateway list's mode menu. Pat has no setting for this: the options are fixed in its page."""
+    show = set(wlset["pat_show"])
+    def cut(sel, keep):
+        i = html.find(f'id="{sel}"')
+        if i < 0: return html
+        j = html.find("</select>", i)
+        if j < 0: return html
+        part = re.sub(r'\s*<option value="([^"]*)"[^>]*>[^<]*</option>', lambda m: m.group(0) if keep(m.group(1)) else "", html[i:j])
+        part = re.sub(r'\s*<optgroup label="advanced">\s*</optgroup>', "", part)
+        return html[:i] + part + html[j:]
+    html = cut("transportSelect", lambda v: v in show)
+    return cut("modeSearchSelect", lambda v: v == "" or any(t in show for t in PAT_MODE.get(v, ())))
+def pat_page(c, lines, rest):
+    """GET of Pat's main page: fetched whole (HTTP/1.0, not compressed), filtered, sent on with its new length."""
+    lines = [lines[0].rsplit(" ", 1)[0] + " HTTP/1.0"] + [l for l in lines[1:] if not l.lower().startswith(("accept-encoding:", "connection:", "keep-alive:"))]
+    up = socket.create_connection(("127.0.0.1", PAT_INNER), timeout=10)
+    try:
+        up.sendall("\r\n".join(lines).encode("latin-1") + b"\r\n\r\n" + rest); buf = b""
+        while len(buf) < 8_000_000:
+            d = up.recv(65536)
+            if not d: break
+            buf += d
+    finally: up.close()
+    head, _, body = buf.partition(b"\r\n\r\n"); hl = head.decode("latin-1").split("\r\n")
+    if any(l.lower().startswith("content-type:") and "text/html" in l.lower() for l in hl) and b'id="transportSelect"' in body:
+        body = pat_filter(body.decode("utf-8", "replace")).encode()
+    hl = [hl[0]] + [l for l in hl[1:] if not l.lower().startswith(("content-length:", "connection:", "transfer-encoding:"))] + [f"Content-Length: {len(body)}", "Connection: close"]
+    c.sendall("\r\n".join(hl).encode("latin-1") + b"\r\n\r\n" + body)
 def pat_pipe(src, dst):
     try:
         while True:
@@ -2097,6 +2136,7 @@ def pat_client(c):
         if r:
             body = json.dumps({"error": r[1]}).encode()
             c.sendall(f"HTTP/1.1 {r[0]} Error\r\nContent-Type: application/json\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode() + body); return
+        if method == "GET" and not ws and path.split("?")[0] in PAT_PAGES: pat_page(c, lines, rest); return
         if not ws: lines = [lines[0]] + [l for l in lines[1:] if not l.lower().startswith(("connection:", "keep-alive:"))] + ["Connection: close"]
         up = socket.create_connection(("127.0.0.1", PAT_INNER), timeout=10); up.settimeout(None); c.settimeout(None)
         up.sendall("\r\n".join(lines).encode("latin-1") + b"\r\n\r\n" + rest)
