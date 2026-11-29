@@ -92,6 +92,7 @@ r=pat("/api/connect?url="+urllib.parse.quote("varahf:///N0CALL?bw=500&freq=7101.
 t("Connect with VARA HF 500: switched first, then passed on to Pat",r==(200,"fake Pat") and x["link"]=="hf" and x["bw"]==500 and "xara" in x["alive"] and s["rig"]["mode"]=="PKTUSB",(r,x["link"],x["bw"],s["rig"]["mode"]))
 pat("/api/rmslist?mode=ardop"); time.sleep(4); x=W_(); s=st(A)
 t("ARDOP picked in Pat: ardopcf runs, radio in DIG",x["link"]=="ardop" and set(x["alive"])=={"audio","ardop","pat"} and s["rig"]["mode"]=="PKTUSB" and x["link_name"]=="ARDOP",(x["link"],x["alive"],s["rig"]["mode"]))
+time.sleep(2); t("... its audio link is named for ARDOP, not xara","(ARDOP)" in (st(A)["audio"] or {}).get("name","") and "xara" not in (st(A)["audio"] or {}).get("name",""),st(A)["audio"])
 L=listeners(18515); t("... its host port is on this computer only (localonly.so)",L and all(a in ("0100007F","00000000000000000000000001000000") for a in L),L)
 t("... Pat keys the radio for ARDOP, through the bridge",(lambda c:c["ardop"]["addr"]=="127.0.0.1:18515" and c["ardop"]["rig"]=="ft897" and c["ardop"]["ptt_ctrl"] is True)(json.load(open("pat-config.json"))))
 r=pat("/api/connect?url="+urllib.parse.quote("ardop:///N0CALL?freq=7102")); t("Connect with ARDOP passed on to Pat",r==(200,"fake Pat") and W_()["link"]=="ardop",r)
@@ -108,6 +109,28 @@ try: pat("/"); closed=False
 except OSError: closed=True
 t("... nothing listens on the mailbox port",closed)
 t("no stray processes after the link changes",not re.search(r"wl_fake.py (xara|pat|direwolf)|ft897-winlink-audio|ardopcf",procs()))
+# per-link Drive and the drive advisor
+wl(op="set",link="hf",bw=2300,drive=-8)
+r=wl(op="set",link="ardop",drive=-4,drive_link="ardop"); x=W_()
+t("Drive per link: ARDOP's own",r[0]==200 and x["link"]=="ardop" and x["drive"]==-4 and x["drives"]=={"ardop":-4.0},x.get("drives"))
+wl(op="set",link="hf"); x=W_(); t("... VARA HF keeps the shared one",x["drive"]==-8 and x["shared_drive"]==-8,x["drive"])
+t("... saved",json.load(open("winlink.json"))["drives"]=={"ardop":-4.0})
+t("advice: none before any transmission",W_()["advice"]["ardop"] is None)
+inj=lambda L,recs: wl(op="adv_inject",link=L,recs=recs)
+inj("ardop",[{"peak":-2,"alc":0.33}]*3); a_=W_()["advice"]["ardop"]
+t("advice: too few transmissions",a_["verdict"]=="few" and a_["suggest"] is None and a_["n"]==3,a_)
+inj("ardop",[{"peak":-0.1,"alc":0.4}]*4); a_=W_()["advice"]["ardop"]
+t("advice: clipping -> 3 dB down",a_["verdict"]=="lower" and a_["suggest"]==-7 and a_["clip"]==4 and "full scale" in a_["why"],a_)
+wl(op="set",drive=-7,drive_link="ardop"); inj("ardop",[{"peak":-3,"alc":0.6}]*6); a_=W_()["advice"]["ardop"]
+t("advice: only the transmissions at the new Drive; high ALC -> 2 dB down",a_["n"]==6 and a_["drive"]==-7 and a_["verdict"]=="lower" and a_["suggest"]==-9 and a_["alc"]==9,a_)
+inj("hf",[{"peak":-12,"alc":0.0,"po":0.13}]*6); a_=W_()["advice"]["hf"]
+t("advice: low peaks, ALC idle -> up, at most 3 dB",a_["verdict"]=="raise" and a_["suggest"]==-5 and a_["drive"]==-8,a_)
+inj("hf",[{"peak":-5,"alc":0.2}]*30); a_=W_()["advice"]["hf"]
+t("advice: about right",a_["verdict"]=="ok" and a_["suggest"] is None and a_["n"]==30,a_)
+inj("packet",[{"peak":-3}]*6); a_=W_()["advice"]["packet"]
+t("advice: FM links say deviation can't be judged",a_["verdict"]=="ok" and a_["fm"] and "deviation" in a_["why"],a_)
+inj("packet",[{"peak":-0.2}]*2); t("... but clipping still counts",W_()["advice"]["packet"]["verdict"]=="lower")
+inj("ardop",[{"peak":-1,"sound":0.1}]*9); t("blips (under 0.3 s of sound) are left out",W_()["advice"]["ardop"]["n"]==6)
 wl(op="set",link="hf",bw=2300)
 log=open("log_"+os.path.basename(sys.argv[0])[:-3]+".txt").read(); t("no tracebacks",log.count("Traceback")==0)
 keep.on=False; v.run=False; print(f"{ok} passed, {bad} failed")

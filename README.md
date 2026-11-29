@@ -1,6 +1,6 @@
 # yaesu-netradio: W5PL FT-897D / FT-891 network radio
 
-<p align="center"><img src="screenshots/1-panel-20m.png" alt="The web panel" width="720"><br><em>The web panel: waterfall, scan, the radio display with meters and PTT, the row of what is running (Voice, APRS, Winlink with its link, Stop all), then Tune, Band, Mode and Filter. Also: CW keyer, Winlink email, APRS, repeaters and favorites.</em></p>
+<p align="center"><img src="screenshots/1-panel-20m.png" alt="The web panel" width="720"><br><em>The web panel: waterfall, scan, the radio display with meters and PTT, the row of what is running (Voice, APRS, Winlink with its link, Stop all), then Tune, Band, Mode and Filter. Also: CW keyer, PSK31 and RTTY, SSTV, weather fax, NAVTEX, WWV clock, Winlink email, APRS, repeaters and favorites.</em></p>
 
 Runs a Yaesu FT-897D (or FT-891, see the end) with a Digirig from a Raspberry Pi, so WSJT-X / VARA / Pat on a Mac
 **or** Windows laptop can use it from anywhere in the house, or from away over a VPN, and anyone can operate voice
@@ -146,6 +146,20 @@ is a straight key; ← → work as a bug (← dits, → dah) or iambic paddles. 
 editable buttons (CQ, RST, 73...), Farnsworth spacing, 5-50 WPM, hang time. The Pi decodes what it hears at the pitch and shows it,
 following a station's speed and up to ~150 Hz of offset. Sending needs no voice client. Tested by decoding what the Pi would send.
 
+**PSK31 and RTTY** (mode button PSK/RTTY): keyboard modes sent and decoded by the Pi itself, no fldigi. The radio stays in DIG;
+click a signal on the waterfall to tune it (the Pi finds it within ~20 Hz of the click). PSK31 with AFC; RTTY 45.45 baud, 170 Hz
+shift, with Reverse. Received text with a quality reading and squelch, type-ahead sending, Transmit / Receive for typing live,
+editable buttons (CQ, Answer, 73...). Pure Python on the Pi; tested by decoding what the Pi would send, and in software down to
+about -6 dB (PSK31) and 0 dB (RTTY) signal-to-noise in 3 kHz.
+
+**SSTV** (mode button): pictures decoded into a gallery (Robot 36, Martin M1, Scottie S1, PD120, from their VIS header, with slant
+correction), and sent from the computer's camera or a picture file with your call sign on it. The camera needs the HTTPS page,
+which the bridge also serves on port 8443 with a certificate it makes for itself.
+
+**Receive** (mode button, nothing transmitted): HF weather fax from the NOAA / Coast Guard stations (start tone, phasing and
+slant correction, charts kept, optional schedule that only uses an idle radio), NAVTEX on 518 / 490 / 4209.5 kHz, and a radio
+clock that decodes WWV's time code. All tested on real signals: a Point Reyes chart, and WWV's time matching the Pi's clock.
+
 **Winlink on the Pi** (optional, Winlink tab): xara (VARA HF-compatible modem) and Pat run on the Pi; open Pat's mailbox in the
 browser, connect to a gateway, Pat tunes the radio. xara reaches the radio through a loopback sound card and the bridge's own audio
 and CAT ports, so every lock and safety check applies. xara's source comes with this project (`third_party/xara`);
@@ -158,7 +172,7 @@ internet features switch off by themselves when there is no internet. Digipeater
 APRS has its own page (`/aprs`) with a map: APRS symbols, tracks, click-a-station details and messaging, and
 click-to-set your position, miles or kilometres. **Offline maps:** pick a radius, detail level and street-detail distance, see the size,
 and the Pi downloads USGS topo or imagery (public domain, US only) as MBTiles; the map uses them when there's no internet. Map library [Leaflet](https://leafletjs.com) (BSD-2, `pi/static/leaflet`); symbols
-[aprs-symbols](https://github.com/hessu/aprs-symbols) by OH7LZB (`pi/static/aprs-symbols`, see its COPYRIGHT.md). Manual section 5.12.
+[aprs-symbols](https://github.com/hessu/aprs-symbols) by OH7LZB (`pi/static/aprs-symbols`, see its COPYRIGHT.md). Manual section 5.15.
 
 **Repeaters and favorites:** one click sets frequency, mode, shift, offset and CTCSS or DCS. The list is kept on the Pi
 (`pi/repeaters.json`), so every panel shows the same one. Import the CSV you export from your own RepeaterBook account

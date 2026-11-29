@@ -1,0 +1,376 @@
+"""Receive-only modes for the FT-897D bridge: weather fax (HF radiofax, 120 lines a minute, IOC 576) and NAVTEX (SITOR-B FEC).
+
+Pure Python, no numpy. Both take 12 kHz samples (rx_loop's 48 kHz averaged in fours). Small encoders are here too, for the
+tests (and nothing else: these modes are never transmitted).
+
+  WEFAX: USB with the dial 1.9 kHz below the assigned frequency; black 1500 Hz, white 2300 Hz; a 300 Hz start tone (APT),
+         phasing lines that mark where a line starts, the chart, a 450 Hz stop tone.
+  NAVTEX: 100 baud, 170 Hz shift (mark the higher tone in USB), CCIR 476 seven-bit codes with four 1 bits, every character
+         sent twice, the copy 35 bits later. Code table as in fldigi's navtex.cxx.
+"""
+import math, threading, zlib, struct
+
+RX_RATE = 12000
+
+def _lp(cut, rate, taps):
+    m = (taps - 1) / 2; h = []
+    for i in range(taps):
+        x = i - m; s = 2 * cut / rate * (1 if x == 0 else math.sin(2 * math.pi * cut / rate * x) / (2 * math.pi * cut / rate * x))
+        h.append(s * (0.54 - 0.46 * math.cos(2 * math.pi * i / (taps - 1))))
+    g = sum(h); return [v / g for v in h]
+
+def png_grey(rows, w):
+    """rows of bytes (0-255), each w long -> PNG."""
+    raw = b"".join(b"\0" + bytes(r[:w]).ljust(w, b"\x80") for r in rows)
+    ch = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+    return b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", w, len(rows), 8, 0, 0, 0, 0)) + ch(b"IDAT", zlib.compress(raw, 6)) + ch(b"IEND", b"")
+
+
+# ---------------------------------------------------------------- weather fax
+FAX_LPM, FAX_W = 120, 1809                 # IOC 576: 576 x pi pixels a line
+FAX_STATIONS = [                           # NOAA / US Coast Guard HF radiofax: assigned frequencies, kHz (the dial goes 1.9 kHz lower)
+    ("Boston NMF", [4235.0, 6340.5, 9110.0, 12750.0]),
+    ("New Orleans NMG", [4317.9, 8503.9, 12789.9, 17146.4]),
+    ("Point Reyes NMC", [4346.0, 8682.0, 12786.0, 17151.2, 22527.0]),
+    ("Kodiak NOJ", [2054.0, 4298.0, 8459.0, 12412.5]),
+    ("Honolulu KVM70", [9982.5, 11090.0, 16135.0]),
+]
+
+class Fm:
+    """FM discriminator for audio tones: mixed down around f0, low-passed, the phase step per sample is the frequency."""
+    def __init__(self, f0, cut=900.0):
+        self.f0 = f0; self.h = _lp(cut, RX_RATE, 31); self.hist = [0j] * 31; self.ph = 0.0; self.prev = 0j
+    def run(self, smp):
+        w = 2 * math.pi * self.f0 / RX_RATE; ph = self.ph; hh = self.h; hist = self.hist; out = []; cos, sin, at = math.cos, math.sin, math.atan2
+        k = RX_RATE / (2 * math.pi)
+        for v in smp:
+            hist.pop(0); hist.append(v * complex(cos(ph), -sin(ph))); ph += w
+            z = sum(a * b for a, b in zip(hh, hist)); d = z * self.prev.conjugate(); self.prev = z
+            out.append(self.f0 + (at(d.imag, d.real) * k if d.real or d.imag else 0.0))
+        self.ph = ph % (2 * math.pi); return out
+
+def _tone(x, f):
+    """Power of frequency f in the list x (Goertzel)."""
+    c = 2 * math.cos(2 * math.pi * f / RX_RATE); s1 = s2 = 0.0
+    for v in x: s0 = v + c * s1 - s2; s2 = s1; s1 = s0
+    return s1 * s1 + s2 * s2 - c * s1 * s2
+
+class FaxRx:
+    """Weather fax. state: "wait" (for the start tone), "phasing", "image". rows: the chart so far, one bytes per line.
+    on_done(rx) when a chart ends (stop tone, Stop, or the length limit)."""
+    MAX_LINES = 2400                                     # 20 minutes
+    def __init__(self, on_done=None, ppm=0.0):
+        self.l = threading.Lock(); self.on_done = on_done; self.fm = Fm(1900.0); self.ppm = ppm; self.reset()
+    def nominal(self):
+        """Samples a line, with the sound card's clock correction (ppm): measured at each phasing, kept by the bridge."""
+        return RX_RATE * 60 / FAX_LPM * (1 + self.ppm / 1e6)
+    def reset(self):
+        self.state = "wait"; self.rows = []; self.buf = []; self.blk = []; self.apt = 0; self.stop_n = 0
+        self.ph_lines = []; self.period = self.nominal(); self.start = None; self.why = ""; self.phased = False
+    def start_now(self):
+        """Start a chart at once (no start tone heard: tuned in the middle of one). Lines start where they happen to."""
+        with self.l: self.state = "image"; self.rows = []; self.buf = []; self.period = self.nominal(); self.why = ""; self.frac = 0.0; self.skip = 0
+    def stop(self, why="stopped"):
+        with self.l: self._end(why)
+    def _end(self, why):
+        if self.state == "image" and len(self.rows) >= 20:
+            self.why = why
+            if self.on_done: self.on_done(self)
+        self.state = "wait"; self.buf = []; self.blk = []; self.apt = 0; self.stop_n = 0
+    def feed(self, smp):
+        with self.l:
+            f = self.fm.run(smp)
+            self.blk += f
+            while len(self.blk) >= 3000:                   # 0.25 s blocks: listen for the start and stop tones
+                b = self.blk[:3000]; del self.blk[:3000]; m = sum(b) / len(b); x = [v - m for v in b]; tot = sum(v * v for v in x) * 1500 + 1e-9
+                p300 = _tone(x, 300) / tot; p450 = _tone(x, 450) / tot
+                if self.state != "image":
+                    self.apt = self.apt + 1 if p300 > 0.25 else 0
+                    if self.apt >= 8 and self.state == "wait": self.state = "phasing"; self.ph = []
+                    if self.state == "phasing" and p300 < 0.1 and self.apt == 0 and not self.ph_started(): self.ph_go()
+                else:
+                    self.stop_n = self.stop_n + 1 if p450 > 0.25 else 0
+                    if self.stop_n >= 8: self._end("stop tone"); return
+            if self.state == "phasing" and getattr(self, "ph_on", False):
+                self.ph += f
+                if len(self.ph) >= self.period * 30: self._phased()
+            elif self.state == "image":
+                if getattr(self, "skip", 0):                     # (still on the way to the first line's start)
+                    k = min(self.skip, len(f)); f = f[k:]; self.skip -= k
+                self.buf += f
+                while len(self.buf) >= self.period:
+                    n = int(self.period); seg = self.buf[:n]; del self.buf[:n]
+                    if self.period - n: self.frac = getattr(self, "frac", 0.0) + self.period - n
+                    if getattr(self, "frac", 0.0) >= 1 and self.buf: del self.buf[0]; self.frac -= 1
+                    self.rows.append(bytes(max(0, min(255, int((sum(seg[int(i * n / FAX_W):max(int(i * n / FAX_W) + 1, int((i + 1) * n / FAX_W))]) /
+                                                         max(1, int((i + 1) * n / FAX_W) - int(i * n / FAX_W)) - 1500) * 255 / 800))) for i in range(FAX_W)))
+                    if len(self.rows) >= self.MAX_LINES: self._end("20 minutes"); return
+    def ph_started(self): return getattr(self, "ph_on", False)
+    def ph_go(self): self.ph_on = True; self.ph = []
+    def _phased(self):
+        """Phasing: every line has a short black pulse where the line starts. The pulse is found in each of the 30 phasing lines;
+        a straight line through them gives the slant (the two sound cards' clocks) and where the chart's lines start."""
+        n = int(self.period); data = self.ph; self.ph_on = False; w = n // 20
+        prof = [0.0] * n
+        for k in range(30):
+            for i, v in enumerate(data[k * n:(k + 1) * n]): prof[i] += v
+        def darkest(seg, lo, hi):                        # start of the w-wide window with the lowest sum, lo <= start < hi
+            best, bi = 9e18, lo; acc = sum(seg[(lo + i) % len(seg)] for i in range(w))
+            for i in range(lo, hi):
+                if acc < best: best, bi = acc, i
+                acc += seg[(i + w) % len(seg)] - seg[i % len(seg)]
+            return bi
+        p = darkest(prof, 0, n)                          # roughly where the pulse is
+        es = []
+        for k in range(30):
+            seg = data[k * n:(k + 1) * n] + data[(k + 1) * n:(k + 1) * n + n // 4]
+            if len(seg) < n: break
+            e = darkest(seg + seg[:w], max(0, p - n // 8), p + n // 8) if p >= n // 8 else darkest(seg + seg[:w], 0, p + n // 8)
+            es.append((k, e))
+        K = len(es); mk = sum(k for k, _ in es) / K; me = sum(e for _, e in es) / K
+        sl = sum((k - mk) * (e - me) for k, e in es) / max(1e-9, sum((k - mk) ** 2 for k, _ in es))
+        sl = max(-n * 0.002, min(n * 0.002, sl))           # (at most 0.2 %: a clock further off than that is a wrong fit)
+        e0 = me - sl * mk; self.period = n + sl; self.phased = True
+        self.ppm = (self.period / (RX_RATE * 60 / FAX_LPM) - 1) * 1e6        # (kept for the next chart, and for manual starts)
+        first = e0 + 30 * sl                               # the first chart line's start, from the start of what follows phasing
+        while first < 0: first += self.period
+        rest = data[30 * n:]; self.state = "image"; self.rows = []; self.frac = (first % 1)
+        skip = int(first)
+        if skip <= len(rest): self.buf = rest[skip:]; self.skip = 0
+        else: self.buf = []; self.skip = skip - len(rest)
+
+def fax_encode(rows, rate=12000, lpm=FAX_LPM, phasing=40):
+    """Test signal: start tone 5 s, phasing lines (white, a black pulse at the line start), the rows (bytes, any width), stop tone."""
+    out = []; ph = 0.0; two = 2 * math.pi / rate; spl = rate * 60 / lpm; t = 0.0; n = 0
+    def tone(fr_of_i, count):
+        nonlocal ph, n
+        for i in range(count):
+            ph += two * fr_of_i(i); out.append(math.sin(ph))
+    tone(lambda i: 1500 + 800 * ((i * 600 // rate) % 2), 5 * rate)                    # 300 Hz black/white
+    for k in range(phasing):
+        t += spl; m = int(round(t)) - n; n += m
+        tone(lambda i: 1500 if i < m * 0.05 else 2300, m)
+    for r in rows:
+        t += spl; m = int(round(t)) - n; n += m; w = len(r)
+        tone(lambda i: 1500 + 800 * r[min(w - 1, i * w // m)] / 255, m)
+    tone(lambda i: 1500 + 800 * ((i * 900 // rate) % 2), 5 * rate)                    # 450 Hz
+    tone(lambda i: 1500, 3 * rate)
+    return out
+
+
+# ---------------------------------------------------------------- NAVTEX
+NAV_LTRS = {0x17: "J", 0x1B: "F", 0x1D: "C", 0x1E: "K", 0x27: "W", 0x2B: "Y", 0x2D: "P", 0x2E: "Q", 0x35: "G", 0x39: "M", 0x3A: "X",
+            0x3C: "V", 0x47: "A", 0x4B: "S", 0x4D: "I", 0x4E: "U", 0x53: "D", 0x55: "R", 0x56: "E", 0x59: "N", 0x5C: " ", 0x63: "Z",
+            0x65: "L", 0x69: "H", 0x6C: "\n", 0x71: "O", 0x72: "B", 0x74: "T", 0x78: "\r"}
+NAV_FIGS = {0x17: "'", 0x1B: "!", 0x1D: ":", 0x1E: "(", 0x27: "2", 0x2B: "6", 0x2D: "0", 0x2E: "1", 0x35: "&", 0x39: ".", 0x3A: "/",
+            0x3C: ";", 0x47: "-", 0x4B: "\a", 0x4D: "8", 0x4E: "7", 0x53: "$", 0x55: "4", 0x56: "3", 0x59: ",", 0x5C: " ", 0x63: '"',
+            0x65: ")", 0x69: "#", 0x6C: "\n", 0x71: "9", 0x72: "?", 0x74: "5", 0x78: "\r"}
+NAV_LTRS_SH, NAV_FIGS_SH, NAV_ALPHA, NAV_BETA, NAV_C32, NAV_REP = 0x5A, 0x36, 0x0F, 0x33, 0x6A, 0x66
+NAV_VALID = {c for c in range(128) if bin(c).count("1") == 4}
+NAV_SPECIAL = {NAV_LTRS_SH, NAV_FIGS_SH, NAV_ALPHA, NAV_BETA, NAV_C32, NAV_REP}
+NAVTEX_FREQS = [("518 kHz (international, English)", 518.0), ("490 kHz (national languages)", 490.0), ("4209.5 kHz (HF)", 4209.5)]
+
+class NavRx:
+    """NAVTEX: FSK at f +/- 85 Hz, bit clock recovered from the transitions, character framing found by the codes that are
+    valid (exactly four 1 bits), each character taken from its first copy or, if that is damaged, its repeat 35 bits later.
+    text: everything decoded; msgs: the messages (ZCZC ... NNNN) by id, newest first."""
+    def __init__(self, f=1000.0, on_msg=None):
+        self.l = threading.Lock(); self.on_msg = on_msg; self.text = ""; self.msgs = []; self.set_f(f)
+    def set_f(self, f):
+        self.f = float(f); self.pm = self.ps = 0.0; self.am = []; self.as_ = []; self.sm = self.ss = 0.0
+        self.spb = RX_RATE / 100.0; self.t = 0.0; self.last = 0.0; self.bits = []; self.phase = None; self.par = None; self.figs = False
+        self.q = 0.0; self.cur = ""; self.pos = 0
+    def feed(self, smp):
+        with self.l:
+            wm = 2 * math.pi * (self.f + 85) / RX_RATE; ws = 2 * math.pi * (self.f - 85) / RX_RATE; L = 60
+            for v in smp:
+                self.am.append(v * complex(math.cos(self.pm), -math.sin(self.pm))); self.as_.append(v * complex(math.cos(self.ps), -math.sin(self.ps)))
+                self.pm += wm; self.ps += ws
+                if len(self.am) > L: self.sm -= self.am.pop(0); self.ss -= self.as_.pop(0)
+                self.sm += self.am[-1]; self.ss += self.as_[-1]
+                d = abs(self.sm) - abs(self.ss)               # > 0: mark (1)
+                self.t += 1
+                if (d > 0) != (self.last > 0):                 # a transition: it belongs halfway between two bit samples
+                    self.t -= 0.08 * (self.t - self.spb / 2)
+                self.last = d
+                if self.t >= self.spb: self.t -= self.spb; self.bits.append(1 if d > 0 else 0); self._bit()
+            self.pm %= 2 * math.pi; self.ps %= 2 * math.pi
+    def _bit(self):
+        b = self.bits
+        if len(b) > 7 * 40: del b[:7]; self.pos = max(0, self.pos - 7)
+        if self.phase is None or len(b) % 7 == 0 and self.q < 0.6:   # framing: the bit offset with the most valid codes
+            if len(b) >= 7 * 24:
+                sc = [sum(1 for k in range(p, len(b) - 6, 7) if self._code(k) in NAV_VALID) for p in range(7)]
+                p = max(range(7), key=lambda i: sc[i]); n = (len(b) - p) // 7
+                if sc[p] >= 0.8 * n:
+                    if self.phase != p: self.phase = p; self.par = None; self.pos = p
+        if self.phase is None: return
+        while self.pos + 7 * 6 <= len(b):                    # a group and its repeat five groups on
+            g = self.pos // 7
+            if self.par is None:                             # which groups are first copies: those whose repeat follows 5 later
+                gs = [self._code(self.pos + 7 * i) for i in range(6)]
+                if gs[0] in NAV_VALID and gs[0] == gs[5] and gs[0] not in (NAV_ALPHA, NAV_REP): self.par = 0
+                elif self.pos + 7 * 7 <= len(b) and self._code(self.pos + 7) == self._code(self.pos + 42) and self._code(self.pos + 7) in NAV_VALID - {NAV_ALPHA, NAV_REP}:
+                    self.pos += 7; self.par = 0
+                else: self.pos += 7; continue
+            a = self._code(self.pos); r = self._code(self.pos + 35)
+            c = a if a in NAV_VALID else r if r in NAV_VALID else None
+            self.q = 0.95 * self.q + 0.05 * (1.0 if a in NAV_VALID else 0.0)
+            self._char(c); self.pos += 14
+    def _code(self, k): return sum(self.bits[k + i] << i for i in range(7))
+    def _char(self, c):
+        if c is None: self._out("_"); return
+        if c == NAV_LTRS_SH: self.figs = False; return
+        if c == NAV_FIGS_SH: self.figs = True; return
+        if c in NAV_SPECIAL: return
+        ch = (NAV_FIGS if self.figs else NAV_LTRS).get(c)
+        if ch is None or ch == "\r" or ch == "\a": return
+        self._out(ch)
+    def _out(self, ch):
+        self.text = (self.text + ch)[-20000:]; self.cur += ch
+        i = self.cur.find("ZCZC")
+        if i > 0: self.cur = self.cur[i:]
+        elif i < 0 and len(self.cur) > 4000: self.cur = self.cur[-4:]
+        if self.cur.startswith("ZCZC") and "NNNN" in self.cur:
+            m = self.cur[:self.cur.index("NNNN") + 4]; self.cur = self.cur[self.cur.index("NNNN") + 4:]
+            hdr = m[5:9] if len(m) > 9 else ""
+            known = any(x["id"] == hdr for x in self.msgs)
+            if not known and hdr:
+                self.msgs.insert(0, {"id": hdr, "station": hdr[:1], "type": hdr[1:2], "text": m.strip()}); del self.msgs[200:]
+                if self.on_msg: self.on_msg(self.msgs[0])
+    def quality(self): return round(100 * self.q)
+
+def nav_encode(text, f=1000.0, rate=12000):
+    """Test signal: phasing, then text in FEC (each character, then the repeat of the one two pairs back), shifts as needed."""
+    inv = {v: k for k, v in NAV_LTRS.items()}; invf = {v: k for k, v in NAV_FIGS.items()}
+    codes = [NAV_LTRS_SH]; figs = False
+    for ch in text.upper():
+        if ch in inv and ch not in invf or ch in " \n\r":
+            if figs and ch not in " \n\r": codes.append(NAV_LTRS_SH); figs = False
+            codes.append(inv[ch])
+        elif ch in invf:
+            if not figs: codes.append(NAV_FIGS_SH); figs = True
+            codes.append(invf[ch])
+    seq = [NAV_REP, NAV_ALPHA] * 30
+    for i, c in enumerate(codes): seq += [c, codes[i - 2] if i >= 2 else NAV_ALPHA]
+    for i in range(2): seq += [NAV_C32, codes[len(codes) - 2 + i]]
+    seq += [NAV_ALPHA] * 20
+    out = []; ph = 0.0; spb = rate / 100; t = 0.0; n = 0
+    for c in seq:
+        for i in range(7):
+            t += spb; m = int(round(t)) - n; n += m; fr = f + 85 if (c >> i) & 1 else f - 85
+            for _ in range(m): ph += 2 * math.pi * fr / rate; out.append(math.sin(ph))
+    return out
+
+
+# ---------------------------------------------------------------- WWV / WWVH time code (100 Hz subcarrier, one bit a second)
+# Tuned 1 kHz below the carrier (USB), the carrier is a 1000 Hz tone and the 100 Hz subcarrier shows as 900 and 1100 Hz. Each
+# second the subcarrier is high from 30 ms after the tick until 200 ms (0), 500 ms (1) or 800 ms (a position marker); second 0
+# has none. Markers at seconds 9, 19, 29, 39, 49 and 59. Layout as NIST publishes it (WWV / WWVH digital time code).
+WWV_FREQS = [2500, 5000, 10000, 15000, 20000, 25000]     # kHz (WWVH: 2.5, 5, 10, 15)
+
+class WwvRx:
+    """The subcarrier is a steady 100 Hz tone, so its 10 ms pieces are added keeping their phase: that lifts it out of noise
+    that hides it in any one piece. Folding the seconds finds where they start and the subcarrier's phase; each second is then
+    read in four stretches: always on (30-200 ms), on for a 1 (200-500), on for a marker (500-800), always off (820-980)."""
+    def __init__(self, on_time=None):
+        self.l = threading.Lock(); self.on_time = on_time; self.reset()
+    def reset(self):
+        self.ph = 0.0; self.z1 = self.z2 = 0j; self.dc = 0.0; self.p100 = 0.0; self.acc = 0j; self.na = 0
+        self.cv = []; self.base = 0; self.fold = [0.0] * 100; self.off = None; self.ref = 1 + 0j; self.hi = self.lo = None
+        self.sym = []; self.soft = []; self.frame = None; self.last = None; self.good = 0; self.level = 0.0; self.now = None; self.done_to = 0
+    def feed(self, smp, now=None):
+        """now: the wall-clock time of the last sample."""
+        with self.l:
+            w = 2 * math.pi * 1000 / RX_RATE; k = 1 - math.exp(-2 * math.pi * 250 / RX_RATE); w1 = 2 * math.pi * 100 / RX_RATE
+            ph, z1, z2, dc, p1, acc, na = self.ph, self.z1, self.z2, self.dc, self.p100, self.acc, self.na; cos, sin = math.cos, math.sin
+            for v in smp:
+                z1 += k * (v * complex(cos(ph), -sin(ph)) - z1); z2 += k * (z1 - z2); ph += w
+                e = abs(z2); dc += 0.002 * (e - dc)
+                acc += (e - dc) * complex(cos(p1), -sin(p1)); p1 += w1; na += 1
+                if na == 120:
+                    self.cv.append(acc); acc = 0j; na = 0
+                    n = self.base + len(self.cv) - 1; self.fold[n % 100] = 0.98 * self.fold[n % 100] + abs(self.cv[-1]) ** 2   # power, about 50 s
+                    if n % 100 == 99: self.now = now; self._second()
+            self.ph, self.z1, self.z2, self.dc, self.p100, self.acc, self.na = ph % (2 * math.pi), z1, z2, dc, p1 % (2 * math.pi), acc, na
+            if len(self.cv) > 6000: d = len(self.cv) - 3000; del self.cv[:d]; self.base += d
+    def _sum(self, a, b): return sum(self.fold[(a + j) % 100] for j in range(b - a))
+    def _second(self):
+        f = self.fold
+        best, r = -1.0, 0
+        for i in range(100):                              # the start: strong steady part, quiet end (power, folded over the seconds)
+            v = self._sum(i + 3, i + 20) / 17 - self._sum(i + 75, i + 98) / 23
+            if v > best: best, r = v, i
+        on = self._sum(r + 3, r + 20) / 17; quiet = self._sum(r + 75, r + 98) / 23 + 1e-9
+        self.level = 10 * math.log10(max(on, 1e-9) / quiet)
+        if self.level < 1.5: self.off = None; return
+        self.off = r
+        # read each whole second not read yet: exactly 100 bins on from the last, nudged at most 2 bins towards the fold
+        end = self.base + len(self.cv)
+        if not self.done_to:
+            s = end - 200; s -= (s - r) % 100; self.done_to = s
+        while self.done_to + 100 <= end:
+            s = self.done_to
+            if s >= self.base: self._read(s)
+            nxt = s + 100; d = ((r - nxt) % 100 + 50) % 100 - 50
+            self.done_to = nxt + max(-2, min(2, d))
+    def _read(self, s):
+        a = s - self.base; c = self.cv
+        on = sum(c[a + j] for j in range(3, 20)); ref = (on / abs(on)).conjugate() if abs(on) else 1    # this second's own phase
+        part = lambda x, y: (sum(c[a + j] for j in range(x, y)) * ref).real / (y - x)
+        A, B, C, D = abs(on) / 17, part(22, 48), part(52, 78), part(82, 98)
+        self.hi = A if self.hi is None else 0.9 * self.hi + 0.1 * A
+        self.lo = abs(D) if self.lo is None else 0.9 * self.lo + 0.1 * abs(D)
+        mid = (A + D) / 2                                    # this second's own on and off: fading doesn't move it
+        sym = "-" if A < 0.35 * self.hi else "P" if C > mid else "1" if B > mid else "0"
+        self.sym.append(sym); del self.sym[:-130]
+        span = A - D                                         # soft values in -1..1: > 0 leans to 1 / to a marker; 0 if nothing heard
+        ok = self.hi > 0 and A >= 0.35 * self.hi and span > 0.2 * self.hi
+        cl = lambda v: max(-1.0, min(1.0, v))
+        self.soft.append((cl((B - D) / span - 0.5) if ok else 0.0, cl((C - D) / span - 0.5) if ok else 0.0, 1.0 if ok else -1.0, self.now))
+        del self.soft[:-600]
+        self._frame()
+    def _frame(self):
+        """Soft decoding over the last few minutes: the minute's frame from where the markers line up best (every ten seconds,
+        and a second 0 with no subcarrier after the last), then each field from its bits added up over the minutes (hour, day,
+        year stay the same; the minute goes up by one)."""
+        S = self.soft; n = len(S)
+        if n < 130: return
+        best, k0 = -9e9, 0
+        for k in range(60):                                  # second 0 of the minute at positions k, k+60, ...
+            sc = 0.0
+            for i in range(k, n, 60):                         # markers at 9, 19 ... 59 of the minute before; second 0 silent
+                for m in (9, 19, 29, 39, 49, 59): sc += S[i - 60 + m][1] if i - 60 + m >= 0 else 0
+                if i < n: sc += 2.0 if S[i][2] < 0 else -1.0 - max(0.0, S[i][1])
+            if sc > best: best, k0 = sc, k
+        starts = [i for i in range(k0, n - 59, 60)           # whole minutes heard that look like WWV: second 0 silent, markers there
+                  if S[i][2] < 0 and sum(S[i + m][1] for m in (9, 19, 29, 39, 49, 59)) > 1.2]
+        if len(starts) < 2: return
+        M = starts[-4:]                                       # up to four minutes
+        bit = lambda j: sum(S[i + j][0] for i in M)
+        val = lambda pairs: sum(w for j, w in pairs if bit(j) > 0)
+        hr = val([(20, 1), (21, 2), (22, 4), (23, 8), (25, 10), (26, 20)])
+        doy = val([(30, 1), (31, 2), (32, 4), (33, 8), (35, 10), (36, 20), (37, 40), (38, 80), (40, 100), (41, 200)])
+        yr = val([(4, 1), (5, 2), (6, 4), (7, 8), (51, 10), (52, 20), (53, 40), (54, 80)])
+        dut = (1 if bit(50) > 0 else -1) * (0.1 * (bit(56) > 0) + 0.2 * (bit(57) > 0) + 0.4 * (bit(58) > 0))
+        MW = [(10, 1), (11, 2), (12, 4), (13, 8), (15, 10), (16, 20), (17, 40)]
+        def mscore(m):                                        # the last minute is m; the one before m-1, ...
+            sc = 0.0
+            for back, i in enumerate(reversed(M)):
+                v = (m - back) % 60; d = [v % 10 & 1, v % 10 >> 1 & 1, v % 10 >> 2 & 1, v % 10 >> 3 & 1, v // 10 & 1, v // 10 >> 1 & 1, v // 10 >> 2 & 1]
+                sc += sum(S[i + j][0] * (1 if x else -1) for (j, _), x in zip(MW, d))
+            return sc
+        mi = max(range(60), key=mscore)
+        if not (hr < 24 and 1 <= doy <= 366): return
+        last = M[-1]
+        t = {"minute": mi, "hour": hr, "doy": doy, "year": 2000 + yr, "dut1": round(dut, 1), "minutes_used": len(M),
+             "heard_at": S[last][3], "markers": round(best / max(1, len(range(k0, n, 60))), 2)}
+        if t != self.frame:
+            self.frame = t; self.last = t; self.good = len(M)
+            if self.on_time: self.on_time(t)
+    def state(self):
+        with self.l:
+            return {"level": round(self.level, 1), "locked": self.off is not None, "symbols": "".join(self.sym[-60:]), "time": self.last,
+                    "confirmed": self.good}
+
+def acc_last(cv): return cv[-1]

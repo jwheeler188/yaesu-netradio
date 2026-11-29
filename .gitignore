@@ -27,6 +27,11 @@ pi/maps/
 pi/*.tmp
 pi/log.txt
 pi/backup-*/
+pi/kb.json
+pi/drive-advice.json
+pi/sstv.json
+pi/sstv/
+pi/tls/
 
 # Winlink drop folder: what you put in it stays yours
 winlink/*
@@ -36,3 +41,8 @@ winlink/*
 pi/tools/wifi24.sh
 make-test-package.sh
 macOS/FT-897 Voice Link.app/
+pi/receive.json
+pi/wefax/
+pi/navtex.json
+pi/wspr.json
+pi/wspr-run/

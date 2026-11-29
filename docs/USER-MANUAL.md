@@ -148,7 +148,7 @@ licence, included in `third_party/xara`), ardopcf (the ARDOP modem, MIT licence,
   instead of the bundled one. Git ignores everything in `winlink/`.
 - Then restart the bridge if it was already running. The panel's **Winlink** tab says "Not ready: …" until all is there.
 
-See [5.11](#511-winlink-email) for using it.
+See [5.14](#514-winlink-email) for using it.
 
 ## 4. First-day setup and calibration
 
@@ -314,25 +314,116 @@ the air, and band locks check that. Sending needs no voice client; you need it t
   alternating). In CW keyer mode ↑ ↓ tune instead of ← →.
 - **Timing:** you hear the sidetone in this browser at once; the radio sends your exact timing 0.25 s later, so the
   network can't change a dit. The radio stays keyed for the **Hang** time after your last element.
-- **Speed** 5–50 WPM, **Spacing** (Farnsworth: characters at full speed, slower overall), **Pitch** (400–1000 Hz; the
-  dial moves with it so the carrier stays put), **Level** (watch ALC, like the Drive slider), **Sidetone** on/off and
+- **Speed** 5–50 WPM, **Spacing** (Farnsworth: characters at full speed, slower overall), **Pitch** (300–2700 Hz; chosen here the dial
+  moves with it so the carrier stays put; a click on the waterfall moves the pitch instead), **Level** (watch ALC, like the Drive slider), **Sidetone** on/off and
   volume.
 - **Send box:** type and press Enter; keep typing while it sends. The grey text has gone out, the highlighted text is
   waiting. Prosigns: `<AR>` `<SK>` `<BT>` `<KN>` `<AS>` `<BK>`. **Stop** or **Esc** stops at once. The buttons below
   (CQ, QRZ, Call, RST, Name, 73…) send their text; **Edit…** changes them and sets your call sign. `{CALL}` is your
   call sign, `{RST}` whatever is in the Send box (599 if empty).
 - **Received:** the Pi decodes what it hears at your pitch and shows the text, with the tone, the other station's speed
-  and the signal strength. **Follow the signal** moves to a station up to about 150 Hz off. It copies clean signals
+  and the signal strength. **Follow the signal** moves to a station up to about 150 Hz off.
+  **Click a station on the waterfall** to call it, as in FT8: the dial stays put and your pitch (the pink line) moves onto
+  that station (300–2700 Hz), so you send zero beat on it and the decoder copies it. With **narrow filter on click** (and the voice client running) the receive filter
+  closes to 300 Hz around the pitch, like the CW: narrow preset; **Reset filter** opens it again. It copies clean signals
   well; weak, fading or crowded ones less so, like every decoder.
 - **Safety:** if the browser stops answering while a key is held, the key is let go after 1 s; a key held 15 s is let
   go. The administrator can lock **CW keyer** under Modes. Another computer taking control clears your queue.
 
-### 5.11 Winlink email
+### 5.11 PSK31 and RTTY (keyboard modes)
+
+The **PSK/RTTY** mode button puts the radio in DIG on the dial shown, and the Pi itself sends and decodes **PSK31** (the
+everyday keyboard mode: 31 baud, about 60 Hz wide) and **RTTY** (45.45 baud, 170 Hz shift, Baudot: capitals only, used in
+contests and by DX stations). No fldigi and no voice client are needed. The radio's own **RTTY** button is the 897's FSK
+mode, which this doesn't use.
+
+- **Tuning:** click a signal on the waterfall. The Pi looks within about 20 Hz of the click for it and moves there; a pink
+  line marks where you listen (two lines for RTTY: mark and space). **Audio** shows that frequency; on the air you are at the
+  dial plus that (the line under the frequency says where). For PSK31, **AFC** follows a station that drifts or is a few Hz
+  off. For RTTY, **Reverse** swaps mark and space for a station sending upside down (in DIG, mark is the higher tone).
+  The usual PSK31 spots: 14.070, 7.070 (7.035 in some regions), 3.580, 21.070, 28.120 MHz, dial about 1 kHz below the signal.
+- **Received:** the decoded text, with the signal **quality** (0–100). **Squelch** prints nothing while the quality is below
+  it, so noise doesn't print garbage: raise it if it does, lower it for weak stations. Double-click a call sign in the text to
+  put it in **Their call**.
+- **Sending:** type in the Send box and press **Enter**: the radio is keyed and the line goes out; keep typing while it sends
+  (the grey text has gone out, the highlighted text is waiting). **Ctrl+Enter** sends the line and then goes back to receive;
+  **Enter** on an empty box, or **Receive**, goes back to receive after what is queued. **Transmit** keys the radio with
+  nothing queued (PSK31 sends its idle, RTTY its LTRS), for typing live. **Stop** or **Esc** ends at once. The PTT button
+  switches between Transmit and Receive.
+- **Buttons:** CQ, Answer, Over, Report, Name, 73. `{CALL}` is your call sign, `{THEIR}` the call in Their call, `\n` a new
+  line, and `<RX>` at the end goes back to receive after the text. **Edit…** changes them.
+- **Level:** PSK31 must not drive the ALC (it splatters over its neighbours): start at −6 dBFS, check the ALC stays at zero
+  and lower it if not. RTTY is a single tone at a time and can take more. The administrator's Drive limit applies.
+- **Safety:** every transmit lock applies as for voice; the radio is let go after 60 s with nothing typed, and when another
+  mode, another computer taking control, Winlink or APRS takes over. The administrator can lock **PSK31 / RTTY** under Modes.
+
+### 5.12 SSTV (pictures)
+
+The **SSTV** mode button puts the radio in DIG on the dial shown. The Pi decodes the pictures it hears and keeps them, and sends
+a picture from your camera or a file. Modes: **Scottie S1** (most used in the US, 110 s; the default), **Martin M1** (Europe,
+114 s), **Robot 36** (quick, 36 s) and **PD120** (sharper, 640 × 496, 126 s). The usual calling frequencies are 14.230,
+21.340 and 28.680 MHz (USB). On 40 and 80 m SSTV is sent in LSB, which this can't receive yet.
+
+- **Received:** a picture starts by itself when its header (VIS) is heard, whatever the mode, and builds on the right line by
+  line; the Pi corrects the slant two sound cards' clocks give. Finished pictures go into the gallery below it (click one for
+  the full size); **Stop this one** keeps what came in and waits for the next. **Keep** sets how many pictures the Pi keeps,
+  received and sent together (50 out of the box); they are in `pi/sstv/` as PNG files.
+- **Sending:** **Camera** shows your computer's camera, **Take picture** freezes it; or **Picture file…**, or **Test card**.
+  The picture is cropped to the mode's size, with your call sign on a band at the top (or the bottom, or other text: **On it**).
+  **Send** says how long the radio will transmit and asks first; the progress shows below, **Stop** ends at once. Sent pictures
+  are kept too, outlined in amber.
+- **The camera** works only on the secure page: browsers allow a camera only over HTTPS. The bridge also serves the panel at
+  `https://<the Pi>:8443/` with a certificate it made for itself the first time (in `pi/tls/`, never shared); the browser warns
+  once that it doesn't know who made it: accept it for this address. The plain page at :8080 works as before, files and the
+  test card work there too. `--tls-port 0` turns HTTPS off.
+- **Level:** SSTV is one tone at a time, so a little ALC does no harm; start at −6 dBFS. Every transmit lock applies.
+
+### 5.13 Receive: weather fax, NAVTEX, radio clock
+
+The **Receive** mode button is for signals you only listen to. The radio goes to DIG on the dial each one needs, and the Pi
+decodes them. **Nothing is transmitted in this mode**: PTT and every sending feature are refused until you pick another mode.
+
+- **Weather fax:** the NOAA / US Coast Guard HF stations (Boston NMF, New Orleans NMG, Point Reyes NMC, Kodiak NOJ, Honolulu
+  KVM70) with their frequencies; **Tune** sets the dial 1.9 kHz below the assigned frequency, as fax needs. A chart starts by
+  itself when its start tone is heard, lines up on its phasing signal (that also measures your sound card's clock, the
+  **Clock correction**, kept for the next chart), builds on the page line by line and is kept when its stop tone comes
+  (`pi/wefax/`, newest 50). **Start now** begins at once if you tune in partway through (no start tone heard; the lines start
+  wherever they happen to, and the saved clock correction keeps them straight). Charts are sent at set times: see NOAA's
+  [radiofax schedules](https://www.weather.gov/marine/radiofax_charts).
+- **Schedule** (under the chart): station, frequency, UTC time and minutes. At that time, if nobody is using the radio (nothing
+  running, no voice client, no one touched the controls for 10 minutes), the Pi tunes, receives, and afterwards puts the radio
+  back as it was; if it's in use, that one is skipped. Touching any control while it runs leaves the radio with you.
+- **NAVTEX:** marine safety messages on 518 kHz (international, English), 490 kHz (national) and 4209.5 kHz. **Tune** puts the
+  dial 1 kHz below. Messages (ZCZC … NNNN) are listed newest first with their id (station letter, type, number) and kept
+  (`pi/navtex.json`); a message heard again is not listed twice. Stations send in set 10-minute slots every 4 hours, and 518
+  kHz needs a decent antenna for the low bands.
+- **WSPR:** weak-signal beacons on the standard WSPR dial frequencies (160 to 6 m). Every two minutes, from each even UTC
+  minute, the Pi records the slot and hands it to `wsprd` (part of WSJT-X: `sudo apt install --no-install-recommends wsjtx`);
+  the stations heard are listed with call, grid, distance from you (your APRS position or Winlink grid), SNR, audio frequency,
+  drift and power, and kept (`pi/wspr.json`). Nothing is reported to wsprnet.org. 40 and 30 m are good at night, 20 m by day.
+- **Radio clock:** WWV (and WWVH) on 2.5, 5, 10, 15, 20 or 25 MHz. The Pi reads the time code WWV sends on a 100 Hz subcarrier
+  and shows UTC, the day of the year and UT1 − UTC, and whether it agrees with the Pi's own clock. It needs about two whole
+  minutes of signal; it adds what it hears over several minutes, so a noisy signal still gets there.
+
+### 5.14 Winlink email
 
 With [Winlink on the Pi](#36-winlink-on-the-pi-optional) installed, you pick the **link** in the Winlink part of the row
 under the radio display and press **▶ Start**; the **Winlink** tab has your call sign, grid, and for VARA the bandwidth
 (or narrow/wide for VARA FM) and **Drive** (start at −12 dBFS and check for no ALC, as with WSJT-X). For packet, Drive
 turns Dire Wolf's audio down before the radio (Dire Wolf always plays at full scale), so the FM deviation isn't too high.
+Each link keeps **its own Drive**: the slider sets the one for the link picked under the radio display (VARA HF, ARDOP and
+packet rarely want the same level).
+
+**Drive check.** Every transmission leaves its audio peak and the radio's ALC and power readings, and under the Drive slider
+the Winlink tab says what they show for that link, from its last 30 transmissions at the current Drive (it needs 5):
+- **Lower it** when the audio reached full scale (0 dBFS: the sound card clips, which distorts the signal) in more than one
+  transmission, or when ALC runs high (8/15 or more): 3 dB down for clipping, 2 dB for ALC.
+- **Raise it** when ALC stays idle and the peaks are below −6 dBFS: up to 3 dB, leaving the peaks about 3 dB below full scale.
+- Otherwise **about right**. For VARA FM and packet there is no ALC to read and FM deviation can't be measured here, so only
+  clipping counts; check your deviation on another radio.
+
+**Use** sets the suggested level (Winlink must be stopped). It only advises: nothing changes by itself. The same check, for
+Dire Wolf, is under **Transmit level** on the APRS page. The readings are kept in `drive-advice.json` next to the bridge.
 
 | Link | For | Modem on the Pi | Radio | In Pat, connect with |
 |---|---|---|---|---|
@@ -378,7 +469,7 @@ The modem keys the radio through the bridge's CAT port, so every lock, the trans
 apply. If another computer takes control, Winlink stops. The tab shows the last lines of xara's and Pat's logs. Pat's
 page has no password of its own: anyone who can open the panel can open it while Winlink runs.
 
-### 5.12 APRS
+### 5.15 APRS
 
 APRS runs on the Pi with [Dire Wolf](https://github.com/wb2osz/direwolf) as the modem, digipeater and iGate (installed by
 `pi/winlink-install.sh`, or `sudo apt install direwolf`). Like Winlink, it takes over the radio while it runs: the radio goes
@@ -446,6 +537,14 @@ APRS has **its own page**, `http://<Pi address>:8080/aprs`: the **APRS** part of
 - The digipeater and iGate are set on the [administration page](#7-administration-page-reference): fill-in digipeating
   (WIDE1-1) is on out of the box; wide-area digipeating, extra aliases and the iGate are there too.
 - Not yet: worldwide offline maps (Protomaps), a second receiver for APRS in the background, weather and HF APRS.
+
+
+### 5.16 VarAC log (read only)
+
+**VarAC log** (next to the APRS page button) opens a page that shows VarAC's own database on the Pi, read only: chat grouped by
+QSO, CQs and beacons, broadcasts, VMail, alerts, the QSO log, and what is connected now. It never changes anything in VarAC and
+can't control it: VarAC runs in its own window, set up and operated as its author intends. The page reads
+`~/VarAC/VarAC.db` (the bridge's `--varac-db` option changes that) and says so if it isn't there.
 
 ## 6. Audio settings reference
 

@@ -6,7 +6,7 @@ A="127.0.0.2"
 def ap(**j): return req(A,"/api/aprs",j)
 def full(): return req(A,"/api/aprs")[1]
 def calls(): return {s["call"]: s for s in full()["stations"]}
-ARGS=["python3","nb.py","--dummy","-v","--cat-port","14633","--audio-port","14634","--web-port","18080","--rigctld-port","14635"]
+ARGS=["python3","nb.py","--dummy","-v","--cat-port","14633","--audio-port","14634","--web-port","18080","--tls-port","18443","--rigctld-port","14635"]
 def bridge_pids(): return [int(l.split()[0]) for l in subprocess.run(["ps","-eo","pid,args"],capture_output=True,text=True).stdout.splitlines()[1:] if l.split()[1:]==ARGS]
 def restart(edit=None):
     keep.on=False

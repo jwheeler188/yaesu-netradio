@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VarAC log · yaesu-netradio</title>
+<style>
+:root {
+  --bg: #12151a; --card: #1b2027; --edge: #2a313b; --text: #e6e9ee; --dim: #8a94a3; --faint: #4a5361;
+  --accent: #5fb3ff; --good: #4cc38a; --warn: #f0b429; --bad: #ef5350; --btn: #252c36; --btnhover: #2f3844; --on: #1f4f7a;
+  --in: #1d2a36; --out: #1f3326;
+}
+@media (prefers-color-scheme: light) {
+  :root { --bg: #eef1f5; --card: #fff; --edge: #d5dbe3; --text: #1b2027; --dim: #5d6775; --faint: #b4bcc8;
+    --btn: #e9edf2; --btnhover: #dde3ea; --on: #cfe6fb; --in: #e8f1fb; --out: #e6f5ec; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 -apple-system, "Segoe UI", system-ui, sans-serif; }
+header { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; padding: 8px 12px; border-bottom: 1px solid var(--edge); background: var(--card); position: sticky; top: 0; z-index: 2; }
+header h1 { font-size: 17px; margin: 0; }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--faint); display: inline-block; }
+.dot.ok { background: var(--good); } .dot.down { background: var(--bad); }
+.pill { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--edge); white-space: nowrap; }
+.dim { color: var(--dim); } .small { font-size: 12px; color: var(--dim); }
+.spacer { flex: 1; }
+button, input { font: inherit; color: var(--text); background: var(--btn); border: 1px solid var(--edge); border-radius: 6px; padding: 5px 10px; }
+button { cursor: pointer; } button:hover { background: var(--btnhover); }
+.tabs { display: flex; gap: 4px; padding: 8px 12px 0; border-bottom: 1px solid var(--edge); flex-wrap: wrap; }
+.tabs button { border-radius: 6px 6px 0 0; border-bottom: 0; }
+.tabs button.on { background: var(--on); border-color: var(--accent); }
+.count { font-size: 11px; color: var(--dim); margin-left: 4px; }
+main { padding: 10px 12px; max-width: 1100px; margin: 0 auto; }
+.note { background: var(--card); border: 1px solid var(--edge); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
+.note.bad { border-color: var(--warn); }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--edge); vertical-align: top; }
+th { color: var(--dim); font-weight: 600; position: sticky; top: 49px; background: var(--bg); }
+td.n { text-align: right; font-variant-numeric: tabular-nums; } td.t { white-space: nowrap; color: var(--dim); }
+.call { font-weight: 600; }
+.chat { display: flex; flex-direction: column; gap: 6px; }
+.qsohead { margin: 14px 0 4px; font-weight: 600; } .qsohead:first-child { margin-top: 0; }
+.m { max-width: 80%; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--edge); background: var(--in); white-space: pre-wrap; overflow-wrap: anywhere; }
+.m.out { align-self: flex-end; background: var(--out); }
+.m.sys { align-self: center; background: transparent; color: var(--dim); font-size: 12px; border-style: dashed; }
+.m .who { font-size: 11px; color: var(--dim); display: block; }
+details { border-bottom: 1px solid var(--edge); padding: 6px 0; } summary { cursor: pointer; }
+details pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; margin: 6px 0 0 18px; }
+.tag { font-size: 11px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--edge); margin-left: 4px; }
+.tag.u { border-color: var(--bad); color: var(--bad); } .tag.e { border-color: var(--warn); color: var(--warn); }
+@media (max-width: 600px) { .hide-s { display: none; } .m { max-width: 92%; } }
+</style>
+</head>
+<body>
+<header>
+  <span class="dot" id="dot"></span><h1>VarAC log</h1>
+  <span class="pill" id="ro" title="This page only reads VarAC's database. Operate VarAC in its own window.">read only</span>
+  <span class="small" id="status">loading…</span>
+  <span class="spacer"></span>
+  <input id="filter" placeholder="filter by call sign or text" size="22" aria-label="filter">
+  <a href="/" class="small">← panel</a>
+</header>
+<div class="tabs" id="tabs"></div>
+<main id="main"></main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const headers = () => ({ "X-Panel": "1" });
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const mhz = f => f ? (f / 1e6).toFixed(4) : "";
+const tm = s => s ? String(s).replace("T", " ").replace(/\.\d+.*$/, "").slice(0, 19) : "";
+const TABS = [
+  ["chat", "Chat", "datastream"], ["heard", "CQ & beacons", "cqframe"], ["bc", "Broadcasts", "broadcast"],
+  ["vmail", "VMail", "vmail"], ["alerts", "Alerts", "alert"], ["qso", "QSO log", "qso"], ["now", "Now", "instance"],
+];
+let J = null, tab = (location.hash || "#chat").slice(1), F = "";
+function lk(t, id) { return J && J.lookups && J.lookups[t] ? (J.lookups[t][String(id)] || "") : ""; }
+function match(...xs) { return !F || xs.some(x => String(x || "").toLowerCase().includes(F)); }
+function tabs() {
+  $("tabs").innerHTML = TABS.map(([k, n, t]) => {
+    const c = J && J.tables && J.tables[t] ? J.tables[t].length : 0;
+    return `<button data-k="${k}" class="${k === tab ? "on" : ""}">${n}${c ? `<span class="count">${c}</span>` : ""}</button>`;
+  }).join("");
+  $("tabs").querySelectorAll("button").forEach(b => b.onclick = () => { tab = b.dataset.k; location.hash = tab; draw(); });
+}
+function table(rows, cols) {
+  if (!rows.length) return `<p class="dim">Nothing here${F ? " for that filter" : ""}.</p>`;
+  return `<table><thead><tr>${cols.map(c => `<th class="${c[2] || ""}">${c[0]}</th>`).join("")}</tr></thead><tbody>` +
+    rows.map(r => `<tr>${cols.map(c => `<td class="${c[2] || ""}">${c[1](r)}</td>`).join("")}</tr>`).join("") + "</tbody></table>";
+}
+function chat(T) {
+  const rows = (T.datastream || []).filter(r => match(r.callsign, r.entry)).slice().reverse();
+  if (!rows.length) return `<p class="dim">No chat yet${F ? " for that filter" : ""}.</p>`;
+  const qso = {}; (T.qso || []).forEach(q => qso[q.guid] = q);
+  let out = "", last = null;
+  for (const r of rows) {
+    if (r.qso_guid !== last) {
+      if (last !== null) out += "</div>";
+      const q = qso[r.qso_guid];
+      out += `<div class="qsohead">${q ? `QSO with <span class="call">${esc(q.callsign)}</span> <span class="small">${esc(tm(q.starttime))} · ${esc(q.band || "")} ${esc(q.submode || q.vara_modem_type || "")}</span>` : `<span class="small">${esc(tm(r.creation_time))}</span>`}</div><div class="chat">`;
+      last = r.qso_guid;
+    }
+    const ty = r.datastream_entry_type_id, cl = ty === 2 ? "out" : ty === 3 ? "sys" : "";
+    out += `<div class="m ${cl}"><span class="who">${esc(r.callsign || "")} · ${esc(tm(r.creation_time))}${r.reaction_id === 1 ? " · ♥" : ""}</span>${esc(r.entry)}</div>`;
+  }
+  return out + "</div>";
+}
+function vmail(T) {
+  const rows = (T.vmail || []).filter(r => match(r.vmail_from, r.vmail_to, r.subject, r.msg));
+  if (!rows.length) return `<p class="dim">No VMail${F ? " for that filter" : ""}.</p>`;
+  return rows.map(r => `<details><summary><span class="tag">${esc(lk("vmail_folder", r.folder_id) || "folder " + r.folder_id)}</span>
+    <span class="call">${esc(r.vmail_from)}</span> → <span class="call">${esc(r.vmail_to)}</span>${r.vmail_via ? ` via ${esc(r.vmail_via)}` : ""}
+    · ${esc(r.subject || "(no subject)")} <span class="small">${esc(tm(r.received_time || r.sent_time || r.creation_time))}</span>
+    ${r.urgent ? '<span class="tag u">urgent</span>' : ""}${r.read_status === 0 ? '<span class="tag">unread</span>' : ""}${r.has_attachment ? '<span class="tag">attachment</span>' : ""}</summary>
+    <pre>${esc(r.msg)}</pre></details>`).join("") +
+    ((T.vmail_relay_notification || []).length ? `<p class="small">Relay notices (VMail waiting for you elsewhere): ` +
+      T.vmail_relay_notification.map(r => `${esc(r.from_callsign)} ${esc(tm(r.relay_notification_time))}${r.urgent ? " (urgent)" : ""}`).join(", ") + "</p>" : "");
+}
+function now(T) {
+  const inst = T.instance || [], con = T.cluster_connected_stations || [];
+  return `<h3>VarAC instances</h3>` + table(inst, [["Name", r => esc(r.name)], ["Busy", r => r.busy ? "yes" : "no"], ["Frequency", r => mhz(r.frequency), "n"],
+      ["Band", r => esc(r.band)], ["Mode", r => esc(r.mode)], ["Last seen", r => esc(tm(r.last_keepalive_time)), "t"]]) +
+    `<h3>Connected now</h3>` + table(con, [["Call", r => `<span class="call">${esc(r.callsign)}</span>`], ["Since", r => esc(tm(r.connection_time)), "t"],
+      ["Frequency", r => mhz(r.frequency), "n"], ["Band", r => esc(r.band)], ["BW", r => esc(r.bandwidth), "hide-s"], ["SNR", r => esc(r.snr), "n"], ["Mode", r => esc(r.submode || r.mode), "hide-s"]]);
+}
+function draw() {
+  tabs();
+  if (!J) return;
+  if (!J.ok) { $("main").innerHTML = `<div class="note bad"><b>${esc(J.error)}</b><br><span class="small">Looking for ${esc(J.path)}. This page shows VarAC's own database read-only; VarAC is installed and operated on its own (it is not part of this project).</span></div>`; return; }
+  const T = J.tables || {};
+  let h = "";
+  if (tab === "chat") h = chat(T);
+  else if (tab === "heard") h = table((T.cqframe || []).filter(r => match(r.from_callsign, r.data, r.locator)), [
+    ["Time (UTC)", r => esc(tm(r.cqframe_time)), "t"], ["Call", r => `<span class="call">${esc(r.from_callsign)}</span>${r.is_emcomm ? '<span class="tag e">EmComm</span>' : ""}`],
+    ["Type", r => esc(lk("cqframe_type", r.cqframe_type_id))], ["Frequency", r => mhz(r.frequency), "n"], ["Band", r => esc(r.band), "hide-s"],
+    ["BW", r => esc(r.bandwidth), "hide-s"], ["SNR", r => esc(r.snr), "n"], ["Grid", r => esc(r.locator)], ["Info", r => esc(r.data), "hide-s"]]);
+  else if (tab === "bc") h = table((T.broadcast || []).filter(r => match(r.from_callsign, r.to_callsign, r.broadcast_message)), [
+    ["Time (UTC)", r => esc(tm(r.broadcast_time)), "t"], ["From", r => `<span class="call">${esc(r.from_callsign)}</span>`], ["To", r => esc(r.to_callsign)],
+    ["Via", r => esc(r.via_callsign), "hide-s"], ["Message", r => esc(r.broadcast_message)], ["SNR", r => esc(r.snr), "n"], ["Frequency", r => mhz(r.frequency), "n hide-s"]]);
+  else if (tab === "vmail") h = vmail(T);
+  else if (tab === "alerts") h = table((T.alert || []).filter(r => match(r.from_callsign, r.alert_tag, r.source_text)), [
+    ["Time (UTC)", r => esc(tm(r.alert_time)), "t"], ["Tag", r => esc(r.alert_tag)], ["From", r => `<span class="call">${esc(r.from_callsign)}</span>`],
+    ["Source", r => esc(lk("alert_source", r.source_id))], ["Text", r => esc(r.source_text)], ["", r => r.read_status === 0 ? '<span class="tag">unread</span>' : ""]]);
+  else if (tab === "qso") h = table((T.qso || []).filter(r => match(r.callsign, r.name, r.qth, r.comments)), [
+    ["Start (UTC)", r => esc(tm(r.starttime)), "t"], ["Call", r => `<span class="call">${esc(r.callsign)}</span>`], ["Name", r => esc(r.name), "hide-s"],
+    ["QTH", r => esc(r.qth), "hide-s"], ["Band", r => esc(r.band)], ["Modem", r => esc(r.submode || r.vara_modem_type), "hide-s"],
+    ["SNR sent / rcvd", r => `${esc(r.snr_sent)} / ${esc(r.snr_received)}`, "n"], ["Via", r => esc(r.digipeater), "hide-s"]]);
+  else h = now(T);
+  $("main").innerHTML = h;
+}
+async function poll() {
+  try {
+    const r = await fetch("/api/varac", { headers: headers(), cache: "no-store" });
+    J = await r.json();
+    $("dot").className = "dot " + (J.ok ? "ok" : "down");
+    $("status").textContent = J.ok ? `VarAC.db updated ${tm(new Date(J.modified * 1000).toISOString())} UTC` + (J.db_version ? ` · database v${J.db_version}` : "") : "no VarAC data";
+  } catch (e) { $("dot").className = "dot down"; $("status").textContent = "can't reach the bridge"; }
+  const sel = window.getSelection && String(window.getSelection());     // don't redraw under a selection or an open VMail
+  if (!sel && !document.querySelector("details[open]")) draw(); else tabs();
+}
+$("filter").oninput = () => { F = $("filter").value.trim().toLowerCase(); draw(); };
+poll(); setInterval(poll, 5000);
+</script>
+</body>
+</html>

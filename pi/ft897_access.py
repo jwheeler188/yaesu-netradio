@@ -133,7 +133,7 @@ def reason(hz):
         if t: return f"high SWR on {band_key(hz)} ({t['why']}): check the antenna, then press Reset"
     return ""
 
-MODE_NAME = {"PKTUSB": "DIG", "PKTLSB": "DIG (LSB)", "DLSB": "LSB voice", "DCW": "CW keyer", "FMN": "FM narrow"}
+MODE_NAME = {"PKTUSB": "DIG", "PKTLSB": "DIG (LSB)", "DLSB": "LSB voice", "DCW": "CW keyer", "DKB": "PSK31 / RTTY", "DSV": "SSTV", "DRX": "receive only (fax, NAVTEX, clock)", "FMN": "FM narrow"}
 def mode_reason(mode):
     """Why transmitting in this mode is not allowed; "" = it is (or the mode is not known)."""
     with lock:

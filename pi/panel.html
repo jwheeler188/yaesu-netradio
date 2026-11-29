@@ -85,6 +85,19 @@ a.btn { color: var(--dim); font-size: 13px; text-decoration: none; padding: 4px 
 #cwbox .row { margin-top: 8px; } #cwbox .v { min-width: 58px; font-size: 13px; }
 .cwio { display: grid !important; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
 @media (max-width: 760px) { .cwio { grid-template-columns: 1fr; } }
+#kbrx { margin: 4px 0 0; height: 120px; overflow-y: auto; background: var(--lcd); color: var(--lcdtext); border-radius: 6px; padding: 6px 8px; font: 14px/1.35 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-word; cursor: text; }
+.svgal { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; margin-top: 8px; }
+.svgal a { display: block; font-size: 11px; color: var(--dim); text-decoration: none; } .svgal img { width: 100%; border-radius: 4px; display: block; }
+.svgal a.sent img { outline: 2px solid var(--warn); }
+.rxtabs button.on { background: var(--on); border-color: var(--accent); }
+#rxfax img.live { width: 100%; background: #111; border-radius: 6px; min-height: 60px; image-rendering: auto; }
+.rxmsg { border-bottom: 1px solid var(--edge); padding: 4px 0; } .rxmsg pre { margin: 2px 0 0; white-space: pre-wrap; font: 12px/1.35 ui-monospace, Menlo, Consolas, monospace; }
+#rxclock .big { font: 600 44px/1.1 ui-monospace, Menlo, Consolas, monospace; letter-spacing: 1px; }
+#rxsched td, #rxsched th { padding: 2px 6px; font-size: 12px; text-align: left; }
+#svpic, #svlive { width: 100%; border-radius: 6px; background: #111; display: block; }
+#svlive { min-height: 120px; }
+#wfkb { position: absolute; top: 0; bottom: 16px; left: 0; right: 0; pointer-events: none; }
+#wfkb i { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: rgba(255,94,196,.8); }
 #cwrx { margin: 4px 0 0; height: 84px; overflow-y: auto; background: var(--lcd); color: var(--lcdtext); border-radius: 6px; padding: 6px 8px; font: 15px/1.35 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-word; }
 #cwtext { flex: 1; min-width: 120px; font-family: ui-monospace, Menlo, Consolas, monospace; text-transform: uppercase; }
 .cwq { font: 14px ui-monospace, Menlo, Consolas, monospace; min-height: 20px; margin: 6px 0; word-break: break-word; }
@@ -114,7 +127,8 @@ a.btn { color: var(--dim); font-size: 13px; text-decoration: none; padding: 4px 
 #wfaxis { position: relative; height: 16px; font: 11px ui-monospace, Menlo, Consolas, monospace; color: var(--dim); }
 #wfaxis span { position: absolute; transform: translateX(-50%); } #wfaxis span:first-child { transform: none; }
 #wfcur { position: absolute; top: 0; bottom: 16px; width: 1px; background: rgba(255,255,255,.55); pointer-events: none; display: none; }
-#wfread { font: 12px ui-monospace, Menlo, Consolas, monospace; color: var(--dim); min-width: 210px; }
+#wfread { position: absolute; top: 4px; right: 6px; z-index: 2; pointer-events: none; font: 12px ui-monospace, Menlo, Consolas, monospace; color: #e8edf3; background: rgba(10,14,20,.72); border-radius: 4px; padding: 1px 6px; white-space: nowrap; }
+#wfread:empty { display: none; }
 .wfshade { position: absolute; top: 0; bottom: 16px; background: rgba(8,10,16,.55); pointer-events: none; }
 #wfL { left: 0; border-right: 2px solid var(--accent); } #wfR { right: 0; border-left: 2px solid var(--accent); }
 .wfnotch { position: absolute; top: 0; bottom: 16px; border-left: 2px dashed var(--bad); pointer-events: none; }
@@ -207,10 +221,9 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
       <label>Volume <input type="range" id="qvol" min="-40" max="20" step="1"></label>
       <button id="qmute">Mute</button>
       <label>Preset <select class="rxpre" id="qpre"></select></label>
-      <span id="wfread"></span>
     </div>
     <div id="wfbox">
-      <canvas id="spec"></canvas><canvas id="wf"></canvas><div id="wfL" class="wfshade" hidden></div><div id="wfR" class="wfshade" hidden></div><div id="wfnotches"></div><div id="wfcur"></div>
+      <canvas id="spec"></canvas><canvas id="wf"></canvas><div id="wfL" class="wfshade" hidden></div><div id="wfR" class="wfshade" hidden></div><div id="wfnotches"></div><div id="wfkb" hidden></div><div id="wfcur"></div><span id="wfread"></span>
       <div id="wfaxis"></div>
     </div>
     <div class="hint" id="wfkey"><span style="color:var(--accent)">┃</span> blue: what you hear is between these two lines (drag them) · <span style="color:var(--bad)">┇</span> red: notch, removes a whistle there (double-click sets one, a second double-click sets Notch 2; their boxes turn them off) <button id="wfreset" style="padding:1px 8px;font-size:12px">Reset filter</button></div>
@@ -255,7 +268,7 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
     <div class="vcrow"><span class="small" id="pttinfo">Hold to talk. Needs the audio client running (Start FT-897 Voice).</span>
       <span class="vcmode" id="vgvoice" title="Voice: the audio client on your computer (Start FT-897 Voice)"><b>Voice</b><a class="btn" id="vcstart" href="ft897voice://start" hidden title="Starts “Start FT-897 Voice” on this computer. Nothing happens? Run the installer once more (macOS/install.sh, or windows\install-link.bat), which sets this link up.">▶ Start client</a>
       <button id="vcstop" hidden title="Ends the voice client on this computer (its window stays open)">■ Stop voice client</button><span class="small" id="vcvoicewho" hidden></span></span>
-      <span class="vcmode" id="vgaprs" title="APRS on the Pi (Dire Wolf): has the radio to itself while it runs"><b>APRS</b><button id="vcaprs">▶ Start</button><a class="btn" id="vcaprsopen" href="/aprs" target="_blank" rel="noopener">🗺 APRS page</a><span class="vcwarn" id="vcaprswarn" hidden></span></span>
+      <span class="vcmode" id="vgaprs" title="APRS on the Pi (Dire Wolf): has the radio to itself while it runs"><b>APRS</b><button id="vcaprs">▶ Start</button><a class="btn" id="vcaprsopen" href="/aprs" target="_blank" rel="noopener">🗺 APRS page</a><a class="btn" href="/varac" target="_blank" rel="noopener" title="VarAC's own log on the Pi, read only: VarAC itself runs in its own window">VarAC log</a><span class="vcwarn" id="vcaprswarn" hidden></span></span>
       <span class="vcmode" id="vgwl" title="Winlink email on the Pi: pick how to reach a gateway, then Start. Pat is the mailbox. Every link but Telnet has the radio to itself while it runs."><b>Winlink</b><select id="vcwllink" aria-label="Winlink link" title="VARA HF and ARDOP: HF gateways, radio in DIG. VARA FM and packet (AX.25): 2 m / 70 cm gateways, radio in FM. Telnet: over the internet, no radio."><option value="hf">VARA HF</option><option value="fm">VARA FM</option><option value="packet">AX.25 packet</option><option value="ardop">ARDOP</option><option value="telnet">Telnet</option></select><button id="vcwl">▶ Start</button><a class="btn" id="vcwlopen" target="_blank" rel="noopener" hidden>✉ Mailbox</a></span>
       <button id="stopall" hidden title="Stops everything running on the radio: CW sending, APRS, Winlink (xara and Pat) and the voice client, and un-keys">⏹ Stop all</button></div>
   </div>
@@ -297,12 +310,85 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
           <label class="chk" title="Your own keying, played in this browser at once (the radio sends it 0.25 s later)"><input type="checkbox" id="cwside"> Sidetone</label><input type="range" id="cwsvol" min="0" max="100" step="1" style="width:70px" aria-label="Sidetone volume">
         </div>
         <div class="row cwio">
-          <div><div class="small">Received <span id="cwstat"></span> <label class="chk" style="display:inline-flex" title="Follow a station that is a little off your pitch"><input type="checkbox" id="cwauto"> follow the signal</label> <button id="cwclear">Clear</button></div><pre id="cwrx"></pre></div>
+          <div><div class="small">Received <span id="cwstat"></span> <label class="chk" style="display:inline-flex" title="Follow a station that is a little off your pitch"><input type="checkbox" id="cwauto"> follow the signal</label> <label class="chk" style="display:inline-flex" title="When you click a station on the waterfall, narrow the voice client's filter around the pitch (CW narrow)"><input type="checkbox" id="cwnarrow"> narrow filter on click</label> <button id="cwclear">Clear</button></div><pre id="cwrx"></pre></div>
           <div><div class="small">Send <span id="cwerr"></span></div>
             <div class="drow"><input id="cwtext" placeholder="Type, Enter sends · &lt;AR&gt; &lt;SK&gt; &lt;BT&gt; &lt;KN&gt;" autocomplete="off" spellcheck="false"><button id="cwsend" class="primary">Send</button><button id="cwstop" title="Stops sending at once (Esc)">Stop</button></div>
             <div class="cwq"><span id="cwsent"></span><span id="cwqueue"></span></div>
             <div class="drow" id="cwmacs"></div>
           </div>
+        </div>
+      </div>
+      <div id="kbbox" hidden>
+        <div class="row"><label class="t">PSK / RTTY</label>
+          <select id="kbmode" title="PSK31: the everyday keyboard mode, 31 baud, narrow. RTTY: 45.45 baud, 170 Hz shift, capitals only (contests, DX)."><option value="psk31">PSK31</option><option value="rtty">RTTY 45 baud</option></select>
+          <span class="small">Audio</span><input id="kbf" type="number" min="200" max="2800" step="1" style="width:78px" title="Where the signal is in the audio: click it on the waterfall. On the air it is the dial plus this."><span class="small">Hz</span>
+          <label class="chk" id="kbafcl" title="Follow a PSK31 station that drifts or is a little off"><input type="checkbox" id="kbafc"> AFC</label>
+          <label class="chk" id="kbrevl" title="Swap mark and space, for a station sending upside down" hidden><input type="checkbox" id="kbrev"> Reverse</label>
+          <span class="small">Squelch</span><input type="range" id="kbsq" min="0" max="100" step="5" style="width:80px" aria-label="Squelch" title="Nothing is printed while the signal quality is below this: raise it if noise prints garbage"><span id="kbsqv" class="v"></span>
+          <span class="small">Level</span><input type="range" id="kblevel" min="-30" max="0" step="1" style="width:90px" aria-label="Level" title="How hard the signal drives the radio: no ALC for PSK31 (it splatters), a little is fine for RTTY"><span id="kblevelv" class="v"></span>
+        </div>
+        <div class="row cwio">
+          <div><div class="small">Received <span id="kbstat"></span> <button id="kbclear">Clear</button></div><pre id="kbrx" title="Double-click a call sign to put it in 'Their call'"></pre></div>
+          <div><div class="small">Send <span id="kberr"></span></div>
+            <div class="drow"><input id="kbtext" class="f" placeholder="Type, Enter sends the line · Ctrl+Enter sends and ends · Esc stops" autocomplete="off" spellcheck="false"><button id="kbtxb" class="primary" title="Start transmitting (idle until you type)">Transmit</button><button id="kbrxb" title="Back to receive after what is queued">Receive</button><button id="kbstop" title="Stops at once (Esc)">Stop</button></div>
+            <div class="drow"><span class="small">Their call</span><input id="kbthem" style="width:100px;text-transform:uppercase" autocomplete="off" spellcheck="false"></div>
+            <div class="cwq"><span id="kbsent"></span><span id="kbqueue"></span></div>
+            <div class="drow" id="kbmacs"></div>
+          </div>
+        </div>
+      </div>
+      <div id="svbox" hidden>
+        <div class="row"><label class="t">SSTV</label>
+          <select id="svmode" title="Scottie S1 is the most used in the US; Martin M1 in Europe; Robot 36 is quick; PD120 is sharper"></select><span class="small" id="svinfo"></span>
+          <span class="small">Level</span><input type="range" id="svlevel" min="-30" max="0" step="1" style="width:90px" aria-label="Level" title="How hard the picture drives the radio: SSTV is one tone at a time, a little ALC is fine"><span id="svlevelv" class="v"></span>
+          <span class="small">Keep</span><select id="svkeep" title="How many pictures the Pi keeps (received and sent); the oldest go"><option>10</option><option>25</option><option>50</option><option>100</option><option>200</option></select>
+        </div>
+        <div class="row cwio">
+          <div><div class="small">Send <span id="sverr" style="color:var(--warn)"></span></div>
+            <video id="svcam" autoplay playsinline muted hidden style="width:100%;max-height:240px;background:#000;border-radius:6px"></video>
+            <canvas id="svpic"></canvas>
+            <div class="drow" style="margin-top:6px"><button id="svcamb" title="Your computer's camera (on the secure page)">Camera</button><button id="svsnap" hidden class="primary">Take picture</button><button id="svfileb">Picture file…</button><input type="file" id="svfile" accept="image/*" hidden><button id="svtest">Test card</button></div>
+            <div class="drow"><span class="small">On it</span><input id="svtext" class="f" placeholder="your call sign" autocomplete="off" spellcheck="false"><select id="svpos"><option value="top">at the top</option><option value="bottom">at the bottom</option><option value="none">no text</option></select></div>
+            <div class="drow"><button id="svsend" class="primary">Send</button><button id="svstop" title="Stops sending at once">Stop</button><span class="small" id="svprog"></span></div>
+            <div class="small" id="svhttps" hidden>The camera works only on the secure page: <a id="svhttpsa" href="#">open it here</a> and accept the browser's warning once (the Pi made its own certificate). Picture files work here too.</div>
+          </div>
+          <div><div class="small">Received <span id="svrxst"></span> <button id="svab" hidden title="Stop this picture here (it is kept) and wait for the next">Stop this one</button></div>
+            <img id="svlive" alt="">
+            <div id="svgal" class="svgal"></div>
+          </div>
+        </div>
+      </div>
+      <div id="rxbox" hidden>
+        <div class="row"><label class="t">Receive</label><span class="rxtabs"><button data-k="fax">Weather fax</button> <button data-k="navtex">NAVTEX</button> <button data-k="clock">Radio clock</button> <button data-k="wspr">WSPR</button></span>
+          <span class="small">Nothing is transmitted in this mode.</span></div>
+        <div id="rxfax">
+          <div class="drow"><select id="rxst"></select><select id="rxfk"></select><button id="rxtune" title="Put the radio there (the dial goes 1.9 kHz lower)">Tune</button>
+            <button id="rxfstart" title="Start a chart now (tuned in the middle of one: there was no start tone)">Start now</button><button id="rxfstop">Stop</button>
+            <span class="small">Clock correction</span><input id="rxppm" type="number" step="1" style="width:76px" title="The sound card's clock error in ppm: measured at each chart that starts with phasing; fix it here if a chart leans"><span class="small">ppm</span></div>
+          <div class="small" id="rxfst"></div>
+          <img class="live" id="rxflive" alt="">
+          <div id="rxfgal" class="svgal"></div>
+          <details style="margin-top:8px"><summary class="small">Schedule (UTC): receive a chart by itself when nobody is using the radio, then put the radio back</summary>
+            <table id="rxsched"></table>
+            <div class="drow" style="margin-top:4px"><select id="rxsst"></select><select id="rxsfk"></select><input id="rxsutc" placeholder="HH:MM" style="width:70px"><input id="rxsmin" type="number" value="20" min="5" max="60" style="width:60px"><span class="small">min</span><button id="rxsadd">Add</button>
+              <a class="small" href="https://www.weather.gov/marine/radiofax_charts" target="_blank" rel="noopener">NOAA radiofax schedules</a></div>
+          </details>
+        </div>
+        <div id="rxnav" hidden>
+          <div class="drow"><select id="rxnk"></select><button id="rxntune">Tune</button><span class="small" id="rxnst"></span><button id="rxnclear">Clear</button></div>
+          <div id="rxnmsgs"></div>
+          <details><summary class="small">Everything decoded</summary><pre id="rxntext" style="white-space:pre-wrap;font:12px ui-monospace,Menlo,monospace;max-height:200px;overflow:auto"></pre></details>
+        </div>
+        <div id="rxwspr" hidden>
+          <div class="drow"><select id="rxpk"></select><button id="rxptune">Tune</button><span class="small" id="rxpst"></span><button id="rxpclear">Clear</button></div>
+          <div class="small" id="rxperr" style="color:var(--warn)"></div>
+          <div style="max-height:320px;overflow:auto"><table id="rxpspots" style="font-size:12px;width:100%"></table></div>
+          <div class="small">Spots stay on the Pi; nothing is sent to wsprnet.org.</div>
+        </div>
+        <div id="rxclock" hidden>
+          <div class="drow"><select id="rxwk"></select><button id="rxwtune">Tune</button><span class="small" id="rxwst"></span></div>
+          <div class="big" id="rxwtime">--:--:--</div><div class="small" id="rxwinfo"></div>
+          <div class="small" style="font-family:ui-monospace,Menlo,monospace;word-break:break-all" id="rxwsym"></div>
         </div>
       </div>
       <div class="row fm" id="fmrow">
@@ -368,6 +454,7 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
         <span class="small">Grid</span><input id="wlloc" style="width:80px" placeholder="DM79" autocomplete="off" spellcheck="false">
         <span class="small" id="wlbwl">Bandwidth</span><select id="wlbw"><option value="500">VARA 500</option><option value="2300">VARA 2300</option><option value="2750">VARA 2750</option></select><select id="wlfm" hidden title="Narrow for 12.5 kHz channels; wide is faster where the gateway allows it"><option value="narrow">narrow</option><option value="wide">wide</option></select>
         <span class="small" id="wldrivel">Drive</span><input type="range" id="wldrive" min="-30" max="0" step="1" style="width:100px" aria-label="Drive"><span id="wldrivev" class="small" style="min-width:56px"></span></div>
+      <div class="small" id="wladv" style="margin-top:4px"></div>
       <div class="small" style="margin-top:8px">Start Winlink under the radio display: pick the link (VARA HF, VARA FM, AX.25 packet, ARDOP or Telnet), then ▶ Start, then ✉ Mailbox.
         In Pat, Connect with the same link and pick a gateway from its list: Pat tunes the radio. Pat asks for your Winlink password the first time; it stays on the Pi.
         Over the radio, Winlink has the radio to itself (no voice client, no APRS) and every transmit lock and safety check still applies. Telnet goes over the internet and leaves the radio alone.</div>
@@ -388,6 +475,9 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
     </div>
   </div>
 </main>
+<dialog id="kbdlg"><form method="dialog"><h2>PSK31 / RTTY buttons</h2><p style="font-size:13px;margin:6px 0">One button per line: <b>label = text</b>. {CALL} becomes your call sign, {THEIR} the call in "Their call", \n a new line, and &lt;RX&gt; at the end goes back to receive.</p>
+  <label>My call sign <input id="kbcall" autocomplete="off" style="text-transform:uppercase"></label><textarea id="kbmtext" rows="7" style="width:100%;font-family:ui-monospace,Menlo,Consolas,monospace"></textarea>
+  <div class="row"><button value="cancel">Cancel</button><button type="button" id="kbmdef">Defaults</button><span style="flex:1"></span><button id="kbmsave" value="ok" class="primary">Save</button></div></form></dialog>
 <dialog id="cwdlg"><form method="dialog"><h2>CW buttons</h2><p style="font-size:13px;margin:6px 0">One button per line: <b>label = text</b>. {CALL} becomes your call sign, {RST} the report you type in the Send box first if any.</p>
   <label>My call sign <input id="cwcall" autocomplete="off" style="text-transform:uppercase"></label><textarea id="cwmtext" rows="7" style="width:100%;font-family:ui-monospace,Menlo,Consolas,monospace"></textarea>
   <div class="row"><button value="cancel">Cancel</button><button type="button" id="cwmdef">Defaults</button><span style="flex:1"></span><button id="cwmsave" value="ok" class="primary">Save</button></div></form></dialog>
@@ -417,7 +507,7 @@ const BANDS = [
   ["17", 18.068e6, 18.168e6, 18.130e6, "USB"], ["15", 21.0e6, 21.45e6, 21.300e6, "USB"], ["12", 24.89e6, 24.99e6, 24.950e6, "USB"],
   ["10", 28.0e6, 29.7e6, 28.400e6, "USB"], ["6", 50e6, 54e6, 50.125e6, "USB"], ["2m", 144e6, 148e6, 146.520e6, "FM"],
   ["70cm", 420e6, 450e6, 446.000e6, "FM"]];
-const MODE_LABEL = { PKTUSB: "DIG", DLSB: "LSB voice", DCW: "CW keyer" };   // the 897's DIG mode (USER-U / USER-L is a radio menu setting)
+const MODE_LABEL = { PKTUSB: "DIG", DLSB: "LSB voice", DCW: "CW keyer", DKB: "PSK/RTTY", DSV: "SSTV", DRX: "Receive" };   // the 897's DIG mode (USER-U / USER-L is a radio menu setting)
 const TONES = [67.0,69.3,71.9,74.4,77.0,79.7,82.5,85.4,88.5,91.5,94.8,97.4,100.0,103.5,107.2,110.9,114.8,118.8,123.0,127.3,
   131.8,136.5,141.3,146.2,151.4,156.7,159.8,162.2,165.5,167.9,171.3,173.8,177.3,179.9,183.5,186.2,189.9,192.8,196.6,199.5,
   203.5,206.5,210.7,218.1,225.7,229.1,233.6,241.8,250.3,254.1];
@@ -517,7 +607,7 @@ function buildModes(list) {
   if ($("modes").dataset.built) return; $("modes").dataset.built = 1;
   { const g = document.createElement("div"); g.id = "modegap"; g.className = "gap hid"; g.textContent = "Receive only"; $("modes").appendChild(g); }
   for (const m of list) {
-    const el = document.createElement("button"); el.textContent = MODE_LABEL[m] || m; el.dataset.mode = m; el.title = !RD().caps.lsb ? "" : m === "DLSB" ? "Real LSB through the Digirig: the radio stays in DIG with its dial 3 kHz lower" : m === "DCW" ? "Send CW from the keyboard: the radio stays in DIG and the Pi sends a keyed tone, which is CW on the air" : m === "CW" || m === "CWR" ? "The radio's own " + m + ": listening only (it needs a key in its KEY jack to send). To send CW from here use CW keyer" : m === "PKTUSB" ? "The radio's DIG mode (USER-U): voice on USB, FT8" : m === "USB" || m === "LSB" ? "The radio's own " + m + ": listening only, it takes no audio from the Digirig" : m; el.dataset.tip = el.title; if (el.textContent.length > 5) el.classList.add("wide");
+    const el = document.createElement("button"); el.textContent = MODE_LABEL[m] || m; el.dataset.mode = m; el.title = !RD().caps.lsb ? "" : m === "DLSB" ? "Real LSB through the Digirig: the radio stays in DIG with its dial 3 kHz lower" : m === "DCW" ? "Send CW from the keyboard: the radio stays in DIG and the Pi sends a keyed tone, which is CW on the air" : m === "DKB" ? "PSK31 and RTTY from the keyboard: the radio stays in DIG, the Pi sends and decodes them. Click a signal on the waterfall to tune it" : m === "DRX" ? "Receive only: weather fax charts, NAVTEX marine messages and the WWV radio clock. Nothing is transmitted in this mode" : m === "DSV" ? "SSTV pictures: the radio stays in DIG; the Pi decodes what it hears into a gallery and sends a picture from your camera or a file" : m === "CW" || m === "CWR" ? "The radio's own " + m + ": listening only (it needs a key in its KEY jack to send). To send CW from here use CW keyer" : m === "PKTUSB" ? "The radio's DIG mode (USER-U): voice on USB, FT8" : m === "USB" || m === "LSB" ? "The radio's own " + m + ": listening only, it takes no audio from the Digirig" : m; el.dataset.tip = el.title; if (el.textContent.length > 5) el.classList.add("wide");
     el.onclick = () => { scanStop("stopped: mode changed"); cmd({ a: "mode", mode: m }); }; $("modes").appendChild(el);
   }
 }
@@ -617,7 +707,7 @@ function pttUp() {
   post("/api/ptt", { on: false });
 }
 const p = $("ptt");
-p.addEventListener("pointerdown", e => { e.preventDefault(); p.setPointerCapture(e.pointerId); if (cwOn()) cwPress("m", true); else pttDown(); });
+p.addEventListener("pointerdown", e => { e.preventDefault(); p.setPointerCapture(e.pointerId); if (cwOn()) cwPress("m", true); else if (kbOn()) kbToggle(); else if (svOn()) msg("SSTV: press Send to send the picture"); else if (S && S.rig && S.rig.mode === "DRX") msg("Receive mode: nothing is transmitted here; choose another mode to talk"); else pttDown(); });
 ["pointerup", "pointercancel", "lostpointercapture"].forEach(ev => p.addEventListener(ev, () => { if (CW.held.m) cwPress("m", false); else pttUp(); }));
 window.addEventListener("blur", () => { pttUp(); cwRelease(); });
 document.addEventListener("visibilitychange", () => { if (document.hidden) { pttUp(); cwRelease(); } });
@@ -726,8 +816,214 @@ $("cwside").checked = store("ft897.cwside") !== "0"; $("cwside").onchange = () =
 $("cwsvol").value = store("ft897.cwsvol") || 40; $("cwsvol").oninput = () => store("ft897.cwsvol", $("cwsvol").value);
 cwMacros();
 let cwRxShown = null;
+
+// ---------- PSK31 / RTTY (mode DKB): the Pi sends and decodes; this page queues text and shows what it hears
+const kbOn = () => !!(S && S.rig && S.rig.mode === "DKB" && S.kb && S.kb.on);
+const KBMAC0 = "CQ = \\nCQ CQ CQ de {CALL} {CALL} {CALL} pse k\\n<RX>\nAnswer = \\n{THEIR} {THEIR} de {CALL} {CALL} pse kn\\n<RX>\nOver = \\n{THEIR} de {CALL} kn\\n<RX>\nReport = ur RST 599 599 \nName = name here is \n73 = \\ntnx fer the QSO, 73 {THEIR} de {CALL} sk\\n<RX>";
+const KB = { setAt: 0, setT: null, rxShown: null };
+const kbSet = o => { clearTimeout(KB.setT); KB.setT = setTimeout(() => post("/api/kb", { op: "set", ...o }), 150); KB.setAt = Date.now(); };
+async function kbSend(t, end) { if (!t) return; if (await post("/api/kb", { op: "text", text: t, end: !!end })) $("kberr").textContent = ""; }
+function kbToggle() { if (S.kb.keyed && !S.kb.ending) post("/api/kb", { op: "rx" }); else if (!S.kb.keyed) post("/api/kb", { op: "tx" }); }
+function kbMacros() {
+  const call = (store("ft897.call") || "").toUpperCase(), L = (store("ft897.kbmac") || KBMAC0).split("\n").map(l => l.split(/\s*=\s*/)).filter(x => x.length >= 2 && x[0].trim());
+  $("kbmacs").innerHTML = ""; for (const [lab, ...rest] of L) { const b = document.createElement("button"); b.textContent = lab.trim(); const txt = rest.join("=");
+    b.onclick = () => { const them = $("kbthem").value.trim().toUpperCase();
+      if (txt.includes("{CALL}") && !call) return kbEdit("Set your call sign first"); if (txt.includes("{THEIR}") && !them) { $("kbthem").focus(); return msg("put their call sign in 'Their call' first"); }
+      let t = txt.replaceAll("{CALL}", call).replaceAll("{THEIR}", them).replaceAll("\\n", "\n"); const end = /<RX>\s*$/.test(t); t = t.replace(/<RX>\s*$/, "");
+      kbSend(t, end); }; $("kbmacs").appendChild(b); }
+  const e = document.createElement("button"); e.textContent = "Edit…"; e.title = "Change these buttons and your call sign"; e.onclick = () => kbEdit(); $("kbmacs").appendChild(e);
+}
+function kbEdit(why) { $("kbcall").value = store("ft897.call") || ""; $("kbmtext").value = store("ft897.kbmac") || KBMAC0; if (why) msg(why); $("kbdlg").showModal(); }
+$("kbmdef").onclick = () => { $("kbmtext").value = KBMAC0; };
+$("kbmsave").onclick = () => { store("ft897.call", $("kbcall").value.trim().toUpperCase()); store("ft897.kbmac", $("kbmtext").value.trim()); kbMacros(); cwMacros(); };
+$("kbtext").onkeydown = e => {
+  if (e.key === "Enter") { e.preventDefault(); const t = $("kbtext").value; $("kbtext").value = ""; if (t || e.ctrlKey || e.metaKey) { if (t) kbSend(t + "\n", e.ctrlKey || e.metaKey); else post("/api/kb", { op: "rx" }); } }
+  else if (e.key === "Escape") { e.preventDefault(); post("/api/kb", { op: "stop" }); } };
+$("kbtxb").onclick = () => post("/api/kb", { op: "tx" }); $("kbrxb").onclick = () => post("/api/kb", { op: "rx" }); $("kbstop").onclick = () => post("/api/kb", { op: "stop" });
+$("kbclear").onclick = () => post("/api/kb", { op: "clear" });
+$("kbmode").onchange = () => kbSet({ mode: $("kbmode").value });
+$("kbf").onchange = () => post("/api/kb", { op: "tune", f: +$("kbf").value, search: false });
+$("kbafc").onchange = () => kbSet({ afc: $("kbafc").checked }); $("kbrev").onchange = () => kbSet({ rev: $("kbrev").checked });
+$("kbsq").oninput = () => { $("kbsqv").textContent = $("kbsq").value; kbSet(S.kb.mode === "rtty" ? { sq_rtty: +$("kbsq").value } : { sq_psk: +$("kbsq").value }); };
+$("kblevel").oninput = () => { $("kblevelv").textContent = $("kblevel").value + " dBFS"; kbSet({ level: +$("kblevel").value }); };
+$("kbrx").ondblclick = () => { const w = (getSelection().toString() || "").trim().toUpperCase(); if (/^[A-Z0-9]{1,3}[0-9][A-Z0-9]{0,4}(\/[A-Z0-9]+)?$/.test(w)) $("kbthem").value = w; };
+$("kbthem").value = store("ft897.kbthem") || ""; $("kbthem").onchange = () => store("ft897.kbthem", $("kbthem").value.trim().toUpperCase());
+$("wfbox").addEventListener("click", async e => {
+  if (drag) return; const f = Math.round(wfAt(e).f);
+  if (kbOn()) { if (f < 200 || f > 2800) return msg("PSK31 / RTTY: click between 200 and 2800 Hz"); return post("/api/kb", { op: "tune", f }); }
+  if (cwOn()) {                                            // CW keyer: the station clicked goes onto the pitch, so you call it zero beat
+    if (S.keyed) return msg("not while transmitting");
+    if (f < 300 || f > 2700) return msg("CW: click between 300 and 2700 Hz");
+    if (!(await post("/api/cw", { op: "zero", f }))) return;
+    const p = lastReply && lastReply.pitch; if (!p) return;
+    msg(`pitch ${p} Hz: you send and listen on that station (zero beat); the dial stays where it is`);
+    if ($("cwnarrow").checked && S.client && S.client.set) aset({ low: p - 150, high: p + 150, shift: 0 });
+  } });
+$("cwnarrow").checked = store("ft897.cwnarrow") !== "0"; $("cwnarrow").onchange = () => store("ft897.cwnarrow", $("cwnarrow").checked ? "1" : "0");
+kbMacros();
+
+// ---------- SSTV (mode DSV): a picture from the camera or a file, the call sign on it, sent by the Pi; pictures heard in a gallery
+const svOn = () => !!(S && S.rig && S.rig.mode === "DSV" && S.sv && S.sv.on);
+const SV = { src: null, stream: null, setAt: 0, setT: null, liveAt: 0, gal: "", modes: null };
+const svSet = o => { clearTimeout(SV.setT); SV.setT = setTimeout(() => post("/api/sstv", { op: "set", ...o }), 150); SV.setAt = Date.now(); };
+function svSize() { const m = S.sv.modes[$("svmode").value] || [320, 256]; return [m[0], m[1]]; }
+function svDraw() {                                         // the picture as it will be sent: cropped to fill, the text on a band
+  const [w, h] = svSize(), c = $("svpic"); c.width = w; c.height = h; const g = c.getContext("2d");
+  g.fillStyle = "#222"; g.fillRect(0, 0, w, h);
+  const src = SV.src;
+  if (src) { const sw = src.videoWidth || src.width, sh = src.videoHeight || src.height, k = Math.max(w / sw, h / sh); g.drawImage(src, (w - sw * k) / 2, (h - sh * k) / 2, sw * k, sh * k); }
+  else { g.fillStyle = "#888"; g.font = `${Math.round(h / 14)}px sans-serif`; g.textAlign = "center"; g.fillText("Camera, a picture file or the test card", w / 2, h / 2); }
+  const pos = $("svpos").value, t = ($("svtext").value.trim() || (store("ft897.call") || "").toUpperCase());
+  if (pos !== "none" && t) { const bh = Math.round(h / 7), y = pos === "top" ? 0 : h - bh; g.fillStyle = "rgba(0,0,0,.6)"; g.fillRect(0, y, w, bh);
+    g.fillStyle = "#fff"; g.font = `bold ${Math.round(bh * 0.72)}px sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(t, w / 2, y + bh / 2, w - 16); }
+}
+function svTestCard() {
+  const c = document.createElement("canvas"); c.width = 640; c.height = 480; const g = c.getContext("2d"), bars = ["#fff", "#ff0", "#0ff", "#0f0", "#f0f", "#f00", "#00f", "#000"];
+  bars.forEach((b, i) => { g.fillStyle = b; g.fillRect(i * 80, 0, 80, 360); });
+  const gr = g.createLinearGradient(0, 0, 640, 0); gr.addColorStop(0, "#000"); gr.addColorStop(1, "#fff"); g.fillStyle = gr; g.fillRect(0, 360, 640, 120); return c;
+}
+function svCamOff() { if (SV.stream) { SV.stream.getTracks().forEach(t => t.stop()); SV.stream = null; } $("svcam").hidden = true; $("svsnap").hidden = true; }
+$("svcamb").onclick = async () => {
+  if (!window.isSecureContext || !navigator.mediaDevices) { $("svhttps").dataset.shown = "1"; $("svhttps").hidden = false; return; }
+  if (SV.stream) return svCamOff();
+  try { SV.stream = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 }, audio: false }); $("svcam").srcObject = SV.stream; $("svcam").hidden = false; $("svsnap").hidden = false; }
+  catch (e) { msg("camera: " + (e.message || e.name)); }
+};
+$("svsnap").onclick = () => { const v = $("svcam"), c = document.createElement("canvas"); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext("2d").drawImage(v, 0, 0); SV.src = c; svDraw(); svCamOff(); };
+$("svfileb").onclick = () => $("svfile").click();
+$("svfile").onchange = async () => { const f = $("svfile").files[0]; if (!f) return; try { SV.src = await createImageBitmap(f); svDraw(); } catch (e) { msg("that picture could not be read"); } $("svfile").value = ""; };
+$("svtest").onclick = () => { SV.src = svTestCard(); svDraw(); };
+$("svtext").value = store("ft897.svtext") || ""; $("svtext").oninput = () => { store("ft897.svtext", $("svtext").value); svDraw(); };
+$("svpos").value = store("ft897.svpos") || "top"; $("svpos").onchange = () => { store("ft897.svpos", $("svpos").value); svDraw(); };
+$("svmode").onchange = () => { svSet({ mode: $("svmode").value }); svDraw(); };
+$("svlevel").oninput = () => { $("svlevelv").textContent = $("svlevel").value + " dBFS"; svSet({ level: +$("svlevel").value }); };
+$("svkeep").onchange = () => svSet({ keep: +$("svkeep").value });
+$("svsend").onclick = async () => {
+  if (!SV.src) return msg("choose a picture first: camera, file or test card");
+  const [w, h] = svSize(), d = $("svpic").getContext("2d").getImageData(0, 0, w, h).data, rgb = new Uint8Array(w * h * 3);
+  for (let i = 0, j = 0; i < d.length; i += 4) { rgb[j++] = d[i]; rgb[j++] = d[i + 1]; rgb[j++] = d[i + 2]; }
+  let b = ""; for (let i = 0; i < rgb.length; i += 0x8000) b += String.fromCharCode.apply(null, rgb.subarray(i, i + 0x8000));
+  const m = S.sv.modes[$("svmode").value]; if (!confirm(`Send this picture in ${m[2]}? The radio transmits for ${m[3]} s.`)) return;
+  if (await post("/api/sstv", { op: "send", mode: $("svmode").value, rgb: btoa(b) })) msg(`sending ${m[2]}, ${m[3]} s`);
+};
+$("svstop").onclick = () => post("/api/sstv", { op: "stop" });
+$("svab").onclick = () => post("/api/sstv", { op: "abandon" });
+$("svhttpsa").onclick = e => { e.preventDefault(); location.href = `https://${location.hostname}:${S.sv.tls_port}/`; };
+function svRender(on) {
+  $("svbox").hidden = !on;
+  if (!on) { if (SV.stream) svCamOff(); return; }
+  const v = S.sv;
+  if (!SV.modes) { SV.modes = 1; $("svmode").innerHTML = Object.entries(v.modes).map(([k, m]) => `<option value="${k}">${m[2]} (${m[3]} s)</option>`).join(""); $("svmode").value = v.mode; svDraw(); }
+  if (Date.now() - SV.setAt > 1500) {
+    if ($("svmode").value !== v.mode) { $("svmode").value = v.mode; svDraw(); }
+    if (document.activeElement !== $("svlevel")) { $("svlevel").value = v.level; $("svlevelv").textContent = Math.round(v.level) + " dBFS"; }
+    $("svkeep").value = String(v.keep);
+  }
+  const m = v.modes[v.mode]; $("svinfo").textContent = `${m[0]} × ${m[1]}, ${m[3]} s`;
+  $("svhttps").hidden = !!window.isSecureContext || !$("svhttps").dataset.shown; if (!window.isSecureContext) $("svcamb").title = "The camera needs the secure page (https): click for the link";
+  $("sverr").textContent = v.err || ""; $("svsend").disabled = v.sending || S.keyed; $("svmode").disabled = v.sending;
+  $("svprog").innerHTML = v.sending ? `<b>sending ${esc(v.tx_mode)}: ${Math.round(v.progress * 100)} %</b>` : "";
+  const rx = v.rx; $("svab").hidden = !rx.lines;
+  $("svrxst").textContent = rx.lines ? `· ${rx.mode}, line ${rx.lines} of ${rx.of}` : v.keyed ? "· (not while sending)" : "· waiting for a picture";
+  if (rx.lines && Date.now() - SV.liveAt > 2000) { SV.liveAt = Date.now(); $("svlive").src = "/sstv/live.png?" + SV.liveAt; }
+  const top = v.pictures[0], g = v.pictures.slice(0, 24).map(p => p.name).join();
+  if (!rx.lines && top && !$("svlive").src.includes(top.name)) $("svlive").src = "/sstv/" + top.name;
+  if (g !== SV.gal) { SV.gal = g; $("svgal").innerHTML = v.pictures.slice(0, 24).map(p => `<a href="/sstv/${p.name}" target="_blank" class="${p.sent ? "sent" : ""}" title="${p.sent ? "sent" : "received"} ${esc(p.mode)}"><img src="/sstv/${p.name}" loading="lazy" alt=""><span>${new Date(p.t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })} ${esc(p.mode)}${p.sent ? " · sent" : ""}</span></a>`).join("") || '<span class="small">No pictures yet.</span>'; }
+}
+// ---------- Receive only (mode DRX): weather fax, NAVTEX, WWV clock
+const RXV = { k: null, liveAt: 0, gal: "", msgs: "", opts: "" };
+const rxPost = o => post("/api/rx", o);
+document.querySelectorAll(".rxtabs button").forEach(b => b.onclick = () => rxPost({ op: "set", kind: b.dataset.k }));
+function rxFreqOpts(sel, list, cur, fmt) { const h = list.map(v => `<option value="${v}">${fmt(v)}</option>`).join(""); if (sel.dataset.h !== h) { sel.innerHTML = h; sel.dataset.h = h; } if (document.activeElement !== sel) sel.value = String(cur); }
+$("rxst").onchange = () => { const st = S.rx.stations.find(x => x[0] === $("rxst").value); rxPost({ op: "set", fax_station: st[0], fax_khz: st[1][0] }); };
+$("rxtune").onclick = () => rxPost({ op: "set", fax_khz: +$("rxfk").value, kind: "fax" });
+$("rxfk").onchange = () => rxPost({ op: "set", fax_khz: +$("rxfk").value });
+$("rxfstart").onclick = () => rxPost({ op: "fax_start" }); $("rxfstop").onclick = () => rxPost({ op: "fax_stop" });
+$("rxppm").onchange = () => rxPost({ op: "set", fax_ppm: +$("rxppm").value });
+$("rxnk").onchange = $("rxntune").onclick = () => rxPost({ op: "set", nav_khz: +$("rxnk").value, kind: "navtex" });
+$("rxnclear").onclick = () => { if (confirm("Forget the NAVTEX messages kept on the Pi?")) rxPost({ op: "nav_clear" }); };
+$("rxwk").onchange = $("rxwtune").onclick = () => rxPost({ op: "set", wwv_khz: +$("rxwk").value, kind: "clock" });
+$("rxpk").onchange = $("rxptune").onclick = () => rxPost({ op: "set", wspr_khz: +$("rxpk").value, kind: "wspr" });
+$("rxpclear").onclick = () => { if (confirm("Forget the WSPR spots kept on the Pi?")) rxPost({ op: "wspr_clear" }); };
+$("rxsst").onchange = () => { const st = S.rx.stations.find(x => x[0] === $("rxsst").value); $("rxsfk").innerHTML = st[1].map(f => `<option>${f}</option>`).join(""); };
+$("rxsadd").onclick = () => { const t = $("rxsutc").value.trim(); if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(t)) return msg("time as HH:MM, in UTC");
+  rxPost({ op: "set", tune: false, sched: [...S.rx.sched, { station: $("rxsst").value, khz: +$("rxsfk").value, utc: t, minutes: +$("rxsmin").value, on: true }] }); $("rxsutc").value = ""; };
+$("rxsched").onclick = e => { const b = e.target.closest("[data-id]"); if (!b) return; const L = S.rx.sched.map(x => ({ ...x }));
+  if (b.dataset.act === "del") rxPost({ op: "set", tune: false, sched: L.filter(x => x.id !== b.dataset.id) });
+  if (b.dataset.act === "on") rxPost({ op: "set", tune: false, sched: L.map(x => x.id === b.dataset.id ? { ...x, on: b.checked } : x) }); };
+function rxRender(on) {
+  $("rxbox").hidden = !on; if (!on) return;
+  const x = S.rx, k = x.kind;
+  document.querySelectorAll(".rxtabs button").forEach(b => b.classList.toggle("on", b.dataset.k === k));
+  $("rxfax").hidden = k !== "fax"; $("rxnav").hidden = k !== "navtex"; $("rxclock").hidden = k !== "clock"; $("rxwspr").hidden = k !== "wspr";
+  if (k === "wspr" && x.wspr) {
+    const w = x.wspr; rxFreqOpts($("rxpk"), w.bands.map(b => b[1]), x.wspr_khz, f => (w.bands.find(b => b[1] === f) || [""])[0] + " · " + (f / 1000).toFixed(4) + " MHz");
+    $("rxpst").textContent = !w.ready ? "wsprd is not installed" : w.decoding ? "decoding the last slot…" : w.recording ? `recording this slot: ${w.secs} of 115 s` : `next slot in ${w.next} s (every even UTC minute)` + (w.last ? ` · last slot: ${w.last.n} heard` : "");
+    $("rxperr").textContent = w.err || (w.me ? "" : "Set your position (APRS page) or grid (Winlink tab) to see distances.");
+    const mi = typeof UNIT !== "undefined" && UNIT === "km" ? 1 : 0.621371;
+    const h = w.spots.length ? "<tr><th>UTC</th><th>Call</th><th>Grid</th><th>Distance</th><th>SNR</th><th>Audio</th><th>Drift</th><th>Power</th><th>Band</th></tr>" + w.spots.map(p => `<tr><td>${esc(p.utc)}</td><td><b>${esc(p.call)}</b></td><td>${esc(p.grid)}</td><td>${p.km != null ? Math.round(p.km * mi) + (mi === 1 ? " km" : " mi") : ""}</td><td>${p.snr} dB</td><td>${Math.round((p.mhz * 1e6 - x.wspr_khz * 1e3))} Hz</td><td>${p.drift}</td><td>${p.dbm} dBm</td><td>${esc(p.band)}</td></tr>`).join("") : '<tr><td class="small">Nothing heard yet: a slot takes two minutes, decoding a few seconds more.</td></tr>';
+    if ($("rxpspots").innerHTML !== h) $("rxpspots").innerHTML = h;
+  }
+  const so = x.stations.map(s => `<option>${esc(s[0])}</option>`).join("");
+  if (RXV.opts !== so) { RXV.opts = so; $("rxst").innerHTML = so; $("rxsst").innerHTML = so; $("rxsst").onchange(); }
+  if (k === "fax") {
+    if (document.activeElement !== $("rxst")) $("rxst").value = x.fax_station;
+    const st = x.stations.find(s => s[0] === x.fax_station); rxFreqOpts($("rxfk"), st ? st[1] : [x.fax_khz], x.fax_khz, f => f + " kHz");
+    if (document.activeElement !== $("rxppm")) $("rxppm").value = x.fax.ppm;
+    const f = x.fax; $("rxfst").innerHTML = (x.sched_now ? "<b>Scheduled chart.</b> " : "") + (f.state === "wait" ? "Waiting for a chart's start tone (or press Start now)." : f.state === "phasing" ? "Start tone heard: lining up on the phasing signal…" : `Receiving: line ${f.lines}.`) + ` Dial ${(x.dial / 1e6).toFixed(4)} MHz, USB.`;
+    if (f.state === "image" && Date.now() - RXV.liveAt > 3000) { RXV.liveAt = Date.now(); $("rxflive").src = "/wefax/live.png?" + RXV.liveAt; }
+    else if (f.state !== "image" && x.charts[0] && !$("rxflive").src.includes(x.charts[0].name)) $("rxflive").src = "/wefax/" + x.charts[0].name;
+    const g = x.charts.slice(0, 24).map(c => c.name).join();
+    if (g !== RXV.gal) { RXV.gal = g; $("rxfgal").innerHTML = x.charts.slice(0, 24).map(c => `<a href="/wefax/${c.name}" target="_blank"><img src="/wefax/${c.name}" loading="lazy" alt=""><span>${new Date(c.t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })} ${esc(c.station)}</span></a>`).join("") || '<span class="small">No charts yet.</span>'; }
+    const sh = x.sched.map(s => `<tr><td><input type="checkbox" data-act="on" data-id="${esc(s.id)}" ${s.on ? "checked" : ""}></td><td>${esc(s.utc)} UTC</td><td>${esc(s.station)}</td><td>${s.khz} kHz</td><td>${s.minutes} min</td><td><button data-act="del" data-id="${esc(s.id)}">Delete</button></td></tr>`).join("");
+    const shh = sh ? "<tr><th></th><th>Time</th><th>Station</th><th>Frequency</th><th>Length</th><th></th></tr>" + sh : '<tr><td class="small">Nothing scheduled.</td></tr>'; if ($("rxsched").innerHTML !== shh) $("rxsched").innerHTML = shh;
+  }
+  if (k === "navtex" && x.nav) {
+    rxFreqOpts($("rxnk"), x.navtex_freqs.map(n => n[1]), x.nav_khz, f => (x.navtex_freqs.find(n => n[1] === f) || [f + " kHz"])[0]);
+    $("rxnst").textContent = `quality ${x.nav.q} · dial ${(x.dial / 1e3).toFixed(1)} kHz, USB`;
+    const mh = x.nav.msgs.map(m => `<div class="rxmsg"><b>${esc(m.id)}</b> <span class="small">station ${esc(m.station)} · ${new Date(m.t * 1000).toLocaleString()}</span><pre>${esc(m.text)}</pre></div>`).join("") || '<p class="small">No messages yet. Stations send in set 10-minute slots every 4 hours.</p>';
+    if (mh !== RXV.msgs) { RXV.msgs = mh; $("rxnmsgs").innerHTML = mh; }
+    if ($("rxntext").textContent !== x.nav.text) $("rxntext").textContent = x.nav.text;
+  }
+  if (k === "clock" && x.clock) {
+    rxFreqOpts($("rxwk"), x.wwv_freqs, x.wwv_khz, f => "WWV " + (f / 1000) + " MHz");
+    const c = x.clock; $("rxwst").textContent = (c.locked ? "locked on the seconds" : "looking for the seconds") + ` · signal ${c.level} dB`;
+    $("rxwsym").textContent = c.symbols ? "This minute: " + c.symbols : "";
+    if (c.time && c.time.heard_at) {
+      const base = Date.UTC(c.time.year, 0, 1) + (c.time.doy - 1) * 864e5 + (c.time.hour * 60 + c.time.minute) * 6e4;
+      const now = new Date(base + (Date.now() / 1000 - c.time.heard_at + (S.now ? 0 : 0)) * 1000);
+      $("rxwtime").textContent = now.toISOString().slice(11, 19) + " UTC";
+      const pi = new Date(c.time.heard_at * 1000), ok = Math.abs(base - Math.floor(pi.getTime() / 6e4) * 6e4) < 61e3;
+      $("rxwinfo").innerHTML = `${now.toISOString().slice(0, 10)} · day ${c.time.doy} · UT1 − UTC ${c.time.dut1 >= 0 ? "+" : ""}${c.time.dut1} s · from ${c.time.minutes_used} minutes heard · ${ok ? "<b style='color:var(--good)'>agrees with the Pi's clock</b>" : "<b style='color:var(--warn)'>differs from the Pi's clock</b>"}`;
+    } else { $("rxwtime").textContent = "--:--:--"; $("rxwinfo").textContent = "The time shows after about two whole minutes of a clear signal."; }
+  }
+}
+function kbRender(on) {
+  $("kbbox").hidden = !on;
+  if (!on) { if (!cwOn()) $("wfkb").hidden = true; return; }
+  $("wfkb").hidden = false;
+  const k = S.kb, act = document.activeElement, rt = k.mode === "rtty";
+  if (Date.now() - KB.setAt > 1500) {
+    $("kbmode").value = k.mode; if (act !== $("kbf")) $("kbf").value = k.f; $("kbafc").checked = k.afc; $("kbrev").checked = k.rev;
+    if (act !== $("kbsq")) { const q = rt ? k.sq_rtty : k.sq_psk; $("kbsq").value = q; $("kbsqv").textContent = q; }
+    if (act !== $("kblevel")) { $("kblevel").value = k.level; $("kblevelv").textContent = Math.round(k.level) + " dBFS"; }
+  }
+  $("kbafcl").hidden = rt; $("kbrevl").hidden = !rt;
+  for (const id of ["kbmode", "kbf", "kbrev"]) $(id).disabled = k.keyed;
+  if (k.rx !== KB.rxShown) { const box = $("kbrx"), end = box.scrollTop + box.clientHeight >= box.scrollHeight - 4; box.textContent = k.rx; KB.rxShown = k.rx; if (end) box.scrollTop = box.scrollHeight; }
+  $("kbstat").innerHTML = `<i class="${k.q >= (rt ? k.sq_rtty : k.sq_psk) ? "on" : ""}"></i>${k.f} Hz · quality ${k.q}` + (k.keyed ? (k.ending ? " · <b>ending</b>" : " · <b>transmitting</b>") : "");
+  $("kbsent").textContent = k.sent.slice(-50); $("kbqueue").textContent = k.queue; $("kberr").textContent = k.err || "";
+  $("kbtxb").disabled = k.keyed; $("kbrxb").disabled = !k.keyed || k.ending;
+  const lk = S.access && S.access.locks && S.access.locks.txaudio && S.access.role !== "admin"; $("kblevel").disabled = lk;
+  const fs = rt ? [k.f - 85, k.f + 85] : [k.f], box = $("wfkb");
+  while (box.children.length < fs.length) box.appendChild(document.createElement("i"));
+  while (box.children.length > fs.length) box.lastChild.remove();
+  fs.forEach((f, i) => box.children[i].style.left = f / WF.fmax * 100 + "%");
+}
 function cwRender(on) {
   $("cwbox").hidden = !on;
+  if (on) { const box = $("wfkb"); box.hidden = false; while (box.children.length < 1) box.appendChild(document.createElement("i")); while (box.children.length > 1) box.lastChild.remove(); box.firstChild.style.left = S.cw.pitch / WF.fmax * 100 + "%"; }
+  else if (!kbOn()) $("wfkb").hidden = true;
   $("tunehint").textContent = on ? "Scroll or click a digit to tune it · ↑ ↓ step · Space / ← → key the radio" : "Scroll or click a digit to tune it · ← → step · hold Space to talk";
   $("pttinfo").dataset.cw = on ? "1" : "";
   if (!on) { if (Object.keys(CW.held).length) cwRelease(); return; }
@@ -735,6 +1031,7 @@ function cwRender(on) {
   if (Date.now() - (CW.setAt || 0) > 1500) {
     if (act !== $("cwwpm")) { $("cwwpm").value = c.wpm; $("cwwpmv").textContent = c.wpm + " WPM"; }
     if (act !== $("cwlevel")) { $("cwlevel").value = c.level; $("cwlevelv").textContent = Math.round(c.level) + " dBFS"; }
+    if (![...$("cwpitch").options].some(o => +o.value === c.pitch)) { const o = document.createElement("option"); o.value = c.pitch; o.textContent = c.pitch + " Hz"; $("cwpitch").appendChild(o); }
     $("cwpitch").value = c.pitch; $("cwhang").value = String(c.hang); if ($("cwhang").value !== String(c.hang)) { const o = document.createElement("option"); o.value = c.hang; o.textContent = c.hang + " s"; $("cwhang").appendChild(o); $("cwhang").value = c.hang; }
     $("cwfarns").value = String(c.farns || 0); $("cwauto").checked = !!c.auto;
   }
@@ -755,8 +1052,8 @@ function render() {
   if (!(pending && Date.now() - pending.t < 1500)) renderFreq(r.freq || 0);
   $("vfo").textContent = r.vfo === "VFOB" ? "VFO B" : "VFO A";
   $("mode").textContent = MODE_LABEL[r.mode] || r.mode || "---";
-  const own = rd.caps.lsb && (r.mode === "USB" || r.mode === "LSB") && S.client && S.client.voice; $("lsbhint").hidden = !(r.mode === "DLSB" || r.mode === "DCW" || own);
-  $("lsbhint").textContent = r.mode === "DCW" ? `CW keyer: the carrier is on the display; the radio itself shows DIG, ${((r.dial || 0) / 1e6).toFixed(5)} MHz (${S.cw ? S.cw.pitch : 700} Hz lower).` : r.mode === "DLSB" ? `Real LSB on the air. The radio itself shows DIG, ${((r.dial || 0) / 1e6).toFixed(5)} MHz (3 kHz lower).` : own ? `The radio takes no voice from the Digirig in ${r.mode}: to talk, use ${r.mode === "LSB" ? "LSB voice" : "DIG"}.` : "";
+  const own = rd.caps.lsb && (r.mode === "USB" || r.mode === "LSB") && S.client && S.client.voice; $("lsbhint").hidden = !(r.mode === "DLSB" || r.mode === "DCW" || r.mode === "DKB" || r.mode === "DSV" || own);
+  $("lsbhint").textContent = r.mode === "DSV" ? `SSTV: the radio is in DIG (upper sideband) on this dial. The usual calling frequencies are 14.230, 21.340 and 28.680 MHz; on 40 and 80 m SSTV is sent in LSB, which this can't receive yet.` : r.mode === "DKB" && S.kb ? `${S.kb.mode === "rtty" ? "RTTY" : "PSK31"}: the radio is in DIG on this dial; the signal is ${S.kb.f} Hz up, ${((r.freq + S.kb.f) / 1e6).toFixed(6)} MHz on the air.` : r.mode === "DCW" ? `CW keyer: the carrier is on the display; the radio itself shows DIG, ${((r.dial || 0) / 1e6).toFixed(5)} MHz (${S.cw ? S.cw.pitch : 700} Hz lower).` : r.mode === "DLSB" ? `Real LSB on the air. The radio itself shows DIG, ${((r.dial || 0) / 1e6).toFixed(5)} MHz (3 kHz lower).` : own ? `The radio takes no voice from the Digirig in ${r.mode}: to talk, use ${r.mode === "LSB" ? "LSB voice" : "DIG"}.` : "";
   $("split").classList.toggle("off", !r.split); $("busy").classList.toggle("off", !r.busy);
   $("lock").classList.toggle("off", !locked);
   const tx = !!(S.keyed || r.ptt);
@@ -794,7 +1091,7 @@ function render() {
   $("va").classList.toggle("on", r.vfo !== "VFOB"); $("vb").classList.toggle("on", r.vfo === "VFOB");
   $("vsplit").classList.toggle("on", !!r.split); $("vlock").classList.toggle("on", locked);
   rit = S.rit || 0; $("rit").textContent = (rit > 0 ? "+" : "") + rit + " Hz";
-  cwRender(r.mode === "DCW");
+  cwRender(r.mode === "DCW"); kbRender(r.mode === "DKB"); svRender(r.mode === "DSV"); rxRender(r.mode === "DRX");
   $("fmrow").classList.toggle("show", fm); $("ritrow").style.display = fm ? "none" : ""; if (!rd.caps.offset && R.offset) $("offs").value = (R.offset / 1e6).toFixed(3);
   document.querySelectorAll("[data-func]").forEach(b => b.classList.toggle("on", funcs[b.dataset.func]));
   dcsList(S.dcs_codes); document.querySelectorAll("[data-dcs]").forEach(b => b.classList.toggle("on", dcsOn === b.dataset.dcs));
@@ -898,7 +1195,15 @@ $("wlbw").onchange = () => wlSet({ bw: +$("wlbw").value });
 $("vcwllink").onchange = () => { wlSet({ link: $("vcwllink").value }); wlShow($("vcwllink").value); $("vcwllink").blur(); };
 $("wlfm").onchange = () => wlSet({ fm: $("wlfm").value });
 function wlShow(L) { $("wlbw").hidden = L !== "hf"; $("wlfm").hidden = L !== "fm"; $("wlbwl").hidden = !(L === "hf" || L === "fm"); $("wldrive").hidden = $("wldrivel").hidden = $("wldrivev").hidden = L === "telnet"; }
-$("wldrive").oninput = () => { $("wldrivev").textContent = $("wldrive").value + " dBFS"; clearTimeout(wlSet.t); wlSet.t = setTimeout(() => wlSet({ drive: +$("wldrive").value }), 300); };
+$("wldrive").oninput = () => { $("wldrivev").textContent = $("wldrive").value + " dBFS"; clearTimeout(wlSet.t); wlSet.t = setTimeout(() => wlSet({ drive: +$("wldrive").value, drive_link: S && S.winlink ? S.winlink.link : undefined }), 300); };
+const WLN = { hf: "VARA HF", fm: "VARA FM", packet: "packet", ardop: "ARDOP" };
+function advHtml(ad, name, canSet) {
+  if (!ad) return "";
+  const col = ad.verdict === "lower" ? "var(--warn)" : ad.verdict === "raise" ? "var(--accent)" : "";
+  return `<span style="color:${col}">Drive check, ${esc(name)} (${ad.n} transmission${ad.n === 1 ? "" : "s"} at ${ad.drive} dB): ${esc(ad.why)}.` +
+    (ad.suggest != null ? ` Try <b>${ad.suggest} dB</b>.</span> ` + (canSet ? `<button data-adv="${ad.suggest}">Use ${ad.suggest} dB</button>` : `<span class="small">(stop it to change Drive)</span>`) : "</span>");
+}
+$("wladv").onclick = e => { const b = e.target.closest("button[data-adv]"); if (b && S && S.winlink) { wlSet({ drive: +b.dataset.adv, drive_link: S.winlink.link }); $("wldrive").value = b.dataset.adv; $("wldrivev").textContent = b.dataset.adv + " dBFS"; } };
 async function wlStart(link) {
   if (link !== "telnet" && S && S.audio && S.audio.ip !== "127.0.0.1") {
     if (!confirm("The voice client on " + S.audio.name + " is connected. Stop it and start Winlink?")) return;
@@ -918,6 +1223,8 @@ function wlRender() {
   $("wlstat").style.color = w.missing || w.err ? "var(--warn)" : "";
 
   for (const id of ["wlcall", "wlbw", "wldrive"]) $(id).disabled = w.on;
+  $("wldrivel").textContent = WLN[w.link] ? "Drive (" + WLN[w.link] + ")" : "Drive";
+  { const h = advHtml(w.advice && w.advice[w.link], WLN[w.link] || w.link, !w.on && S.allowed); if ($("wladv").innerHTML !== h) $("wladv").innerHTML = h; }
   const lg = (w.log || []).join("\n"); if ($("wllog").textContent !== lg) { $("wllog").textContent = lg; $("wllog").scrollTop = 1e6; }
 }
 
@@ -1044,7 +1351,7 @@ const TXP = {
   "FM: AllStar style": { comp: 2, presence: 0, txlow: 300, txhigh: 3000 },     // clean, flat; 300 Hz keeps voice off the CTCSS tone
   "FM: louder": { comp: 6, presence: 4, txlow: 300, txhigh: 3000 } };
 const TXBASE = { comp: 8, presence: 6, txlow: 300, txhigh: 2800 };
-const MODEPRE = { FM: "FM: strong repeater", WFM: "FM: strong repeater", USB: "SSB: everyday", LSB: "SSB: everyday", PKTUSB: "SSB: everyday", PKTLSB: "SSB: everyday", DLSB: "SSB: everyday", FMN: "FM: strong repeater", AM: "AM", CW: "CW: wide", CWR: "CW: wide", DCW: "CW: wide" };
+const MODEPRE = { FM: "FM: strong repeater", WFM: "FM: strong repeater", USB: "SSB: everyday", LSB: "SSB: everyday", PKTUSB: "SSB: everyday", PKTLSB: "SSB: everyday", DLSB: "SSB: everyday", FMN: "FM: strong repeater", AM: "AM", CW: "CW: wide", CWR: "CW: wide", DCW: "CW: wide", DKB: "SSB: everyday", DSV: "SSB: everyday", DRX: "No processing" };
 const modeTX = m => isFM(m) ? "FM: AllStar style" : ["USB", "LSB", "PKTUSB", "PKTLSB", "DLSB"].includes(m) ? "SSB: everyday" : null;
 const own = k => { try { const o = JSON.parse(store("ft897.pre." + k) || "{}"); return o && typeof o === "object" ? o : {}; } catch (e) { return {}; } };
 const preAll = k => k === "rx" ? { ...RXP, ...own("rx") } : { ...TXP, ...own("tx") };
@@ -1313,7 +1620,7 @@ for (let f = 0; f <= 3000; f += 500) { const e = document.createElement("span");
 $("wfbox").addEventListener("pointermove", e => {
   if (wfDrag(e)) return;
   const r = $("wfbox").getBoundingClientRect(), x = e.clientX - r.left; if (x < 0 || x > r.width) return;
-  const f = x / r.width * WF.fmax, m = S && S.rig.mode, sb = m === "LSB" || m === "DLSB" || m === "PKTLSB" ? -1 : m === "USB" || m === "PKTUSB" || m === "DCW" ? 1 : 0;
+  const f = x / r.width * WF.fmax, m = S && S.rig.mode, sb = m === "LSB" || m === "DLSB" || m === "PKTLSB" ? -1 : m === "USB" || m === "PKTUSB" || m === "DCW" || m === "DKB" || m === "DSV" || m === "DRX" ? 1 : 0;
   $("wfcur").style.display = "block"; $("wfcur").style.left = x + "px";
   $("wfread").textContent = Math.round(f) + " Hz" + (sb && S.rig.freq ? "  =  " + ((S.rig.freq + sb * f - (m === "DCW" && S.cw ? S.cw.pitch : 0)) / 1e6).toFixed(5) + " MHz" : "");
 });
