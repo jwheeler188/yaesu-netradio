@@ -2506,6 +2506,8 @@ def ap_start(ip, stop_voice=False):
     for c in (f"F {apset['freq']}", "M FM 0"):
         r = rig.cmd(c)[0]
         if r != 0: return r, f"the radio refused \"{c}\" (RPRT {r})"
+    r, e = simplex()                                    # APRS is simplex: a repeater favorite's shift or tone would send it elsewhere
+    if r != 0: return r, e
     os.makedirs(APRS_RUN, exist_ok=True); conf = os.path.join(APRS_RUN, "direwolf.conf")
     with os.fdopen(os.open(conf + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f: f.write(ap_conf())
     os.replace(conf + ".tmp", conf)
@@ -3076,6 +3078,13 @@ def rep_tune(i):
         if r != 0: return r, f"the radio refused \"{c}\" (RPRT {r})"
     return 0, ""
 
+def simplex():
+    """All repeater settings off: no shift, no CTCSS/DCS. -> (code, error)"""
+    for c in ("R 0", "U TONE 0") + (("D 0",) if "dcs" in RADIO.caps["dcs"] else ()):
+        r = rig.cmd(c)[0]
+        if r != 0: return r, f"the radio refused \"{c}\" (RPRT {r})"
+    return 0, ""
+
 def web_cmd(ip, j, admin=False):
     if j.get("a") not in ("audio", "smeter"): st["user_at"] = time.time()      # (someone is using the radio: scheduled fax waits)
     if st["cat_dead"] and j.get("a") not in ("audio", "smeter"): return 1, "the radio is not answering"
@@ -3165,11 +3174,7 @@ def web_cmd(ip, j, admin=False):
         if j.get("on") == "off": return rig.cmd(dcs_cmd(0, False))[0], ""
         if code not in DCS or j.get("on") not in RADIO.caps["dcs"]: return 1, "unknown DCS code, or not possible on this radio"
         return rig.cmd(dcs_cmd(code, j["on"] == "dsql"))[0], ""
-    if act == "simplex":                               # all repeater settings off
-        for c in ("R 0", "U TONE 0") + (("D 0",) if "dcs" in RADIO.caps["dcs"] else ()):
-            r = rig.cmd(c)[0]
-            if r != 0: return r, f"the radio refused \"{c}\" (RPRT {r})"
-        return 0, ""
+    if act == "simplex": return simplex()               # all repeater settings off
     if act in ("TONE", "TSQL", "LOCK"):
         return rig.cmd(f"U {act} {1 if j['on'] else 0}")[0], ""
     return 1, "unknown command"
