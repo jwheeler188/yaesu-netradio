@@ -403,6 +403,7 @@ def lsb_on(hz=None):
     for cmd in ("M PKTUSB 0", f"F {hz - PIVOT}"):
         r = rig.cmd(cmd)[0]
         if r != 0: return r, f"the radio refused \"{cmd}\" (RPRT {r})"
+    simplex("LSB voice")                                 # (a repeater favorite's shift and tone off for every data mode)
     with lock: st["rig"].update(freq=hz - PIVOT, mode="PKTUSB")
     lsb_set(True); return 0, ""
 def lsb_leave(restore=True, why=""):
@@ -494,6 +495,7 @@ def cw_on(hz=None):
     for cmd in ("M PKTUSB 0", f"F {hz - p}"):
         r = rig.cmd(cmd)[0]
         if r != 0: return r, f"the radio refused \"{cmd}\" (RPRT {r})"
+    simplex("CW keyer")
     with lock: st["rig"].update(freq=hz - p, mode="PKTUSB")
     cw_set(p); return 0, ""
 def cw_leave(restore=True, why=""):
@@ -696,6 +698,7 @@ def kb_on():
     if st["rx"]: rx_set(False, "PSK31 / RTTY chosen")
     r = rig.cmd("M PKTUSB 0")[0]
     if r != 0: return r, f"the radio refused \"M PKTUSB 0\" (RPRT {r})"
+    simplex("PSK31 / RTTY")
     with lock: st["rig"]["mode"] = "PKTUSB"
     kb_set(True); return 0, ""
 def kb_err(why):
@@ -893,6 +896,7 @@ def sv_on():
     if st["rx"]: rx_set(False, "SSTV chosen")
     r = rig.cmd("M PKTUSB 0")[0]
     if r != 0: return r, f"the radio refused \"M PKTUSB 0\" (RPRT {r})"
+    simplex("SSTV")
     with lock: st["rig"]["mode"] = "PKTUSB"
     sv_set(True); return 0, ""
 def sv_err(why):
@@ -1100,6 +1104,7 @@ def rx_on(kind=None, tune=True):
     for c in (("M PKTUSB 0",) + ((f"F {rx_dial()}",) if tune else ())):
         r = rig.cmd(c)[0]
         if r != 0: return r, f"the radio refused \"{c}\" (RPRT {r})"
+    simplex("receive mode")
     with lock: st["rig"]["mode"] = "PKTUSB"
     if tune:
         with lock: st["rig"]["freq"] = rx_dial()
@@ -1955,6 +1960,10 @@ def wl_modem_start(L):
         if e: return e
     m = "M PKTUSB 0" if L in ("hf", "ardop") else "M FM 0"; r = rig.cmd(m)[0]
     if r: log(f"Winlink: the radio refused \"{m}\" (RPRT {r})")
+    if L in ("hf", "ardop"): simplex("Winlink")
+    else:                                               # FM (packet, VARA FM): must not transmit on a repeater shift
+        r, e = simplex()
+        if r: return "Winlink: " + e
     fk = [sys.executable, "-u", os.environ["FT897_WL_FAKE"]] if a.dummy and os.environ.get("FT897_WL_FAKE") else None
     os.makedirs(XARA_STATE, exist_ok=True); env = None
     audio = [sys.executable, "-u", os.path.join(HERE, "ft897-winlink-audio.py"), "--port", str(a.audio_port)]
@@ -3078,10 +3087,12 @@ def rep_tune(i):
         if r != 0: return r, f"the radio refused \"{c}\" (RPRT {r})"
     return 0, ""
 
-def simplex():
-    """All repeater settings off: no shift, no CTCSS/DCS. -> (code, error)"""
+def simplex(why=""):
+    """All repeater settings off: no shift, no CTCSS/DCS. -> (code, error). With why (a DIG mode, where the radio ignores the
+    shift anyway): a refusal is only logged, so the mode still starts."""
     for c in ("R 0", "U TONE 0") + (("D 0",) if "dcs" in RADIO.caps["dcs"] else ()):
         r = rig.cmd(c)[0]
+        if r != 0 and why: log(f"{why}: the radio refused \"{c}\" (RPRT {r})"); continue
         if r != 0: return r, f"the radio refused \"{c}\" (RPRT {r})"
     return 0, ""
 

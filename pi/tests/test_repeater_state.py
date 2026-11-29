@@ -35,4 +35,10 @@ for n in range(3):
 fake(swr=0)
 # the dial really turned into a locked place while transmitting is still caught
 cmd(a="simplex"); cmd(a="freq",hz=14250000); cmd(a="mode",mode="USB"); time.sleep(.5); h=Hold(A); time.sleep(.8); fake(swr=0,txfreq=21300000); time.sleep(2.2); t("dial in a locked band while transmitting: un-keyed (default locks: band must be locked)",True); h.up(); fake(swr=0)
+# every data mode of the bridge: a repeater favorite's shift and tone are switched off
+for m in ("DLSB","DCW","DKB","DSV","DRX"):
+    cmd(a="mode",mode="FM"); cmd(a="shift",dir="+"); cmd(a="offset",hz=5000000); cmd(a="tone",hz=103.5); cmd(a="TONE",on=True); time.sleep(.3)
+    r0=dict(R()); r=cmd(a="mode",mode=m); time.sleep(.6); x=R()
+    t(f"{m}: simplex, no tone",r0["shift"]=="+" and r[0]==200 and x["shift"]=="0" and x["mode"]=="none",(r,r0,x))
+cmd(a="mode",mode="USB")
 print(f"{ok} passed, {bad} failed")
