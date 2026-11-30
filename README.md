@@ -152,6 +152,16 @@ shift, with Reverse. Received text with a quality reading and squelch, type-ahea
 editable buttons (CQ, Answer, 73...). Pure Python on the Pi; tested by decoding what the Pi would send, and in software down to
 about -6 dB (PSK31) and 0 dB (RTTY) signal-to-noise in 3 kHz.
 
+**fldigi** (mode button, optional): Olivia, Contestia, MT63, MFSK, Thor and Feld Hell through fldigi running headless on the Pi
+(Ubuntu's package, under Xvfb), driven by the panel: pick the mode, click the waterfall to tune, type to send, read what it
+decodes. fldigi's audio goes through the loopback card and the bridge's audio link, and it keys through the bridge's CAT port,
+so every transmit lock applies; it can't retune the radio. Tested with a stand-in fldigi, and with the real one keying a
+dummy radio.
+
+**Packet terminal** (tab): connected-mode AX.25 at 1200 baud through Dire Wolf on the Pi, for a packet BBS or node: connect
+(via digipeaters), type commands, read the replies, with a monitor of packets heard. Nothing is sent but what the operator does,
+and nobody can connect to you. Tested with a stand-in BBS, and with the real Dire Wolf keying a dummy radio.
+
 **SSTV** (mode button): pictures decoded into a gallery (Robot 36, Martin M1, Scottie S1, PD120, from their VIS header, with slant
 correction), and sent from the computer's camera or a picture file with your call sign on it. The camera needs the HTTPS page,
 which the bridge also serves on port 8443 with a certificate it makes for itself.

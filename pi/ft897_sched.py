@@ -49,22 +49,43 @@ def rule_check(kind, hz):
     if not hz: return "the transmit frequency is not known"
     mhz = hz / 1e6
     if mhz >= 50 or any(lo <= mhz <= hi for lo, hi in AUTO_HF): return ""
-    return (f"{mhz:.4f} MHz: a station under automatic control may transmit below 6 m only in the FCC 97.221(b) segments "
-            "(e.g. 7.100-7.105, 14.0950-14.0995 MHz); a schedule can't be on this frequency")
+    return (f"{mhz:.4f} MHz is outside the FCC 97.221(b) automatic-control segments (below 6 m only e.g. 7.100-7.105, "
+            "14.0950-14.0995 MHz): choose Remote control, or tick Proceed (operator override)")
+CONTROLS = ("auto", "remote")
+def control_check(e, hz):
+    """A transmitting entry's control: -> (why it may not run or "", how it runs: "", "remote control" or "operator override").
+    Remote: the control operator monitors the station, so no segment check. Automatic: the 97.221(b) segments, unless the
+    control operator ticked Proceed (override)."""
+    if e.get("what") not in TRANSMITS: return "", ""
+    if not hz: return "the transmit frequency is not known", ""
+    if e.get("control") == "remote": return "", "remote control"
+    why = rule_check(e["what"], hz)
+    if why and e.get("override"): return "", "operator override"
+    return why, ""
+def needs_ack(e, hz):
+    """True if the control operator must confirm this entry (Remote, or an override that is actually used)."""
+    return e.get("what") in TRANSMITS and (e.get("control") == "remote" or control_check(e, hz)[1] == "operator override")
 
 def new_id(): return os.urandom(4).hex()
 # New Orleans (the default: the Gulf), surface analyses and the forecast blocks; Point Reyes off until chosen.
-# Times from NOAA's hfgulf.txt / hfreyes.txt (dated 2024 / 2023): editable.
+# Times from NOAA's hfgulf.txt / hfreyes.txt (dated 2024 / 2023): editable. The New Orleans analyses start 2 minutes before the
+# test pattern NOAA sends at 00:00, 06:00, 12:00 and 18:00 (5 minutes before each analysis): a slot that hears no test pattern
+# shows quickly whether the station is on the air at all. (Until 2026-11-30 they started at the analysis itself, xx:05.)
+OLD_UTC = {("New Orleans NMG", "00:05"): "23:58", ("New Orleans NMG", "06:05"): "05:58", ("New Orleans NMG", "12:05"): "11:58",
+           ("New Orleans NMG", "18:05"): "17:58"}
 DEFAULTS = [
-    {"name": "New Orleans surface analyses", "what": "fax", "station": "New Orleans NMG", "khz": "auto", "utc": "00:05", "minutes": 30},
-    {"name": "New Orleans surface analyses", "what": "fax", "station": "New Orleans NMG", "khz": "auto", "utc": "06:05", "minutes": 30},
+    {"name": "New Orleans surface analyses", "what": "fax", "station": "New Orleans NMG", "khz": "auto", "utc": "23:58", "minutes": 37},
+    {"name": "New Orleans surface analyses", "what": "fax", "station": "New Orleans NMG", "khz": "auto", "utc": "05:58", "minutes": 37},
     {"name": "New Orleans forecasts", "what": "fax", "station": "New Orleans NMG", "khz": "auto", "utc": "06:55", "minutes": 95},
-    {"name": "New Orleans surface analyses", "what": "fax", "station": "New Orleans NMG", "khz": "auto", "utc": "12:05", "minutes": 30},
-    {"name": "New Orleans surface analyses", "what": "fax", "station": "New Orleans NMG", "khz": "auto", "utc": "18:05", "minutes": 30},
+    {"name": "New Orleans surface analyses", "what": "fax", "station": "New Orleans NMG", "khz": "auto", "utc": "11:58", "minutes": 37},
+    {"name": "New Orleans surface analyses", "what": "fax", "station": "New Orleans NMG", "khz": "auto", "utc": "17:58", "minutes": 37},
     {"name": "New Orleans forecasts", "what": "fax", "station": "New Orleans NMG", "khz": "auto", "utc": "18:55", "minutes": 95},
     {"name": "Point Reyes analyses", "what": "fax", "station": "Point Reyes NMC", "khz": "auto", "utc": "03:05", "minutes": 65, "on": False},
     {"name": "Point Reyes analyses", "what": "fax", "station": "Point Reyes NMC", "khz": "auto", "utc": "15:05", "minutes": 65, "on": False},
 ]
+def default_key(e):
+    """(what, station, utc) as the defaults list knows it: an entry still at an old default time counts as that default."""
+    st = e.get("station"); return e["what"], st, OLD_UTC.get((st, e["utc"]), e["utc"])
 def defaults():
     return [dict({"id": new_id(), "on": True, "days": list(range(7)), "only_idle": True}, **d) for d in DEFAULTS]
 
@@ -93,6 +114,11 @@ def clean(x, fax_stations, freqs):
         k = x.get("khz")
         if not isinstance(k, (int, float)) or not any(abs(k - f) < 0.05 for f in freqs.get(what, ())): raise ValueError("choose a frequency")
         e["khz"] = float(k)
+    if what in TRANSMITS:
+        e["control"] = x.get("control") if x.get("control") in CONTROLS else "auto"
+        e["override"] = e["control"] == "auto" and x.get("override") is True
+        a = x.get("ack")                         # (kept from schedule.json; the bridge sets it, never the panel)
+        if isinstance(a, dict) and isinstance(a.get("call"), str): e["ack"] = {k: str(a.get(k) or "")[:40] for k in ("call", "date", "by")}
     return e
 
 def _starts(e, now):

@@ -59,24 +59,45 @@ class FaxRx:
     """Weather fax. state: "wait" (for the start tone), "phasing", "image". rows: the chart so far, one bytes per line.
     on_done(rx) when a chart ends (stop tone, Stop, or the length limit)."""
     MAX_LINES = 2400                                     # 20 minutes
+    CUT = 600.0         # the discriminator's low-pass: +/- 600 Hz round 1900 (900 let in 1.5x the noise; 450 Hz blurs the 450 Hz stop tone)
+    TONE_ON, TONE_OF = 0.15, (8, 12)                     # a start / stop tone: this strong in 8 of the last 12 quarter-seconds
+    PH_RUN = 10                                          # phasing lines in a row that end a chart (the next one is starting)
     def __init__(self, on_done=None, ppm=0.0):
-        self.l = threading.Lock(); self.on_done = on_done; self.fm = Fm(1900.0); self.ppm = ppm; self.reset()
+        self.l = threading.Lock(); self.on_done = on_done; self.fm = Fm(1900.0, self.CUT); self.ppm = ppm; self.reset()
     def nominal(self):
         """Samples a line, with the sound card's clock correction (ppm): measured at each phasing, kept by the bridge."""
         return RX_RATE * 60 / FAX_LPM * (1 + self.ppm / 1e6)
     def reset(self):
-        self.state = "wait"; self.rows = []; self.buf = []; self.blk = []; self.apt = 0; self.stop_n = 0
+        self.state = "wait"; self.rows = []; self.buf = []; self.blk = []; self.apt = 0; self.stop_n = 0; self.h300 = []; self.h450 = []
+        self.ph_at = []; self.drop_ph = False; self.pend = []; self.miss = 0; self.aligned = False; self.since = 0
         self.ph_lines = []; self.period = self.nominal(); self.start = None; self.why = ""; self.phased = False
     def start_now(self):
         """Start a chart at once (no start tone heard: tuned in the middle of one). Lines start where they happen to."""
-        with self.l: self.state = "image"; self.rows = []; self.buf = []; self.period = self.nominal(); self.why = ""; self.frac = 0.0; self.skip = 0
+        with self.l:
+            self.state = "image"; self.rows = []; self.buf = []; self.period = self.nominal(); self.why = ""; self.frac = 0.0; self.skip = 0
+            self.ph_at = []; self.drop_ph = False; self.pend = []; self.miss = 0; self.aligned = False; self.since = 0; self.h300 = []; self.h450 = []
     def stop(self, why="stopped"):
         with self.l: self._end(why)
     def _end(self, why):
         if self.state == "image" and len(self.rows) >= 20:
             self.why = why
             if self.on_done: self.on_done(self)
-        self.state = "wait"; self.buf = []; self.blk = []; self.apt = 0; self.stop_n = 0
+        self.state = "wait"; self.buf = []; self.blk = []; self.apt = 0; self.stop_n = 0; self.h300 = []; self.h450 = []
+    def _tone_seen(self, hist, p):
+        """A tone heard most of the time lately (noise breaks it up now and then: it needn't be there every quarter-second)."""
+        hist.append(p > self.TONE_ON); del hist[:-self.TONE_OF[1]]
+        return sum(hist) >= self.TONE_OF[0]
+    def _ph_row(self, row):
+        """-> where a phasing line's pulse is (pixel), or None. NOAA sends black lines with a short white pulse where the line
+        starts: mostly black, and a narrow window (4 %) of white."""
+        n = len(row); dark = sum(1 for v in row if v < 90) / n
+        if dark < 0.5: return None                       # (only NOAA's kind mid-chart: white lines with a black mark at one place are
+        x = row; w = n // 25                             #  just as often a chart's border or a grid line)
+        acc = sum(x[:w]); best, bi = acc, 0
+        for i in range(1, n):
+            acc += x[(i + w - 1) % n] - x[i - 1]
+            if acc > best: best, bi = acc, i
+        return bi if best / w > 150 and best / w - sum(x) / n > 90 else None
     def feed(self, smp):
         with self.l:
             f = self.fm.run(smp)
@@ -84,13 +105,16 @@ class FaxRx:
             while len(self.blk) >= 3000:                   # 0.25 s blocks: listen for the start and stop tones
                 b = self.blk[:3000]; del self.blk[:3000]; m = sum(b) / len(b); x = [v - m for v in b]; tot = sum(v * v for v in x) * 1500 + 1e-9
                 p300 = _tone(x, 300) / tot; p450 = _tone(x, 450) / tot
+                start = self._tone_seen(self.h300, p300)
                 if self.state != "image":
-                    self.apt = self.apt + 1 if p300 > 0.25 else 0
-                    if self.apt >= 8 and self.state == "wait": self.state = "phasing"; self.ph = []
-                    if self.state == "phasing" and p300 < 0.1 and self.apt == 0 and not self.ph_started(): self.ph_go()
+                    if start and self.state == "wait": self.state = "phasing"; self.ph = []; self.ph_on = False
+                    self.apt = self.apt + 1 if p300 < 0.1 else 0                 # (here: quarter-seconds since the start tone ended)
+                    if self.state == "phasing" and self.apt >= 2 and not self.ph_started(): self.ph_go()
                 else:
-                    self.stop_n = self.stop_n + 1 if p450 > 0.25 else 0
-                    if self.stop_n >= 8: self._end("stop tone"); return
+                    if self._tone_seen(self.h450, p450): self._end("stop tone"); return
+                    if start:                                                    # the next chart's start tone, its stop tone lost in the noise
+                        self._end("next chart"); self.state = "phasing"; self.ph = []; self.ph_on = False; self.apt = 0; self.h300 = [True] * 8
+                        continue
             if self.state == "phasing" and getattr(self, "ph_on", False):
                 self.ph += f
                 if len(self.ph) >= self.period * 30: self._phased()
@@ -102,9 +126,43 @@ class FaxRx:
                     n = int(self.period); seg = self.buf[:n]; del self.buf[:n]
                     if self.period - n: self.frac = getattr(self, "frac", 0.0) + self.period - n
                     if getattr(self, "frac", 0.0) >= 1 and self.buf: del self.buf[0]; self.frac -= 1
-                    self.rows.append(bytes(max(0, min(255, int((sum(seg[int(i * n / FAX_W):max(int(i * n / FAX_W) + 1, int((i + 1) * n / FAX_W))]) /
-                                                         max(1, int((i + 1) * n / FAX_W) - int(i * n / FAX_W)) - 1500) * 255 / 800))) for i in range(FAX_W)))
+                    cl = [1500.0 if v < 1500 else 2300.0 if v > 2300 else v for v in seg]   # (a noise spike can't make a pixel black or white by itself)
+                    row = bytes(max(0, min(255, int((sum(cl[int(i * n / FAX_W):max(int(i * n / FAX_W) + 1, int((i + 1) * n / FAX_W))]) /
+                                                     max(1, int((i + 1) * n / FAX_W) - int(i * n / FAX_W)) - 1500) * 255 / 800))) for i in range(FAX_W))
+                    if self._row(row): return
                     if len(self.rows) >= self.MAX_LINES: self._end("20 minutes"); return
+    PH_WIN, PH_NEED, PH_NEAR = 12, 8, FAX_W // 50
+    def _near(self, a, b): return min(abs(a - b), FAX_W - abs(a - b)) <= self.PH_NEAR
+    def _row(self, row):
+        """A chart line. Phasing lines in the middle of a chart (the next chart, its tones lost in the noise, or a chart joined
+        part way through) end the chart, and their pulse lines the next one up: 8 of 12 lines in a row with the pulse in one
+        place. Two phasings apart also give the sound card's clock error, so the slant is taken out. -> True if the chart ended."""
+        at = self._ph_row(row); self.since = getattr(self, "since", 0) + 1
+        if self.drop_ph:                                 # the rest of the phasing after a split: kept apart until the chart starts
+            if at is not None and self._near(at, 0): self.pend = []; self.miss = 0; return False
+            self.pend.append(row); self.miss += 1
+            if self.miss < 5: return False
+            self.drop_ph = False; self.rows.extend(self.pend); self.pend = []; return False
+        self.rows.append(row)
+        h = self.ph_at; h.append(at); del h[:-self.PH_WIN]
+        hits = [a for a in h if a is not None]
+        if len(hits) < self.PH_NEED: return False
+        m = sorted(hits)[len(hits) // 2]; near = [a for a in hits if self._near(a, m)]
+        if len(near) < self.PH_NEED: return False
+        del self.rows[-len(h):]                          # (these lines are the next chart's phasing)
+        if self.aligned and len(self.rows) < 40 and self._near(m, 0):   # the same phasing still going (a few noisy lines broke it up)
+            self.ph_at = []; self.drop_ph = True; self.pend = []; self.miss = 0; self.rows.clear(); return False
+        if len(self.rows) >= 20: self._end("next chart")
+        d = m if m < FAX_W / 2 else m - FAX_W            # how far the line start has moved since the last phasing
+        if getattr(self, "aligned", False) and self.since > 200:
+            corr = d / FAX_W * self.period / self.since
+            if abs(corr) < self.period * 0.002:
+                self.period += corr; self.ppm = (self.period / (RX_RATE * 60 / FAX_LPM) - 1) * 1e6
+        self.state = "image"; self.rows = []; self.ph_at = []; self.drop_ph = True; self.pend = []; self.miss = 0
+        self.phased = self.aligned = True; self.since = 0
+        self.skip = int(round(m * self.period / FAX_W))  # the pulse marks where a line starts: lines from there on
+        k = min(self.skip, len(self.buf)); del self.buf[:k]; self.skip -= k
+        return True
     def ph_started(self): return getattr(self, "ph_on", False)
     def ph_go(self): self.ph_on = True; self.ph = []
     def _phased(self):
@@ -120,6 +178,9 @@ class FaxRx:
                 if acc < best: best, bi = acc, i
                 acc += seg[(i + w) % len(seg)] - seg[i % len(seg)]
             return bi
+        orig = data
+        if sum(prof) / (30 * n) < 1900:                 # NOAA's phasing is black with a white pulse: look for the brightest window instead
+            data = [3800 - v for v in data]; prof = [30 * 3800 - v for v in prof]
         p = darkest(prof, 0, n)                          # roughly where the pulse is
         es = []
         for k in range(30):
@@ -134,26 +195,29 @@ class FaxRx:
         self.ppm = (self.period / (RX_RATE * 60 / FAX_LPM) - 1) * 1e6        # (kept for the next chart, and for manual starts)
         first = e0 + 30 * sl                               # the first chart line's start, from the start of what follows phasing
         while first < 0: first += self.period
-        rest = data[30 * n:]; self.state = "image"; self.rows = []; self.frac = (first % 1)
+        rest = orig[30 * n:]; self.state = "image"; self.rows = []; self.frac = (first % 1)
+        self.ph_at = []; self.drop_ph = True; self.pend = []; self.miss = 0; self.aligned = True; self.since = 0
         skip = int(first)
         if skip <= len(rest): self.buf = rest[skip:]; self.skip = 0
         else: self.buf = []; self.skip = skip - len(rest)
 
-def fax_encode(rows, rate=12000, lpm=FAX_LPM, phasing=40):
-    """Test signal: start tone 5 s, phasing lines (white, a black pulse at the line start), the rows (bytes, any width), stop tone."""
+def fax_encode(rows, rate=12000, lpm=FAX_LPM, phasing=40, noaa=False, start=True, stop=True):
+    """Test signal: start tone 5 s, phasing lines (white, a black pulse at the line start; noaa: black, a white pulse, as NOAA
+    sends them), the rows (bytes, any width), stop tone. start / stop False leave the tones out."""
     out = []; ph = 0.0; two = 2 * math.pi / rate; spl = rate * 60 / lpm; t = 0.0; n = 0
     def tone(fr_of_i, count):
         nonlocal ph, n
         for i in range(count):
             ph += two * fr_of_i(i); out.append(math.sin(ph))
-    tone(lambda i: 1500 + 800 * ((i * 600 // rate) % 2), 5 * rate)                    # 300 Hz black/white
+    if start: tone(lambda i: 1500 + 800 * ((i * 600 // rate) % 2), 5 * rate)          # 300 Hz black/white
+    pulse, rest = (2300, 1500) if noaa else (1500, 2300)
     for k in range(phasing):
         t += spl; m = int(round(t)) - n; n += m
-        tone(lambda i: 1500 if i < m * 0.05 else 2300, m)
+        tone(lambda i: pulse if i < m * 0.05 else rest, m)
     for r in rows:
         t += spl; m = int(round(t)) - n; n += m; w = len(r)
         tone(lambda i: 1500 + 800 * r[min(w - 1, i * w // m)] / 255, m)
-    tone(lambda i: 1500 + 800 * ((i * 900 // rate) % 2), 5 * rate)                    # 450 Hz
+    if stop: tone(lambda i: 1500 + 800 * ((i * 900 // rate) % 2), 5 * rate)            # 450 Hz
     tone(lambda i: 1500, 3 * rate)
     return out
 

@@ -87,4 +87,47 @@ if shutil.which("voacapl") or os.path.exists("/usr/local/bin/voacapl"):
 else: print("(VOACAP not installed: prediction checks skipped)")
 r=cmd(a="mode",mode="USB"); time.sleep(.8); t("another mode leaves Receive",not R()["on"])
 log=open("log_"+os.path.basename(sys.argv[0])[:-3]+".txt").read(); t("no tracebacks",log.count("Traceback")==0)
+
+# weather fax decoding, offline (no bridge): NOAA's phasing (black lines, a white pulse), charts back to back with their tones
+# lost in noise, a chart joined part way through
+import random
+def chart(n,mark):
+    # 200 px wide: a black frame line at the left edge (px 0-5), white, a black bar whose height says which chart it is
+    return [bytes([0]*6+[255]*90+([0]*20 if (y//10)%mark==0 else [255]*20)+[255]*84) for y in range(n)]
+def noisy(x,sd,seed=1):
+    r=random.Random(seed); return [v+r.gauss(0,sd) for v in x]
+def run(sig, start_now=False):
+    got=[]; f=X.FaxRx(on_done=lambda rx: got.append((list(rx.rows),rx.why)))
+    if start_now: f.start_now()
+    for i in range(0,len(sig),2400): f.feed(sig[i:i+2400])
+    f.stop("end"); return got
+def frame_at(rows):
+    # where the left frame line is: the darkest 2 % window on average over the chart, as a share of the width
+    W=X.FAX_W; prof=[sum(r[i] for r in rows) for i in range(W)]; w=W//50
+    return min(range(W),key=lambda i: sum(prof[(i+k)%W] for k in range(w)))/W
+
+c1=chart(120,2); c2=chart(120,3)
+# 1. NOAA phasing (black, white pulse) after a start tone: the chart lined up
+g=run(X.fax_encode(c1,noaa=True))
+fa=frame_at(g[0][0]) if g else None
+t("NOAA phasing after the start tone: chart lined up (frame at the left edge)",g and (fa<0.03 or fa>0.99),(len(g),fa))
+# 2. two charts back to back, the first's stop tone and the second's start tone lost, in noise
+sig=noisy(X.fax_encode(c1,noaa=True,stop=False)+X.fax_encode(c2,noaa=True,start=False),0.9)
+g=run(sig)
+t("two charts, tones lost in noise: saved as two",len(g)==2,[(len(r),w) for r,w in g])
+if len(g)==2:
+    fb=frame_at(g[1][0]); t("... the second lined up by its phasing",fb<0.03 or fb>0.99,fb)
+    t("... the first ended by the next chart",g[0][1]=="next chart",g[0][1])
+# 3. joined part way through a chart (Start now, no phasing heard), then the next chart's phasing: split and lined up
+s1=X.fax_encode(c1,noaa=True,stop=False); half=s1[len(s1)//2+1234:]
+g=run(noisy(half+X.fax_encode(c2,noaa=True,start=False),0.6,2),start_now=True)
+t("joined part way: the rest saved, then the next chart",len(g)==2,[(len(r),w) for r,w in g])
+if len(g)==2: fc=frame_at(g[1][0]); t("... the next chart lined up",fc<0.03 or fc>0.99,fc)
+# 4. a stop tone that noise breaks up still ends the chart
+g=run(noisy(X.fax_encode(c1,noaa=True),1.2,3))
+t("a stop tone in heavy noise still ends the chart",g and g[0][1]=="stop tone",[w for r,w in g])
+# 5. the old kind of phasing (white, black pulse) still works from the start tone
+g=run(X.fax_encode(c1)); fd=frame_at(g[0][0]) if g else None
+t("white phasing with a black pulse still lines up",g and (fd<0.03 or fd>0.99),fd)
+
 print(f"{ok} passed, {bad} failed")

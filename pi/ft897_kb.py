@@ -213,21 +213,21 @@ class PskRx:
         self.h = _lowpass(28.0, RX_RATE / self.DEC, 31); self.set_f(f)
     def set_f(self, f):
         with self.l:
-            self.f = float(f); self.ph = 0.0; self.acc = 0j; self.na = 0; self.hist = [0j] * len(self.h)
+            self.f = float(f); self.osc = 1 + 0j; self.acc = 0j; self.na = 0; self.hist = [0j] * len(self.h)
             self.amp = [0.0] * 16; self.k = 0; self.prev = 0j; self.reg = ""; self.q = 0j; self.qs = 0j; self.sig = 0.0; self.noise = 1e-9
             self.pick = 0; self.since = 0; self.lastcr = False
     def _emit(self, ch):
         self.text = (self.text + ch)[-4000:]
     def feed(self, smp):
-        with self.l:
-            w = 2 * math.pi * self.f / RX_RATE; ph = self.ph; acc = self.acc; na = self.na
+        with self.l:                                   # the local oscillator turned by a phasor (cheaper than cos/sin a sample)
+            f0 = self.f; rot = cmath.exp(-2j * math.pi * f0 / RX_RATE); o = self.osc; acc = self.acc; na = self.na
             for v in smp:
-                acc += v * complex(math.cos(ph), -math.sin(ph)); ph += w
+                acc += v * o; o *= rot
                 na += 1
                 if na == self.DEC:
                     self._dec(acc / self.DEC); acc = 0j; na = 0
-                    w = 2 * math.pi * self.f / RX_RATE
-            self.ph = ph % (2 * math.pi); self.acc = acc; self.na = na
+                    if self.f != f0: f0 = self.f; rot = cmath.exp(-2j * math.pi * f0 / RX_RATE)
+            self.osc = o / abs(o); self.acc = acc; self.na = na
     def _dec(self, z):
         h = self.hist; h.pop(0); h.append(z)
         y = sum(a * b for a, b in zip(self.h, h))
@@ -279,19 +279,18 @@ class RttyRx:
     def set_f(self, f, reverse=None):
         with self.l:
             if reverse is not None: self.rev = reverse
-            self.f = float(f); self.pm = self.ps = 0.0; self.am = self.as_ = 0j; self.na = 0
+            self.f = float(f); self.om = self.os = 1 + 0j; self.am = self.as_ = 0j; self.na = 0
             self.hm = [0j] * len(self.h); self.hs = [0j] * len(self.h); self.pkm = self.pks = 1e-9; self.flm = self.fls = 0.0
             self.hist = []; self.st = "idle"; self.t = 0.0; self.figs = False; self.q = 0.0; self.good = 0.0; self.c = 0.0; self.ms = (0.0, 0.0)
     def feed(self, smp):
         with self.l:
             s = 85.0; fm, fs = (self.f - s, self.f + s) if self.rev else (self.f + s, self.f - s)
-            wm = 2 * math.pi * fm / RX_RATE; ws = 2 * math.pi * fs / RX_RATE
-            pm, ps, am, as_, na = self.pm, self.ps, self.am, self.as_, self.na
+            rm = cmath.exp(-2j * math.pi * fm / RX_RATE); rs = cmath.exp(-2j * math.pi * fs / RX_RATE)
+            om, os_, am, as_, na = self.om, self.os, self.am, self.as_, self.na
             for v in smp:
-                am += v * complex(math.cos(pm), -math.sin(pm)); as_ += v * complex(math.cos(ps), -math.sin(ps))
-                pm += wm; ps += ws; na += 1
+                am += v * om; as_ += v * os_; om *= rm; os_ *= rs; na += 1
                 if na == self.DEC: self._dec(am, as_); am = as_ = 0j; na = 0
-            self.pm = pm % (2 * math.pi); self.ps = ps % (2 * math.pi); self.am = am; self.as_ = as_; self.na = na
+            self.om = om / abs(om); self.os = os_ / abs(os_); self.am = am; self.as_ = as_; self.na = na
     def _dec(self, zm, zs):
         hm, hs = self.hm, self.hs; hm.pop(0); hm.append(zm); hs.pop(0); hs.append(zs)
         m = abs(sum(a * b for a, b in zip(self.h, hm))); s = abs(sum(a * b for a, b in zip(self.h, hs))); self.ms = (m, s)
@@ -333,3 +332,142 @@ class RttyRx:
         self.text = (self.text + c)[-4000:]
     def quality(self):
         return max(0, min(100, round(100 * (self.c - 0.35) / 0.45)))
+
+
+# ---------------------------------------------------------------- every signal at once (the signal browser)
+def fft(x):
+    """In-place radix-2 FFT of a list of complex numbers (len a power of 2)."""
+    n = len(x); j = 0
+    for i in range(1, n):
+        b = n >> 1
+        while j & b: j ^= b; b >>= 1
+        j |= b
+        if i < j: x[i], x[j] = x[j], x[i]
+    m = 2
+    while m <= n:
+        wm = cmath.exp(-2j * math.pi / m); h = m >> 1
+        tw = [1 + 0j] * h
+        for k in range(1, h): tw[k] = tw[k - 1] * wm
+        for s in range(0, n, m):
+            for k in range(h):
+                a = x[s + k]; t = tw[k] * x[s + k + h]; x[s + k] = a + t; x[s + k + h] = a - t
+        m <<= 1
+    return x
+
+
+CALL_RE = None
+def call_in(text):
+    """The station sending, from its text: the last "de CALL", else the call after the last CQ ... ("" if none)."""
+    global CALL_RE
+    import re
+    if CALL_RE is None:
+        c = r"((?:[A-Z]{1,2}|[0-9][A-Z]|[A-Z][0-9])[0-9][A-Z]{1,4}(?:/[A-Z0-9]{1,4})?)"
+        CALL_RE = (re.compile(r"\bDE\s+" + c + r"\b"), re.compile(r"\bCQ\b(?:\s+CQ\b)*(?:\s+DE)?\s+" + c + r"\b"))
+    t = text.upper()
+    for r in CALL_RE:
+        m = r.findall(t)
+        if m: return m[-1]
+    return ""
+
+
+class Browser:
+    """Every PSK31 or RTTY signal in the passband at once: a spectrum of the last second or two finds them (PSK31: a peak
+    about 30 Hz wide; RTTY: two peaks 170 Hz apart), each gets its own receiver (PSK31 with AFC), and a receiver whose
+    signal has gone for GONE seconds is dropped. Time is counted in samples, so it runs the same on a file as live.
+        b = Browser("psk31"); b.feed(samples_8k); b.state() -> [{"id", "f", "q", "text", "call", "snr"}, ...] by frequency"""
+    N = 512                                             # 15.6 Hz bins at 8 kHz
+    MAX = {"psk31": 12, "rtty": 5}                      # (on a Pi 4 about 1.5 % of a core per PSK31 receiver, 4 % per RTTY one)
+    GONE = 45.0                                         # seconds without its peak before a signal is dropped
+    OVER = 8.0                                          # a peak this far over the noise (9 dB) ...
+    RUN = 3                                             # ... in this many scans (a second apart) in a row before it gets a receiver
+    BACK = 5                                            # seconds of audio a new receiver decodes first (the wait above, and a little more)
+    def __init__(self, mode="psk31", squelch=None, lo=200.0, hi=2800.0):
+        self.l = threading.Lock(); self.lo, self.hi = lo, hi
+        self.win = [0.5 - 0.5 * math.cos(2 * math.pi * i / (self.N - 1)) for i in range(self.N)]
+        self.reset(mode, squelch)
+    def reset(self, mode=None, squelch=None):
+        with self.l:
+            if mode: self.mode = mode
+            if squelch is not None: self.squelch = squelch
+            elif mode or not hasattr(self, "squelch"): self.squelch = 40 if self.mode == "psk31" else 30
+            self.buf = []; self.avg = None; self.frames = 0; self.n = 0; self.ch = []; self.next_id = 1; self.last_scan = 0
+            self.cand = {}                              # peaks not yet given a receiver: bin -> scans in a row it was there
+            self.past = []                              # the last few seconds, for a new receiver to start from (so it has the beginning)
+    def set_squelch(self, q):
+        with self.l:
+            self.squelch = q
+            for c in self.ch: c["rx"].squelch = q
+    def clear(self):
+        with self.l:
+            for c in self.ch: c["rx"].text = ""
+    def feed(self, smp):
+        with self.l:
+            chans = list(self.ch)
+        for c in chans: c["rx"].feed(smp)
+        with self.l:
+            self.n += len(smp); self.buf.extend(smp); self.past.extend(smp); del self.past[:-self.BACK * RX_RATE]
+            while len(self.buf) >= self.N:
+                seg = self.buf[:self.N]; del self.buf[:self.N]; self._spectrum(seg)
+            if self.n - self.last_scan >= RX_RATE and self.frames >= 8: self.last_scan = self.n; self._scan()
+    def _spectrum(self, seg):
+        x = fft([complex(seg[i] * self.win[i]) for i in range(self.N)])
+        p = [abs(v) ** 2 for v in x[:self.N // 2]]
+        if self.avg is None: self.avg = p
+        else: self.avg = [0.85 * a + 0.15 * b for a, b in zip(self.avg, p)]   # ~0.4 s time constant at 16 spectra a second
+        self.frames += 1
+    def _peaks(self):
+        a = self.avg; bw = RX_RATE / self.N; k0 = max(2, int(self.lo / bw)); k1 = min(len(a) - 3, int(self.hi / bw) + 1)
+        band = sorted(a[k0:k1]); floor = band[len(band) // 3] or 1e-9          # the noise: a third of the way up the band
+        def interp(k):                                  # the peak between bins (parabolic, on dB)
+            y0, y1, y2 = (10 * math.log10(max(v, 1e-12)) for v in (a[k - 1], a[k], a[k + 1]))
+            d = y0 - 2 * y1 + y2; return (k + (0.5 * (y0 - y2) / d if d < 0 else 0.0)) * bw
+        out = []
+        if self.mode == "psk31":
+            for k in range(k0, k1):
+                if a[k] > self.OVER * floor and a[k] >= max(a[k - 2:k + 3]):
+                    out.append((interp(k), 10 * math.log10(a[k] / floor)))
+        else:
+            sh = round(170.0 / bw)
+            for k in range(k0, k1 - sh):
+                lo_, hi_ = max(a[k - 1:k + 2]), max(a[k + sh - 1:k + sh + 2])
+                if a[k] > self.OVER * floor and a[k] >= max(a[k - 2:k + 3]) and hi_ > self.OVER * floor:
+                    j = max(range(k + sh - 1, k + sh + 2), key=lambda i: a[i])
+                    if a[j] >= max(a[j - 2:j + 3]):
+                        out.append(((interp(k) + interp(j)) / 2, 10 * math.log10(min(a[k], a[j]) / floor)))
+        # the skirts of a strong signal make small peaks beside it: not stations (a real one that close would be unreadable anyway)
+        side = 62.0 if self.mode == "psk31" else 200.0
+        return [(f, d) for f, d in out if not any(abs(f - g) <= side and e >= d + 8 for g, e in out)]
+    def _scan(self):
+        now = self.n / RX_RATE; near = 12.0 if self.mode == "psk31" else 40.0; bw = RX_RATE / self.N; cand = {}
+        for f, snr in self._peaks():
+            c = min(self.ch, key=lambda c: abs(c["rx"].f - f), default=None)
+            if c and abs(c["rx"].f - f) <= near:
+                c["seen"] = now; c["snr"] = snr; continue
+            k = round(f / bw); run = 1 + max((self.cand.get(k + d, 0) for d in (-1, 0, 1)), default=0)   # (noise spikes come and go)
+            cand[k] = run
+            if run < self.RUN: continue
+            if len(self.ch) >= self.MAX[self.mode]:      # full: a stronger signal takes the place of the weakest that has printed nothing
+                old = min(self.ch, key=lambda c: (bool(c["rx"].text.strip()), c["rx"].quality() >= self.squelch, c["snr"], c["seen"]))
+                if old["rx"].text.strip() or (now - old["seen"] < 2 and snr < old["snr"] + 3): continue
+                self.ch.remove(old)
+            rx = PskRx(f, afc=True, squelch=self.squelch) if self.mode == "psk31" else RttyRx(f, squelch=self.squelch)
+            for i in range(0, len(self.past), 400): rx.feed(self.past[i:i + 400])
+            self.ch.append({"id": self.next_id, "rx": rx, "seen": now, "born": now, "snr": snr}); self.next_id += 1
+        self.cand = cand
+        keep = []
+        for c in sorted(self.ch, key=lambda c: -c["rx"].quality()):             # two receivers that drifted onto one signal: keep the better
+            if any(abs(c["rx"].f - k["rx"].f) < 8 for k in keep): continue
+            if now - c["seen"] > self.GONE: continue
+            keep.append(c)
+        self.ch = keep
+    def find(self, cid):
+        with self.l:
+            return next((c for c in self.ch if c["id"] == cid), None)
+    def state(self):
+        with self.l:
+            out = []
+            for c in self.ch:
+                t = c["rx"].text
+                out.append({"id": c["id"], "f": round(c["rx"].f), "q": c["rx"].quality(), "text": t[-240:], "call": call_in(t[-600:]),
+                            "snr": round(c["snr"])})
+            return sorted(out, key=lambda c: c["f"])

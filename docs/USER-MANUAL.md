@@ -152,7 +152,8 @@ licence, included in `third_party/xara`), ardopcf (the ARDOP modem, MIT licence,
   instead of the bundled one. Git ignores everything in `winlink/`.
 - Then restart the bridge if it was already running. The panel's **Winlink** tab says "Not ready: …" until all is there.
 
-See [5.14](#514-winlink-email) for using it.
+See [5.14](#514-winlink-email) for using it. The loopback sound card it adds is also what the fldigi mode
+([5.18](#518-fldigi-olivia-contestia-mt63-mfsk-thor-feld-hell)) uses.
 
 ## 4. First-day setup and calibration
 
@@ -349,6 +350,13 @@ mode, which this doesn't use.
 - **Received:** the decoded text, with the signal **quality** (0–100). **Squelch** prints nothing while the quality is below
   it, so noise doesn't print garbage: raise it if it does, lower it for weak stations. Double-click a call sign in the text to
   put it in **Their call**.
+- **All signals** (on unless you untick it): every PSK31 signal in the passband (or every RTTY one, in RTTY) is decoded at
+  the same time, like an FT8 band activity list. Each gets a line under the Send box (its audio frequency, the call sign of
+  the station sending when its text shows one, its quality and its latest text) and a yellow mark on the waterfall with the
+  same call. A signal shows a second or two after it starts and goes 45 s after it stops; moving the dial starts the list
+  again. **Click a line or a mark to answer that station:** the main receiver (and what you send) moves onto it, its text so
+  far is copied into Received, and its line and mark turn pink. Up to 12 PSK31 or 5 RTTY signals at once (each takes
+  a little of the Pi's processor); receive only, nothing is sent until you type.
 - **Sending:** type in the Send box and press **Enter**: the radio is keyed and the line goes out; keep typing while it sends
   (the grey text has gone out, the highlighted text is waiting). **Ctrl+Enter** sends the line and then goes back to receive;
   **Enter** on an empty box, or **Receive**, goes back to receive after what is queued. **Transmit** keys the radio with
@@ -394,6 +402,14 @@ decodes them. **Nothing is transmitted in this mode**: PTT and every sending fea
   (`pi/wefax/`, newest 50). **Start now** begins at once if you tune in partway through (no start tone heard; the lines start
   wherever they happen to, and the saved clock correction keeps them straight). Charts are sent at set times: see NOAA's
   [radiofax schedules](https://www.weather.gov/marine/radiofax_charts).
+  - **Charts back to back:** NOAA sends its charts one after another, each with a start tone and about half a minute of
+    phasing (black lines with a short white mark where each line starts). If the stop or start tone is lost in the noise,
+    the phasing lines still end the chart that is coming in, save it, and line the next one up on the white mark. So a
+    chart joined partway through (or after **Start now**) is straightened out at the next chart, and each chart is kept
+    as its own picture. Two phasings in a row also measure the sound card's clock, taking the slant out.
+  - **Noise:** the decoder listens only to 1300–2500 Hz and ignores noise spikes outside fax's black–white range, so a weak
+    chart is speckled grey, not salt-and-pepper. Many charts fill only part of the line: the rest arrives as white (a
+    blank margin on paper), so a chart sits on the left with white beside it.
 - **Propagation:** with VOACAP installed (`pi/winlink-install.sh` offers it), the station menu shows each station's best
   frequency for this hour and its predicted reliability (the chance a chart is readable), and the frequency menu shows every
   frequency's %, marking those that are off the air at this hour. Picking a station tunes its best predicted frequency.
@@ -575,17 +591,93 @@ APRS. Each entry has a start time in **UTC**, a length (1 minute to a whole day)
   radio alone. **⏸ Pause** stops it starting or stopping anything; **▶ Resume** hands the radio back. What is already running
   and matches the current slot is taken back without a restart.
 - **Afterwards:** when nothing more is scheduled, the radio goes back to the frequency and mode it had before the first run.
-- **Weather fax defaults:** **Add the default weather fax times** adds New Orleans (NMG; the analyses at 00:05, 06:05, 12:05 and
-  18:05 UTC, and the forecast blocks at 06:55 and 18:55) and Point Reyes (NMC, 03:05 and 15:05, switched off). They are on
+- **Weather fax defaults:** **Add the default weather fax times** adds New Orleans (NMG; the analyses from 23:58, 05:58, 11:58 and
+  17:58 UTC, 37 minutes each, and the forecast blocks at 06:55 and 18:55) and Point Reyes (NMC, 03:05 and 15:05, switched off). They are on
   **auto** frequency: when the slot starts, the one VOACAP predicts best among those on the air then (without VOACAP, the
   lower one at night and the higher one by day). A new Pi starts with them. The times are from
-  NOAA's schedules (dated 2023–2024), so check and edit them. From December 1 to May 14 the tropical cyclone slot carries the
+  NOAA's schedules (dated 2023–2024), so check and edit them. The analyses start 2 minutes before New Orleans' test pattern
+  (00:00, 06:00, 12:00, 18:00, five minutes before each analysis): if no test pattern comes in, the station isn't reaching
+  you on that band. Entries still at the old times (00:05 and so on) count as the defaults, so they aren't added twice. From December 1 to May 14 the tropical cyclone slot carries the
   48-hour high wind/wave warning chart instead.
-- **FCC 97.221:** an entry that transmits (APRS) runs under automatic control, so it must be on 6 m or higher, or in the HF
-  segments where automatic control is allowed (for example 7.100–7.105 or 14.0950–14.0995 MHz). Others are refused when saved
-  and again when they start. Receive-only entries can be anywhere.
+- **Control (transmitting entries only):** an entry that transmits (APRS) has a **Control** setting. Receive-only entries
+  don't have one and can be anywhere.
+  - **Automatic** (the default; nobody is watching): FCC 97.221(b) applies, so the entry must be on 6 m or higher, or in
+    the HF segments where automatic control is allowed (for example 7.100–7.105 or 14.0950–14.0995 MHz). Anywhere else
+    it is refused when saved and again when it starts, with the reason, for example "7.1100 MHz is outside the FCC
+    97.221(b) automatic-control segments". Ticking **Proceed outside the 97.221(b) segments (operator override)** lets
+    it run there anyway. That is your decision as control operator: below 6 m outside those segments, 97.221(c) allows
+    automatic control only when answering a station under local or remote control.
+  - **Remote** ("I'm monitoring this station"): you, the control operator, watch the station while the entry runs and can
+    stop it (97.109(c)), so there is no segment check.
+  - **Confirmation:** turning on Remote, or an override that is actually needed, opens a pop-up. Tick **I am the control
+    operator. I am responsible for the legal operation of this station.** to save. The confirmation is kept with the entry,
+    together with the station's call sign (the APRS page's, without the SSID) and the date, and it is logged. Editing the
+    entry otherwise doesn't ask again. Turning the setting off and on again, or changing the station's call sign, does:
+    until the entry is saved again, it is not started ("edit and save it again"). The software can't tell whether you are
+    really monitoring: Remote is your word for it.
+  - **What still applies, whatever the setting:** the high-SWR lock, the transmit time limit, forced simplex (no repeater shift) for data modes, one
+    owner of the radio at a time, and every other transmit check. The Entries list shows each entry's control, and the
+    log records "remote control" or "operator override" with the call sign each time it starts.
 - **Next 24 hours** shows each window with what happened: running, done, skipped, taken over, or paused for another entry.
   The **Log** keeps the last 200 lines. The schedule, its state and the log are kept in `pi/schedule.json` across restarts.
+
+### 5.18 fldigi (Olivia, Contestia, MT63, MFSK, Thor, Feld Hell)
+
+The **fldigi** mode button runs [fldigi](http://www.w1hkj.org/) on the Pi as the modem, with no screen (it runs under Xvfb),
+and the radio in DIG on the dial shown. The panel picks the mode, sends what you type and shows what fldigi decodes. fldigi's
+own window and settings are never used: the bridge writes them each time (in `~/.local/state/ft897-fldigi`, so a desktop
+fldigi's settings are not touched).
+
+- **Install once:** `sudo apt install --no-install-recommends fldigi xvfb` (about 8.6 MB with flmsg and flamp). The loopback
+  sound card from [3.6](#36-winlink-on-the-pi-optional) is needed too. Until both are there the mode says what is missing.
+- **Modes:** Olivia 8/250, 8/500, 16/500 and 32/1000, Contestia, MFSK16 and MFSK32, Thor 16 and 22, MT63 500, 1000 and 2000,
+  Feld Hell and PSK63. Olivia and Contestia copy well below the noise but are slow; MT63 is robust, fast and wide (the NBEMS
+  nets use MT63 2000 on VHF and Olivia or MT63 on HF); MFSK and Thor are in between; Feld Hell prints the text as a picture.
+  The width is shown in the list and as two pink lines on the waterfall.
+- **Tuning:** click the signal on the waterfall: its centre goes to **Audio** (on the air you are at the dial plus that, as
+  the line under the frequency says). **AFC** follows a station that is a little off; **Squelch** is fldigi's own.
+- **Sending:** type in Send. **Enter** sends the line and keeps transmitting (fldigi sends its idle) so you can keep typing;
+  **Ctrl+Enter** sends and goes back to receive; **Receive** goes back after what is queued; **Stop** or **Esc** ends at once.
+  The buttons (CQ, Answer, …) are the same as for PSK/RTTY, with the same `{CALL}`, `{THEIR}`, `\n` and `<RX>`. After 30 s
+  of nothing to send the bridge puts fldigi back to receive.
+- **Level:** these modes splatter when driven into ALC: start at −6 dBFS and keep the ALC at zero. Changing it while fldigi
+  runs restarts only the audio link.
+- **How it is joined:** fldigi's audio goes through the loopback sound card and the bridge's audio link (as Winlink's modems
+  do), so it needs the audio link: a voice client is asked to stop first. fldigi keys the radio through the bridge's CAT port,
+  so every transmit lock applies; its own frequency, mode and VFO commands are answered by the bridge and never reach the radio.
+  If the bridge refuses its PTT (a safety lock, or someone else is transmitting), fldigi's transmission is stopped and the
+  reason shown. RSID, TXID and PSK Reporter spotting are off.
+- **Leaving:** another mode, a favorite, an app changing the radio's mode, APRS, Winlink or another computer taking control
+  stops fldigi. The administrator can lock **fldigi** under Modes.
+
+### 5.19 Packet terminal (BBS and nodes)
+
+The **Packet** tab is a terminal for connected-mode packet (AX.25, 1200 baud) through Dire Wolf on the Pi: for reading and
+sending messages on a packet BBS, or using a node. It needs Dire Wolf and the loopback sound card, as APRS does.
+
+- **Settings:** your **call sign** (with an SSID if you like, e.g. W5PL-1), the **frequency** in MHz (FM simplex on 2 m,
+  1.25 m or 70 cm; ask locally which one your BBS or node uses) and the **Level** (about −12 dBFS, as for APRS).
+  **AX.25 2.0** is for an old BBS that never answers Dire Wolf's version 2.2 connect request.
+- **▶ Start** puts the radio on the frequency in FM, simplex, and the terminal has the radio to itself (like APRS: a voice
+  client is asked to stop; APRS, Winlink, fldigi and the DIG modes are refused while it runs). **■ Stop** disconnects first.
+- **Connect to** a BBS or node, **via** up to 7 digipeaters or nodes in order. The terminal shows what it sends; type a
+  command in the line below and press Enter (for example `L` to list messages, `R 12` to read number 12, `B` to leave).
+  **Disconnect** ends the connection, **Clear** empties the screen.
+- **Monitor all** shows every packet heard below the terminal (ours are always shown).
+- **Heard here:** every station the terminal hears (with Monitor all on) is listed with its frequency, when it was last
+  heard and its last text, nodes and BBSs first (a station sending an ID, beacon or node broadcast, or naming BBS, BPQ,
+  JNOS, FBB, RMS and the like), then stations in a connected-mode QSO. **Use** puts one in **Connect to** (and its
+  frequency, which applies at the next Start). The list is kept on the Pi (`pi/packet-heard.json`); **Clear** forgets it.
+  There is no directory of packet BBSs and nodes, so this is how to find them: listen.
+- **Winlink packet gateways nearby:** the 1200 baud packet gateways on 2 m, 1.25 m and 70 cm within 300 km, nearest first,
+  from Pat's copy of Winlink's gateway list (with distance, bearing, and **Heard** if their call has been heard here).
+  **Refresh** has Pat download the current list from winlink.org (at most every 10 minutes). These gateways speak
+  Winlink's mail protocol, not a chat prompt, so connect to them with Pat (Winlink tab, AX.25): click the Pat address to
+  copy it, then paste it in Pat's Connect.
+- **Safety:** nothing is sent but what you do (a connect, a line, a disconnect, and the acknowledgements AX.25 needs while
+  connected). Your call is not offered to others, so nobody can connect to you. A connect that is never answered is retried
+  6 times; a connection with nothing typed for 30 minutes is closed. Every transmit lock applies; Dire Wolf keys through the
+  bridge's CAT port and its AGW port is open to the Pi only.
 
 ## 6. Audio settings reference
 
@@ -708,6 +800,7 @@ list.
 | `--no-audio-check` | off | Allow keying with no laptop audio link (e.g. an external CW keyer program). The panel's own CW keyer doesn't need it. Use with care |
 | `--xara` | ~/.local/bin/xara | xara, for Winlink on the Pi |
 | `--pat` | pat-winlink or pat | Pat, for Winlink on the Pi |
+| `--fldigi` | fldigi | fldigi, for the fldigi mode (run under Xvfb) |
 | `--pat-port` | 8092 | Pat's mailbox page while Winlink runs |
 | `--dummy` | off | Test mode: no radio, no serial port, no sound card |
 | `-v` | | Log PTT, frequency changes and connections |

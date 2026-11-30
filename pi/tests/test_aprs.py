@@ -54,6 +54,8 @@ v0=raw("v"); o=cat("127.0.0.1",["V VFOB","+\\set_vfo VFOB"]); v1=raw("v")
 t("APRS running: VFO swaps from the Pi (Dire Wolf's Hamlib) answered but not done",o[0].strip()=="RPRT 0" and "RPRT 0" in o[1] and v0==v1,(v0,o,v1))
 o=cat(B,["V VFOB"]); v2=raw("v"); cat(B,["V "+v0]); t("... from another computer they still work",o[0].strip()=="RPRT 0" and v2!=v0,(o,v0,v2))
 t("Winlink refused while APRS runs",req(A,"/api/winlink",{"op":"set","call":"w5pl"})[0]==200 and req(A,"/api/winlink",{"op":"start"})[0]==409)
+r1=req(A,"/api/rx",{"op":"on","kind":"fax"}); r2=req(A,"/api/cmd",{"a":"mode","mode":"DRX"}); r3=req(A,"/api/cmd",{"a":"mode","mode":"DLSB"}); time.sleep(.3); x=st(A)
+t("receive / LSB / data modes refused while APRS runs (APRS keeps the radio)",r1[0]==409 and r2[0]==409 and r3[0]==409 and "APRS" in str(r1[1]) and not x["rx"]["on"] and not x["lsb"] and x["rig"].get("freq")==144390000,(r1,r2,r3,x["rig"]))
 # receive: a position, a Mic-E mobile, a status, an object, and a message for us
 p0=mark()
 hear("N0CALL>APRS,WIDE2-1:!4903.50N/07201.75W-Home station","KE5ABC-9>S32U6T,WIDE1-1:`(_fn\"Oj/>Mobile","N0CALL>APRS,WIDE2-1:>Net at 8","N0CALL>APRS,WIDE2-1:;SHELTER  *092345z3940.00N/10530.00WhOpen",

@@ -93,6 +93,40 @@ kb(op="set",mode="psk31")
 open(RXF,"wb").write(signal(kbm.PskTx,"tune "*24,1240)); time.sleep(4)   # (long enough to still be playing at the click)
 r=kb(op="tune",f=1228); t("a click 12 Hz off lands on the signal",r[0]==200 and abs(r[1]["f"]-1240)<=4,r)
 
+# All signals: every signal at once, each with its own receiver; a click on one puts the receiver (and the sending) on it
+def mix(*parts):
+    import random; rnd=random.Random(5)
+    a=[array.array("h",p) for p in parts]; n=max(len(x) for x in a); out=array.array("h",bytes(2*n))
+    for x in a:
+        for i,v in enumerate(x): out[i]=max(-32767,min(32767,out[i]+v))
+    for i in range(n): out[i]=max(-32767,min(32767,out[i]+int(rnd.gauss(0,1500))))     # (band noise, as on the air)
+    return out.tobytes()
+def SG(): return K()["sigs"]
+t("All signals on by default",K()["browse"] is True)
+m1="CQ CQ de N0AAA N0AAA pse k"; m2="N0BBB de N0CCC ur 599 599 btu"
+open(RXF,"wb").write(mix(signal(kbm.PskTx,"\n"+m1+"\n",700),signal(kbm.PskTx,"\n"+m2+"\n",1700)))
+w=waitfor(lambda: any(m1[3:] in c["text"] for c in SG()) and any(m2[3:] in c["text"] for c in SG()),40)
+sg=SG(); t("two PSK31 stations decoded at once",w is not None,[(c["f"],c["text"][-40:]) for c in sg])
+a1=next((c for c in sg if m1[3:] in c["text"]),{}); a2=next((c for c in sg if m2[3:] in c["text"]),{})
+t("... each on its own frequency",abs(a1.get("f",0)-700)<=6 and abs(a2.get("f",0)-1700)<=6,(a1.get("f"),a2.get("f")))
+t("... the call sign of the station sending picked out",a1.get("call")=="N0AAA" and a2.get("call")=="N0CCC",(a1.get("call"),a2.get("call")))
+r=kb(op="pick",id=a2.get("id")); k=K()
+t("pick: the receiver goes onto that station",r[0]==200 and abs(k["f"]-1700)<=6,(r,k["f"]))
+t("... and its text so far is in Received",m2[3:] in k["rx"] and "Hz ---" in k["rx"],k["rx"][-120:])
+t("pick: a signal that has gone",kb(op="pick",id=99999)[0]==409)
+p0=mark(); kb(op="text",text="N0CCC de N0CALL\n",end=True); waitfor(lambda: st(A)["keyed"],5); waitfor(lambda: not st(A)["keyed"],40); time.sleep(.5)
+t("... and what you send goes out on its frequency",("N0CCC de N0CALL" in heard(p0,kbm.PskRx,K()["f"])[0]),heard(p0,kbm.PskRx,K()["f"])[0][-60:])
+kb(op="set",browse=False); time.sleep(.6); t("All signals off: no list",K()["sigs"]==[] and K()["browse"] is False)
+kb(op="set",browse=True)
+kb(op="set",mode="rtty"); time.sleep(.5)
+r1="CQ TEST DE N0DDD N0DDD K"; r2="N0EEE 599 TU DE N0FFF"
+open(RXF,"wb").write(mix(signal(kbm.RttyTx,"\n"+r1+"\n",900),signal(kbm.RttyTx,"\n"+r2+"\n",2000)))
+w=waitfor(lambda: any(r1[4:] in c["text"] for c in SG()) and any(r2[4:] in c["text"] for c in SG()),40)
+t("two RTTY stations decoded at once",w is not None,[(c["f"],c["text"][-40:]) for c in SG()])
+cmd(a="freq",hz=7071000); time.sleep(1.5)
+t("a new dial: the old signals are forgotten",not any(r1[4:] in c["text"] for c in SG()),[(c["f"],c["text"][-30:]) for c in SG()])
+cmd(a="freq",hz=7070000); kb(op="set",mode="psk31")
+
 t("settings kept",json.load(open("kb.json"))["mode"]=="psk31")
 r=cmd(a="mode",mode="DCW"); time.sleep(.8); t("the CW keyer switches PSK/RTTY off",r[0]==200 and st(A)["cw"]["on"] and not K()["on"],(st(A)["cw"]["on"],K()["on"]))
 cmd(a="mode",mode="DKB"); time.sleep(.8); t("... and PSK/RTTY the CW keyer",K()["on"] and not st(A)["cw"]["on"])

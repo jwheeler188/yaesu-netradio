@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""A stand-in for Dire Wolf's AGW port in the packet terminal tests: pk_fake.py AGW_PORT
+Connected mode as Dire Wolf reports it, to a pretend BBS TSTBBS (a banner, then each line answered, B or BYE ends it); TSTNON
+never answers (a retry-out after a second). Monitored frames ('T' for ours, 'U' for a beacon heard) as Dire Wolf formats them."""
+import os, socket, struct, sys, threading, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import ft897_agw as agw
+
+PORT = int(sys.argv[1]); state = {"mon": False, "conn": None}
+
+
+def serve(c):
+    lk = threading.Lock()
+    def out(kind, frm, to, data):
+        with lk: c.sendall(agw.frame(kind, frm, to, data))
+    def rx(n):
+        b = b""
+        while len(b) < n:
+            d = c.recv(n - len(b))
+            if not d: raise OSError("closed")
+            b += d
+        return b
+    try:
+        while True:
+            port, kind, pid, frm, to, n = agw.HDR.unpack(rx(agw.HDR.size)); data = rx(n) if n else b""
+            kind = kind.decode(); frm = frm.split(b"\0")[0].decode(); to = to.split(b"\0")[0].decode()
+            if kind == "m": state["mon"] = not state["mon"]
+            elif kind in "Cv":
+                vias = [data[1 + 10 * i:11 + 10 * i].split(b"\0")[0].decode() for i in range(data[0])] if kind == "v" and data else []
+                def go(frm=frm, to=to, vias=vias):
+                    if state["mon"]: out("T", frm, to, f"1:Fm {frm} To {to}" + (f" Via {','.join(vias)}" if vias else "") + " <SABME P=1 >[00:00:00]\r\0")
+                    time.sleep(0.5)
+                    if to == "TSTBBS":
+                        state["conn"] = to
+                        out("C", to, frm, f"*** CONNECTED With Station {to}\r")
+                        out("D", to, frm, f"[BPQ-6.0.24]\rWelcome to the test BBS" + (f" (via {','.join(vias)})" if vias else "") + "\rde TSTBBS>\r")
+                        if state["mon"]: out("U", "TSTBCN", "BEACON", "1:Fm TSTBCN To BEACON <UI pid=F0 Len=12 >[00:00:01]\rtest beacon\r\0")
+                    else:
+                        time.sleep(0.5); out("d", to, frm, f"*** DISCONNECTED RETRYOUT With {to}\r")
+                threading.Thread(target=go, daemon=True).start()
+            elif kind == "D":
+                line = data.decode("latin-1").rstrip("\r")
+                if state["conn"] != to: continue
+                if line.upper() in ("B", "BYE"):
+                    out("D", to, frm, "73, bye\r"); time.sleep(0.2); state["conn"] = None; out("d", to, frm, f"*** DISCONNECTED From Station {to}\r")
+                else: out("D", to, frm, f"you said: {line}\rde TSTBBS>\r")
+            elif kind == "d":
+                if state["conn"]: state["conn"] = None; out("d", to, frm, f"*** DISCONNECTED From Station {to}\r")
+            elif kind == "R": out("R", "", "", struct.pack("<II", 2005, 127))
+    except OSError: pass
+
+
+ls = socket.socket(); ls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); ls.bind(("127.0.0.1", PORT)); ls.listen(4)
+print(f"fake Dire Wolf, AGW on 127.0.0.1 port {PORT}", flush=True)
+while True:
+    c, _ = ls.accept(); threading.Thread(target=serve, args=(c,), daemon=True).start()
