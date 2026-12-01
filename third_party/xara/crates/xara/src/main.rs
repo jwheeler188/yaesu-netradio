@@ -486,7 +486,7 @@ fn run(
         true,
         format_args!(
             "xara {}: {} {mode}, cmd {} data {}, {} -> {}",
-            env!("CARGO_PKG_VERSION"),
+            xara::version!(),
             a.call,
             host.cmd_addr,
             host.data_addr,
@@ -537,7 +537,7 @@ fn serve<M: Modem>(
         Some(p) => {
             let (t, feed) = telemetry::channel(EVENT_QUEUE);
             let (mode, span_hz) = if a.fm.is_some() { ("fm", xara::FM_SPAN_HZ) } else { ("hf", xara::HF_SPAN_HZ) };
-            let info = Info { version: env!("CARGO_PKG_VERSION"), mode, span_hz };
+            let info = Info { version: xara::version!(), mode, span_hz };
             let token = a.ui_token.clone();
             let access = Access {
                 control: a.ui_control,

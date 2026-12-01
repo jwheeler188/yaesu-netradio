@@ -38,6 +38,7 @@ pub struct Station {
     reasm: broadcast::Reassembler,
     kiss_rx: bool,
     ignore_dcd: bool,
+    retunes: u64,
 }
 
 fn bitrate(bw: FmBandwidth, record: Record, tx: bool) -> Report {
@@ -62,6 +63,7 @@ impl Station {
             reasm: broadcast::Reassembler::default(),
             kiss_rx: false,
             ignore_dcd: false,
+            retunes: crate::ptt::retunes(),
         };
         s.drain();
         s
@@ -465,6 +467,11 @@ impl Modem for Station {
             || !self.c.tx.is_empty()
             || self.c.session.state() != fm::State::Listen
             || self.digi.active();
+        let r = crate::ptt::retunes();
+        if r != self.retunes {
+            self.retunes = r;
+            self.c.busy.relearn();
+        }
         for e in self.c.busy.feed(input, forced) {
             self.c.reports.push_back(Report::Busy(e));
         }

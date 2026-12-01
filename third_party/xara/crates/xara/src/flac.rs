@@ -4,7 +4,7 @@ const RATE: u32 = crate::audio::RATE;
 const _: () = assert!(RATE == 48000);
 pub const CHANNELS: usize = 3;
 const BLOCKSIZE: usize = 4096;
-const VENDOR: &str = concat!("xara ", env!("CARGO_PKG_VERSION"));
+const VENDOR: &str = concat!("xara ", crate::version!());
 const MARK: &str = "XARA_CAPTURE=1";
 const MAX_ORDER: usize = 4;
 const MAX_PARTITION_ORDER: u32 = 8;

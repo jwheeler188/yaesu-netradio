@@ -153,6 +153,18 @@ a.btn { color: var(--dim); font-size: 13px; text-decoration: none; padding: 4px 
 #sccard input.s { width: 78px; padding: 3px 6px; font-size: 13px; }
 .tabs { display: flex; gap: 6px; margin: 0 0 10px; flex-wrap: wrap; }
 .pane { display: none; } .pane.show { display: block; }
+.mlgrid { display: grid; grid-template-columns: minmax(240px, 2fr) 3fr; gap: 10px; margin-top: 8px; } @media (max-width: 760px) { .mlgrid { grid-template-columns: 1fr; } }
+.mllist { max-height: 520px; overflow: auto; border: 1px solid var(--edge); border-radius: 6px; }
+.mllist div.m { padding: 6px 9px; border-bottom: 1px solid var(--edge); cursor: pointer; font-size: 13px; }
+.mllist div.m:hover { background: var(--btnhover); } .mllist div.m.cur { background: var(--on); } .mllist div.m.u b.s { font-weight: 700; }
+.mllist div.m b.s { font-weight: 400; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mllist div.m small { color: var(--dim); display: flex; justify-content: space-between; gap: 6px; } .mllist div.m.u small span:first-child::before { content: "● "; color: var(--accent); }
+.mlview { border: 1px solid var(--edge); border-radius: 6px; padding: 8px 10px; min-height: 120px; font-size: 13px; overflow: auto; max-height: 520px; }
+.mlview .hd { color: var(--dim); display: grid; grid-template-columns: 52px 1fr; gap: 2px 8px; margin-bottom: 8px; } .mlview .hd span:nth-child(even) { color: var(--text); word-break: break-word; }
+.mlview pre { white-space: pre-wrap; word-break: break-word; font: 13px ui-monospace, Menlo, Consolas, monospace; margin: 8px 0; }
+.mlview iframe { width: 100%; height: 420px; border: 1px solid var(--edge); border-radius: 6px; background: #fff; }
+.mlfiles a { margin-right: 10px; } .mlact button { padding: 3px 10px; font-size: 13px; }
+#mldlg { max-width: 640px; } #mldlg textarea { width: 100%; min-height: 220px; font: 13px ui-monospace, Menlo, Consolas, monospace; box-sizing: border-box; }
 .ctl2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 28px; } @media (max-width: 760px) { .ctl2 { grid-template-columns: 1fr; } }
 .sl { display: grid; grid-template-columns: 112px 1fr 70px; gap: 8px; align-items: center; margin: 5px 0; font-size: 13px; }
 .sl span:first-child { color: var(--dim); } .sl .v { text-align: right; font: 12px ui-monospace, Menlo, Consolas, monospace; }
@@ -341,6 +353,8 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
           <span class="small">Audio</span><input id="flf" type="number" min="200" max="2800" step="1" style="width:78px" title="The centre of the signal in the audio: click it on the waterfall. On the air it is the dial plus this."><span class="small">Hz</span>
           <label class="chk" title="Follow a station that is a little off or drifts"><input type="checkbox" id="flafc"> AFC</label>
           <label class="chk" title="Print nothing while there is no signal (fldigi's squelch)"><input type="checkbox" id="flsql"> Squelch</label>
+          <label class="chk" title="RxID: when a station sends a mode ID (the short burst many send at the start of an over), fldigi finds it anywhere in the passband, switches to its mode and tunes to it. Receive only: nothing is sent."><input type="checkbox" id="flrsid"> RxID</label>
+          <label class="chk" title="Reverse: swap the high and low tones (some RTTY, or a station on the other sideband)"><input type="checkbox" id="flrev"> Rev</label>
           <span class="small">Level</span><input type="range" id="fllevel" min="-30" max="0" step="1" style="width:90px" aria-label="Level" title="How hard fldigi's audio drives the radio: keep ALC low (these modes splatter when driven hard)"><span id="fllevelv" class="v"></span>
         </div>
         <div class="row cwio">
@@ -446,7 +460,7 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
   </div>
 
   <div class="card">
-    <div class="tabs"><button data-tab="audio">Audio &amp; filters</button><button data-tab="fav">Favorites</button><button data-tab="reps">Repeaters</button><button data-tab="wl">Winlink</button><button data-tab="pk">Packet</button><button data-tab="sch">Schedule</button><button data-tab="opt">Options</button><button data-tab="conn">Connected</button></div>
+    <div class="tabs"><button data-tab="audio">Audio &amp; filters</button><button data-tab="fav">Favorites</button><button data-tab="reps">Repeaters</button><button data-tab="wl">Winlink</button><button data-tab="mail" id="mltab">Mail</button><button data-tab="pk">Packet</button><button data-tab="sch">Schedule</button><button data-tab="opt">Options</button><button data-tab="conn">Connected</button></div>
     <div class="pane" id="pane-audio">
       <div class="small" id="audinfo"></div>
       <div class="ctl2" id="audctl">
@@ -521,6 +535,14 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
         Over the radio, Winlink has the radio to itself (no voice client, no APRS) and every transmit lock and safety check still applies. Telnet goes over the internet and leaves the radio alone.</div>
       <pre id="wllog" style="max-height:150px;overflow:auto;font-size:12px;background:var(--lcd);color:var(--lcdtext);border-radius:6px;padding:6px 8px;margin:8px 0 0;white-space:pre-wrap"></pre>
     </div>
+    <div class="pane" id="pane-mail">
+      <div class="row" style="margin:0"><span class="rxtabs" id="mlboxes"><button data-mb="in">Inbox</button> <button data-mb="out">Outbox</button> <button data-mb="sent">Sent</button> <button data-mb="archive">Archive</button></span>
+        <button id="mlnew" class="primary">✉ New message</button><button id="mlref" title="Read the mailbox again">↻</button></div>
+      <div class="small" id="mlstat" style="margin-top:6px">–</div>
+      <div class="mlgrid"><div class="mllist" id="mllist"></div><div class="mlview" id="mlview"><span class="small">Pick a message.</span></div></div>
+      <div class="small" style="margin-top:8px">Mail is kept on the Pi by Pat. Reading and writing here never uses the radio: new messages wait in the Outbox until the next Winlink connect
+        (start Winlink under the radio display, then Connect in Pat with ✉ Mailbox). Forms open as a picture of the form; they can't run anything here.</div>
+    </div>
     <div class="pane" id="pane-pk">
       <div class="small" id="pkstat">–</div>
       <div class="row"><label class="t">Call sign</label><input id="pkcall" style="width:110px;text-transform:uppercase" autocomplete="off" spellcheck="false" placeholder="W5PL-1">
@@ -570,7 +592,16 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
   <div class="row"><button value="cancel" autofocus>Cancel</button><span style="flex:1"></span><button id="schdgo" value="go" class="primary" disabled>Save</button></div></form></dialog>
 <dialog id="tdlg"><form method="dialog"><h2>Transmit a test tone</h2><p id="ttext" style="white-space:pre-line;font-size:14px"></p>
   <div class="row"><button value="cancel" autofocus>Cancel</button><span style="flex:1"></span><button id="tgo" value="go" class="primary">Transmit 3 s</button></div></form></dialog>
-<dialog id="pdlg"><form method="dialog" id="pform"><h2>Password</h2><p style="font-size:14px;margin:6px 0">Taking control of this radio needs the operator password.</p>
+<dialog id="mldlg"><form method="dialog" id="mlform"><h2 id="mldttl">New message</h2>
+  <label>To <input id="mlto" placeholder="call signs or e-mail addresses, with commas" autocomplete="off" spellcheck="false"></label>
+  <label>Cc <input id="mlcc" autocomplete="off" spellcheck="false"></label>
+  <label>Subject <input id="mlsubj" maxlength="128" autocomplete="off"></label>
+  <textarea id="mlbody" spellcheck="true"></textarea>
+  <label>Attach <input type="file" id="mlfiles" multiple></label><div class="small" id="mlfwd"></div>
+  <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="mlp2p" style="width:auto"> Peer-to-peer only (not through a Winlink gateway)</label>
+  <div class="msg" id="mldmsg"></div>
+  <div class="row"><button type="button" id="mldcancel">Cancel</button><span style="flex:1"></span><button class="primary" id="mldsend">Put in the Outbox</button></div></form></dialog>
+<dialog id="pdlg"><form method="dialog" id="pform"><h2>Password</h2><p style="font-size:14px;margin:6px 0" id="pwhy">Taking control of this radio needs the operator password.</p>
   <label>Password <input id="pwin" type="password" autocomplete="current-password"></label><div class="msg" id="pmsg"></div>
   <div class="row"><button type="button" id="pcancel">Cancel</button><span style="flex:1"></span><button class="primary">Sign in</button></div></form></dialog>
 <dialog id="rdlg"><form method="dialog" id="rform"><h2 id="rttl">Repeater</h2>
@@ -735,7 +766,7 @@ async function take(force) {
 }
 $("take").onclick = () => take(false);
 let pwNext = null;
-function askPassword(next) { pwNext = next; $("pwin").value = ""; $("pmsg").textContent = ""; if (pttHeld) pttUp(); $("pdlg").showModal(); $("pwin").focus(); }
+function askPassword(next, why) { pwNext = next; $("pwhy").textContent = why || "Taking control of this radio needs the operator password."; $("pwin").value = ""; $("pmsg").textContent = ""; if (pttHeld) pttUp(); $("pdlg").showModal(); $("pwin").focus(); }
 $("pcancel").onclick = () => $("pdlg").close();
 $("pform").onsubmit = async e => {
   e.preventDefault(); const pw = $("pwin").value; $("pwin").value = "";
@@ -981,6 +1012,7 @@ $("flclear").onclick = () => post("/api/fl", { op: "clear" });
 $("flmode").onchange = () => flSet({ mode: $("flmode").value });
 $("flf").onchange = () => post("/api/fl", { op: "tune", f: +$("flf").value });
 $("flafc").onchange = () => flSet({ afc: $("flafc").checked }); $("flsql").onchange = () => flSet({ sql: $("flsql").checked });
+$("flrsid").onchange = () => flSet({ rsid: $("flrsid").checked }); $("flrev").onchange = () => flSet({ rev: $("flrev").checked });
 $("fllevel").oninput = () => { $("fllevelv").textContent = $("fllevel").value + " dBFS"; flSet({ level: +$("fllevel").value }); };
 $("flrx").ondblclick = () => { const w = (getSelection().toString() || "").trim().toUpperCase(); if (/^[A-Z0-9]{1,3}[0-9][A-Z0-9]{0,4}(\/[A-Z0-9]+)?$/.test(w)) $("flthem").value = w; };
 $("flthem").value = store("ft897.kbthem") || ""; $("flthem").onchange = () => store("ft897.kbthem", $("flthem").value.trim().toUpperCase());
@@ -990,7 +1022,7 @@ function flRender(on) {
   const k = S.fl, act = document.activeElement, box = $("wfkb"); box.hidden = false;
   const ms = JSON.stringify(k.modes); if (ms !== FL.modes) { FL.modes = ms; $("flmode").innerHTML = ""; for (const [v, lab, w] of k.modes) { const o = document.createElement("option"); o.value = v; o.textContent = lab + " (" + w + " Hz)"; $("flmode").appendChild(o); } flMacros(); }
   if (Date.now() - FL.setAt > 1500) {
-    $("flmode").value = k.mode; if (act !== $("flf")) $("flf").value = k.f; $("flafc").checked = k.afc; $("flsql").checked = k.sql;
+    $("flmode").value = k.mode; if (act !== $("flf")) $("flf").value = k.f; $("flafc").checked = k.afc; $("flsql").checked = k.sql; $("flrsid").checked = !!k.rsid; $("flrev").checked = !!k.rev;
     if (act !== $("fllevel")) { $("fllevel").value = k.level; $("fllevelv").textContent = Math.round(k.level) + " dBFS"; }
   }
   for (const id of ["flmode", "flf"]) $(id).disabled = k.keyed;
@@ -1315,7 +1347,7 @@ function render() {
   $("ctl").textContent = S.owner ? (mine ? "You have control" : "Controlled by " + S.owner_name) : a.in_use ? "In use by " + a.in_use : a.need_control ? "Nobody in control" : "Shared";
   $("take").textContent = a.in_use ? "Ask for control" : "Take control"; $("take").disabled = !!(a.req && a.req.mine);
   $("take").style.display = mine ? "none" : ""; $("release").style.display = mine ? "" : "none";
-  document.querySelectorAll(".card button:not([data-tab]), .card select, .card input:not(#pname):not(#rq):not(#hidelk)").forEach(el => el.disabled = !S.allowed);
+  document.querySelectorAll(".card button:not([data-tab]):not(#pane-mail *), .card select:not(#pane-mail *), .card input:not(#pname):not(#rq):not(#hidelk):not(#pane-mail *)").forEach(el => el.disabled = !S.allowed);
   p.disabled = !S.allowed || !!a.tx_why && !pttHeld;
   p.classList.toggle("live", pttHeld);
   p.classList.toggle("other", S.keyed && !S.mine && !pttHeld);
@@ -1350,9 +1382,9 @@ async function poll() {
 }
 // ---------- tabs
 function tab(t) { document.querySelectorAll("[data-tab]").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
-  document.querySelectorAll(".pane").forEach(p => p.classList.toggle("show", p.id === "pane-" + t)); store("ft897.tab", t); }
+  document.querySelectorAll(".pane").forEach(p => p.classList.toggle("show", p.id === "pane-" + t)); store("ft897.tab", t); if (t === "mail") setTimeout(mlOpen); }
 document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => tab(b.dataset.tab));
-tab(["audio", "fav", "reps", "wl", "pk", "sch"].includes(store("ft897.tab")) ? store("ft897.tab") : "audio");
+tab(["audio", "fav", "reps", "wl", "mail", "pk", "sch"].includes(store("ft897.tab")) ? store("ft897.tab") : "audio");
 // ---------- APRS on the Pi (Dire Wolf): the full view is its own page, /aprs
 function apStart() {
   if (S && S.audio && S.audio.ip !== "127.0.0.1") { if (!confirm("The voice client on " + S.audio.name + " is connected. Stop it and start APRS?")) return; return post("/api/aprs", { op: "start", stop_voice: true }); }
@@ -2234,6 +2266,103 @@ $("scgo").onclick = () => { scan.hold = false; };
 $("scskip").onclick = () => { scan.skip = scan.skip.concat(scan.at).slice(-200); store("ft897.scskip", JSON.stringify(scan.skip)); scan.hold = false; };
 setInterval(() => { if (!S) return; const at = curFreq(); if (at !== scan.drawn && scan.row) { scan.drawn = at; scanDraw(); } if (!scan.on) scanRange(); else if (S.keyed) scanStop("stopped: transmitting"); else if (!S.allowed) scanStop("stopped: someone else has control"); else if (!vtSsb(S.rig.mode)) scanStop("stopped: mode changed"); }, 500);
 wfReset(); wfShow(); vtTap(); wfPaint();
+// ---------- Mail (Pat's mailbox through the bridge; never the radio)
+const ML = { box: store("ft897.mlbox") || "in", list: [], cur: null, msg: null, fwd: null, busy: false, at: 0 };
+const mlShown = () => $("pane-mail").classList.contains("show");
+async function mlGet(path) {
+  try { const r = await fetch("/api/mail" + path, { headers: headers(), cache: "no-store" }); const j = await r.json().catch(() => ({})); return [r.status, j]; }
+  catch (e) { return [0, { error: "no connection to the Pi" }]; }
+}
+async function mlPost(body) {                    // Pat stopped meanwhile (idle, or Winlink stopped): start it and try once more
+  if (await post("/api/mail", body)) return true;
+  if (lastErr !== 503 || !await post("/api/mail", { op: "open" })) return false;
+  return post("/api/mail", body);
+}
+function mlStat(t, warn) { $("mlstat").textContent = t; $("mlstat").style.color = warn ? "var(--warn)" : ""; }
+async function mlOpen() {
+  if (ML.busy) return; ML.busy = true;
+  try {
+    const [c, j] = await mlGet("");
+    if (c !== 200) return mlStat(j.error || "no connection to the Pi", true);
+    if (j.need_pw) { mlStat("Mail needs the panel password.", true); $("mllist").innerHTML = '<div class="m"><button id="mlsign" class="primary">Sign in to read mail</button></div>'; $("mlsign").onclick = () => askPassword(mlOpen, "Mail needs the panel password (operator or administrator)."); return; }
+    if (!j.pat) { if (!await post("/api/mail", { op: "open" })) { if (lastErr === 401) return mlOpen(); return mlStat(lastReply.error || "Pat could not start", true); } }
+    await mlLoad();
+  } finally { ML.busy = false; }
+}
+function mlWhen(d) { const t = new Date(d); if (isNaN(t)) return d; const now = new Date(); return t.toDateString() === now.toDateString() ? t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : t.toLocaleDateString([], { month: "short", day: "numeric", year: t.getFullYear() === now.getFullYear() ? undefined : "numeric" }); }
+async function mlLoad() {
+  document.querySelectorAll("#mlboxes button").forEach(b => b.classList.toggle("on", b.dataset.mb === ML.box));
+  let [c, j] = await mlGet("/" + ML.box);
+  if (c === 503) { await post("/api/mail", { op: "open" }); [c, j] = await mlGet("/" + ML.box); }
+  if (c === 401) return mlOpen();
+  if (c !== 200) return mlStat(j.error || "error " + c, true);
+  ML.list = j.list; ML.at = Date.now();
+  const st = await mlGet(""); const pat = st[1].pat;
+  mlStat((pat === "winlink" ? "Winlink is running: messages go and come at the next Connect in Pat." : "Pat is running for Mail only (no radio).") + " " + ML.list.length + " in the " + $("mlboxes").querySelector(`[data-mb="${ML.box}"]`).textContent + ".");
+  if (ML.box === "in") { const n = ML.list.filter(m => m.unread).length; $("mltab").textContent = n ? `Mail (${n})` : "Mail"; }
+  const who = m => ML.box === "in" || ML.box === "archive" ? m.from : (m.to.concat(m.cc)).join(", ");
+  $("mllist").innerHTML = ML.list.length ? ML.list.map(m => `<div class="m${m.unread ? " u" : ""}${m.mid === ML.cur ? " cur" : ""}" data-mid="${esc(m.mid)}"><b class="s">${esc(m.subject || "(no subject)")}</b><small><span>${esc(who(m))}</span><span>${m.files.length ? "📎 " : ""}${esc(mlWhen(m.date))}</span></small></div>`).join("") : '<div class="m small">Nothing here.</div>';
+  $("mllist").querySelectorAll("[data-mid]").forEach(d => d.onclick = () => mlShow(d.dataset.mid));
+  if (ML.cur && !ML.list.some(m => m.mid === ML.cur)) { ML.cur = null; $("mlview").innerHTML = '<span class="small">Pick a message.</span>'; }
+}
+async function mlShow(mid) {
+  const [c, j] = await mlGet("/" + ML.box + "/" + encodeURIComponent(mid));
+  if (c !== 200) return mlStat(j.error || "error " + c, true);
+  ML.cur = mid; ML.msg = j; const L = ML.list.find(m => m.mid === mid); if (L && L.unread) { L.unread = false; mlLoad(); }
+  $("mllist").querySelectorAll("[data-mid]").forEach(d => d.classList.toggle("cur", d.dataset.mid === mid));
+  const base = "/api/mail/" + ML.box + "/" + encodeURIComponent(mid) + "/";
+  const files = j.files.map(f => `<a href="${base + encodeURIComponent(f.name)}" download="${esc(f.name)}">📎 ${esc(f.name)}</a> <span class="small">${f.size > 1024 ? Math.round(f.size / 1024) + " KB" : f.size + " B"}</span>${/\.xml$/i.test(f.name) ? ` <button data-form="${esc(f.name)}">View form</button>` : ""}`).join("<br>");
+  const act = ML.box === "out" ? "" : `<button data-a="reply">Reply</button><button data-a="all">Reply all</button>`;
+  const mv = ML.box === "in" ? `<button data-a="archive">Archive</button>` : ML.box === "archive" ? `<button data-a="inbox">To the Inbox</button>` : "";
+  $("mlview").innerHTML = `<div class="row mlact" style="margin:0 0 6px">${act}<button data-a="fwd">Forward</button>${mv}${ML.box === "in" || ML.box === "archive" ? `<button data-a="unread">Mark unread</button>` : ""}<span style="flex:1"></span><button data-a="del">Delete</button></div>
+    <div class="hd"><span>From</span><span>${esc(j.from)}</span><span>To</span><span>${esc(j.to.join(", "))}</span>${j.cc.length ? `<span>Cc</span><span>${esc(j.cc.join(", "))}</span>` : ""}<span>Date</span><span>${esc(new Date(j.date).toLocaleString())}</span><span>Subject</span><span><b>${esc(j.subject)}</b></span></div>
+    ${files ? `<div class="mlfiles">${files}</div>` : ""}<pre>${esc(j.body)}</pre><div id="mlfrm"></div>`;
+  $("mlview").querySelectorAll("[data-form]").forEach(b => b.onclick = async () => {
+    const [c2, r] = await mlGet("/" + ML.box + "/" + encodeURIComponent(mid) + "/" + encodeURIComponent(b.dataset.form) + "?html=1");
+    if (c2 !== 200) return mlStat(r.error || "error " + c2, true);
+    const f = document.createElement("iframe"); f.setAttribute("sandbox", ""); f.setAttribute("referrerpolicy", "no-referrer"); f.srcdoc = r.html; $("mlfrm").replaceChildren(f);
+  });
+  $("mlview").querySelectorAll("[data-a]").forEach(b => b.onclick = () => mlAct(b.dataset.a));
+}
+async function mlAct(a) {
+  const m = ML.msg, mid = ML.cur; if (!m) return;
+  const quote = () => "\n\n--- " + m.from + " wrote (" + new Date(m.date).toLocaleString() + "):\n" + m.body.replace(/\r\n/g, "\n").replace(/\s+$/, "").split("\n").map(l => "> " + l).join("\n");
+  const re = s => /^re:/i.test(s) ? s : "Re: " + s, me = (S && S.winlink && S.winlink.call || "").toUpperCase();
+  if (a === "reply") return mlCompose({ title: "Reply", to: m.from, subject: re(m.subject), body: quote() });
+  if (a === "all") return mlCompose({ title: "Reply all", to: [m.from].concat(m.to).filter(x => x.toUpperCase() !== me).join(", "), cc: m.cc.filter(x => x.toUpperCase() !== me).join(", "), subject: re(m.subject), body: quote() });
+  if (a === "fwd") return mlCompose({ title: "Forward", subject: /^fwd?:/i.test(m.subject) ? m.subject : "Fwd: " + m.subject, body: quote(), fwd: m.files.length ? { box: ML.box, mid } : null, fwdNames: m.files.map(f => f.name) });
+  let ok = false;
+  if (a === "archive" || a === "inbox") ok = await mlPost({ op: "move", box: ML.box, mid, to: a === "archive" ? "archive" : "in" });
+  else if (a === "unread") ok = await mlPost({ op: "read", box: ML.box, mid, read: false });
+  else if (a === "del") { if (!confirm("Delete “" + m.subject + "” for good? Pat keeps no deleted-items folder.")) return; ok = await mlPost({ op: "delete", box: ML.box, mid }); }
+  if (!ok) return mlStat(lastReply.error || "error", true);
+  if (a !== "unread") { ML.cur = null; ML.msg = null; $("mlview").innerHTML = '<span class="small">Pick a message.</span>'; }
+  mlLoad();
+}
+function mlCompose(o) {
+  o = o || {}; $("mldttl").textContent = o.title || "New message";
+  $("mlto").value = o.to || ""; $("mlcc").value = o.cc || ""; $("mlsubj").value = o.subject || ""; $("mlbody").value = o.body || ""; $("mlfiles").value = ""; $("mlp2p").checked = false; $("mldmsg").textContent = "";
+  ML.fwd = o.fwd || null; $("mlfwd").textContent = o.fwd ? "Forwarded with: " + o.fwdNames.join(", ") : "";
+  $("mldlg").showModal(); (o.to ? $("mlbody") : $("mlto")).focus(); if (o.to) $("mlbody").setSelectionRange(0, 0);
+}
+const mlB64 = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = no; r.readAsDataURL(f); });
+$("mlform").onsubmit = async e => {
+  e.preventDefault(); $("mldsend").disabled = true; $("mldmsg").textContent = "";
+  try {
+    const fl = [...$("mlfiles").files], tot = fl.reduce((s, f) => s + f.size, 0);
+    if (tot > 4e6) { $("mldmsg").textContent = "Attachments over 4 MB: Winlink is slow, keep them small."; return; }
+    const files = []; for (const f of fl) files.push({ name: f.name, data: await mlB64(f) });
+    const body = { op: "send", to: $("mlto").value, cc: $("mlcc").value, subject: $("mlsubj").value, body: $("mlbody").value, p2p: $("mlp2p").checked, files };
+    if (ML.fwd) body.attach_from = ML.fwd;
+    if (await mlPost(body)) { $("mldlg").close(); msg("Message put in the Outbox: it goes at the next Winlink connect."); if (ML.box === "out") mlLoad(); }
+    else $("mldmsg").textContent = lastReply.error || "error";
+  } finally { $("mldsend").disabled = false; }
+};
+$("mldcancel").onclick = () => { if (($("mlbody").value.trim() || $("mlsubj").value.trim()) && !confirm("Throw this message away?")) return; $("mldlg").close(); };
+$("mlnew").onclick = () => mlCompose();
+$("mlref").onclick = () => mlOpen();
+document.querySelectorAll("#mlboxes button").forEach(b => b.onclick = () => { ML.box = b.dataset.mb; store("ft897.mlbox", ML.box); ML.cur = null; ML.msg = null; $("mlview").innerHTML = '<span class="small">Pick a message.</span>'; mlLoad(); });
+setInterval(() => { if (mlShown() && !document.hidden && !ML.busy && Date.now() - ML.at > 30000 && !$("mldlg").open) mlOpen(); }, 5000);
 </script>
 </body>
 </html>

@@ -28,12 +28,19 @@ u=waitfor(lambda: not st(A)["keyed"],3); t("and lets go",u is not None)
 time.sleep(5); log=open("log_"+os.path.basename(sys.argv[0])[:-3]+".txt").read(); t("no safety un-keys (the audio link keeps sending)","SAFETY" not in log,[l for l in log.splitlines() if "SAFETY" in l][-2:])
 lat=[float(m) for m in re.findall(r"T 1 -> RPRT 0 in ([0-9.]+) s","\n".join(W_()["log"]))]; t("PTT answers well under xara's 1 s limit",lat and max(lat)<0.5,lat)
 t("settings locked while running",wl(op="set",call="n1call")[0]==409)
+# xara reads the frequency about once a second (to relearn its busy detector's hiss after a retune): the bridge answers
+# from the frequency it last set or read, so the radio's CAT line stays quiet
+r=cat("127.0.0.1",["F 145090000","f"]); t("Winlink: a CAT 'f' from the Pi answers what was just set",r[1].strip()=="145090000",r)
+req(A,"/api/cmd",{"a":"freq","hz":145070000}); time.sleep(.3)
+r=cat("127.0.0.1",["f"]); t("... and what the panel set",r[0].strip()=="145070000",r)
+r=cat("127.0.0.1",["+f"]); t("... the extended form still goes to the radio",r[0].startswith("get_freq:") and "RPRT 0" in r[0],r)
 # another computer takes control: Winlink stops
 req(B,"/api/take",{}); time.sleep(.5); req(A,"/api/answer",{"yes":True}); time.sleep(5); x=W_()
 t("someone else takes control: Winlink stops",not x["on"] and st(A)["audio"] is None,(x["on"],st(A)["audio"]))
 req(B,"/api/release",{}); time.sleep(.5)
 r=wl(op="start"); time.sleep(3); t("starts again",r[0]==200 and W_()["on"])
-r=wl(op="stop"); time.sleep(5); x=W_(); t("stop: all gone",not x["on"] and st(A)["audio"] is None and not st(A)["keyed"],x)
+r=wl(op="stop"); time.sleep(5); x=W_(); r2=cat("127.0.0.1",["f"]); t("Winlink off: 'f' goes to the radio again",r2[0].strip().isdigit(),r2)
+t("stop: all gone",not x["on"] and st(A)["audio"] is None and not st(A)["keyed"],x)
 t("no stray processes",subprocess.run(["pgrep","-f","-u .*(wl_fake.py (xara|pat|direwolf)|ft897-winlink-audio)"],capture_output=True).stdout.strip()==b"")
 # ---- VARA FM and packet (Dire Wolf + Pat over AGW)
 def listeners(port):
@@ -100,6 +107,8 @@ t("Pat itself listens on this Pi only",json.load(open("pat-config.json"))["http_
 pat("/api/rmslist?mode=varafm&band=&force-download=false"); time.sleep(4); x=W_(); s=st(A)
 t("VARA FM picked in Pat: xara restarted for FM, radio in FM",x["link"]=="fm" and set(x["alive"])=={"audio","xara","pat"} and all(x["alive"].values()) and s["rig"]["mode"]=="FM",(x["link"],x["alive"],s["rig"]["mode"]))
 t("... and it says so in the log",any("changed to VARA FM" in l for l in x["log"]),x["log"][-3:])
+wlf=open("xara-state/winlink.log").read() if os.path.exists("xara-state/winlink.log") else ""
+t("... and in the Winlink log file, with the modem's lines and dates",all(l in wlf for l in x["log"]) and "changed to VARA FM" in wlf and re.search(r"^20\d\d-\d\d-\d\d \d\d:\d\d:\d\d xara: ",wlf,re.M),wlf[-300:])
 pat("/api/rmslist?mode=packet"); time.sleep(4); x=W_()
 t("packet picked in Pat: Dire Wolf instead of xara",x["link"]=="packet" and set(x["alive"])=={"audio","direwolf","pat"},x["alive"])
 t("... its audio turned down by Drive (-8 dB)","ft897-winlink-audio.py --port 14634 --name Winlink on the Pi (Dire Wolf) --gain-db -8" in procs())

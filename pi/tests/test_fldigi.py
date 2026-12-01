@@ -46,6 +46,20 @@ r=fl(op="tune",f=900); t("tune: a click on the waterfall moves fldigi's carrier"
 t("tune: outside the passband refused",fl(op="tune",f=3500)[0]==409)
 fl(op="set",mode="OLIVIA-8/500",f=1500)
 waitfor(lambda: fk()["carrier"]==1500,3)
+# RxID and Reverse: the panel's switches go to fldigi; when RxID finds a station, fldigi changes mode and the panel follows
+r=fl(op="set",rsid=True,rev=True)
+t("RxID and Rev: to fldigi, and in the state",r[0]==200 and waitfor(lambda: fk()["rsid"] and fk()["rev"],5) is not None and F()["rsid"] is True and F()["rev"] is True,(r,fk(),F()))
+t("... saved",(lambda j:j["rsid"] is True and j["rev"] is True)(json.load(open("fldigi.json"))))
+t("bad values change nothing",fl(op="set",rsid="yes",rev=1)[0]==200 and F()["rsid"] is True and F()["rev"] is True)
+FAKE.fake.rsid_found("MT63-2KL",1700)
+t("RxID finds MT63-2KL at 1700 Hz: the panel follows",waitfor(lambda: F()["mode"]=="MT63-2KL" and F()["f"]==1700,5) is not None,F())
+time.sleep(1.5); t("... and the bridge doesn't switch fldigi back",fk()["mode"]=="MT63-2KL" and fk()["carrier"]==1700,fk())
+t("... said in the log","RxID found" in open("log_"+os.path.basename(sys.argv[0])[:-3]+".txt").read())
+fl(op="set",rsid=False,rev=False,mode="OLIVIA-8/500",f=1500)
+t("RxID and Rev off, back to Olivia",waitfor(lambda: not fk()["rsid"] and not fk()["rev"] and fk()["mode"]=="OLIVIA-8/500" and fk()["carrier"]==1500,5) is not None,fk())
+FAKE.fake.rsid_found("MT63-2KL",1700); time.sleep(1.5)
+t("RxID off: a mode change in fldigi is not taken as the setting",F()["mode"]=="OLIVIA-8/500",F())
+fl(op="set",mode="MT63-1KL"); fl(op="set",mode="OLIVIA-8/500",f=1500); waitfor(lambda: fk()["mode"]=="OLIVIA-8/500" and fk()["carrier"]==1500,5)
 
 # send: keyed through the CAT port, the tone on the air, back to receive after the text
 p0=mark(); v0=st(A)["rig"]
@@ -98,5 +112,13 @@ t("an app sets the radio's mode: fldigi off",not F()["on"],F())
 cmd(a="mode",mode="DFL"); waitfor(lambda: F()["up"],15)
 r=cmd(a="mode",mode="DKB"); time.sleep(.5)
 t("PSK/RTTY chosen: fldigi off, PSK/RTTY on",r[0]==200 and not F()["on"] and st(A)["rig"]["mode"]=="DKB")
+# fldigi's control port (XML-RPC: it can make fldigi transmit) must be open to this Pi only; flany makes the fake listen on
+# every network, as fldigi 4.2 does without localonly.so
+open("flany","w").close()
+cmd(a="mode",mode="DFL")
+t("control port open to the network: fldigi stopped",waitfor(lambda: not F()["on"],20) is not None and "open to the network" in open("log_"+os.path.basename(sys.argv[0])[:-3]+".txt").read(),F())
+os.remove("flany"); t("... the fake fldigi is gone",waitfor(lambda: not fake_up(),5) is not None)
+cmd(a="mode",mode="DFL"); time.sleep(6)
+t("on this Pi only: fldigi stays on",F()["on"] and F()["up"],F())
 cmd(a="mode",mode="USB")
 print(f"{ok} passed, {bad} failed")

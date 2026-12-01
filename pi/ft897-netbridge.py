@@ -37,6 +37,7 @@ import ft897_prop
 import ft897_fldigi as flm
 import ft897_agw as agw
 import ft897_pkdir as pkd
+import ft897_mail as mailm
 import xmlrpc.client
 import ft897_aprs as aprs
 import ft897_varac
@@ -101,7 +102,7 @@ def log(msg):
 
 lock = threading.RLock()
 st = {"keyed": False, "keyed_by": None, "key_ts": 0.0, "audio": None, "audio_addr": None, "last_frame": 0.0,
-      "last_audio": 0.0, "txq": bytearray(), "playing": False, "rig_ok": False, "freq": None,
+      "last_audio": 0.0, "txq": bytearray(), "playing": False, "rig_ok": False, "freq": None, "tuned": None,
       "tx_played": 0, "tx_sound": 0, "underruns": 0,
       "draining": False, "last_sound": 0.0, "tx_sq": 0, "tx_n": 0, "tx_peak": 0, "tx_meter": [], "prebuf": PREBUF,
       "smeter_live": not RADIO.ticks, "owner": None, "owner_name": None, "owner_seen": 0.0, "cat_clients": {}, "audio_ip": None, "audio_since": 0.0,
@@ -1745,6 +1746,10 @@ def cat_client(c, addr):
                     log(f"CAT client {name} closed: that was a web browser"); raise OSError("http")
                 text = line.decode(errors="replace").replace("\r", "")
                 v = ptt_value(text)
+                if text.strip() == "f" and ip == "127.0.0.1" and (st["tuned"] or st["rig"].get("freq")) and wl_running():
+                    # Winlink's modem (xara) asks about once a second, to relearn the hiss after a retune: answered from the
+                    # frequency the bridge last set or read, so the radio's CAT line stays quiet (CAT data ticks into the audio)
+                    c.sendall(f"{st['tuned'] or st['rig']['freq']}\n".encode()); continue
                 if cat_refuse(text):
                     log(f"CAT client {name}: refused {text.strip()[:60]!r}"); c.sendall(b"RPRT -11\n"); continue
                 if ip == "127.0.0.1" and (ap_running() or wl_dw_running() or pk_running()) and tok0(text) in ("V", "\\set_vfo"):
@@ -1782,6 +1787,7 @@ def cat_client(c, addr):
                 elif v is False and st["keyed"]:
                     drain_tx()                                  # let the last TX audio reach the radio first
                 tok = text.strip().lstrip("+;|,").split()
+                if tok and tok[0] in ("F", "\\set_freq") and tok[-1].split(".")[0].isdigit(): st["tuned"] = int(tok[-1].split(".")[0])
                 if a.verbose and tok and tok[0] in ("F", "\\set_freq") and tok[-1].split(".")[0].isdigit():
                     f = tok[-1].split(".")[0]
                     if f != st["freq"]: st["freq"] = f; log(f"{name} set frequency {int(f) / 1e6:.4f} MHz")
@@ -2098,6 +2104,17 @@ def wl_save():
 def pat_bin(): return a.pat or shutil.which("pat") or shutil.which("pat-winlink") or "pat"      # (looked up each time: Pat may be upgraded meanwhile)
 def wl_xara(): return os.path.expanduser(a.xara)
 XARA_STATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "xara-state") if a.dummy else os.path.expanduser("~/.local/state/xara")
+WL_LOG = os.path.join(XARA_STATE, "winlink.log"); WL_LOG_MAX = 2_000_000; wl_log_lock = threading.Lock()
+def wl_note(line):
+    """A Winlink log line: kept for the panel (last 60) and in WL_LOG on the Pi (the whole run: xara's busy reports,
+    Pat, the modem; 2 MB, then the old one is kept as winlink.log.1)."""
+    wl["log"].append(line)
+    with wl_log_lock:
+        try:
+            os.makedirs(XARA_STATE, exist_ok=True)
+            if os.path.exists(WL_LOG) and os.path.getsize(WL_LOG) > WL_LOG_MAX: os.replace(WL_LOG, WL_LOG + ".1")
+            with open(WL_LOG, "a", encoding="utf-8") as f: f.write(time.strftime("%Y-%m-%d ") + line + "\n")
+        except OSError: pass
 def wl_missing():
     """What is not installed for Winlink on the Pi ("" = all there)."""
     L = wlset["link"]
@@ -2177,7 +2194,7 @@ def wl_reader(name, pr):
         t = line.decode(errors="replace").rstrip()
         if "got a vara command I wasn't expecting" in t: continue       # Pat 0.15 doesn't know VARA's SN / BITRATE reports: harmless
         if name == "direwolf": t = dw_line(t, seen) or ""
-        if t: wl["log"].append(f"{time.strftime('%H:%M:%S')} {name}: {t[:200]}")
+        if t: wl_note(f"{time.strftime('%H:%M:%S')} {name}: {t[:200]}")
     rc = pr.wait()
     with wl_lock: mine = wl["procs"].get(name) is pr; stopping = wl["stopping"]
     if mine and not stopping:
@@ -2302,6 +2319,7 @@ def wl_start(ip, stop_voice=False):
     pat = [pat_bin(), "--config", pc, "http", "--addr", f"127.0.0.1:{PAT_INNER}"]
     if a.dummy and os.environ.get("FT897_WL_FAKE"): pat = [sys.executable, "-u", os.environ["FT897_WL_FAKE"], "pat", str(PAT_INNER)]
     os.makedirs(XARA_STATE, exist_ok=True)
+    mail_stop("Winlink starts: the Mail tab uses Winlink's Pat")
     with wl_lock:
         wl["err"] = ""; wl["stopping"] = False; wl["by"] = ip; wl["since"] = time.time(); wl["log"].clear()
         e = wl_spawn("pat", pat)
@@ -2326,13 +2344,13 @@ def wl_switch(L, bw=None, why=""):
             if not st["keyed"]: break
             time.sleep(0.1)
         if not why_not and st["keyed"]: why_not = "transmitting"
-        if why_not: wlset["link"] = old; wl["log"].append(f"{time.strftime('%H:%M:%S')} bridge: can't change to {WL_LINKS[L]}: {why_not}"); return why_not
+        if why_not: wlset["link"] = old; wl_note(f"{time.strftime('%H:%M:%S')} bridge: can't change to {WL_LINKS[L]}: {why_not}"); return why_not
         if hf_bw: wlset["bw"] = hf_bw
         wl_save()
         wl_retire(["xara", "direwolf", "ardop", "audio"])      # (the audio link too: packet's has Drive applied, xara's doesn't need it)
         e = "" if L == "telnet" else wl_modem_start(L)
         msg = f"changed to {wl_link_name()}" + (f" ({why})" if why else "") + (f": {e}" if e else "")
-        wl["log"].append(f"{time.strftime('%H:%M:%S')} bridge: {msg}"); log("Winlink " + msg)
+        wl_note(f"{time.strftime('%H:%M:%S')} bridge: {msg}"); log("Winlink " + msg)
         if e: wl["err"] = e
         return e
 def wl_modem_ready(L, sec=8):
@@ -2365,9 +2383,9 @@ def pat_hook(path):
             try: bw = int(urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).get("bw", ["0"])[0])
             except ValueError: pass
             e = wl_switch(L, bw, "Connect in Pat")
-            if e: wl["log"].append(f"{time.strftime('%H:%M:%S')} bridge: Connect refused: {e}"); return 409, e
-            if not wl_modem_ready(L): wl["log"].append(f"{time.strftime('%H:%M:%S')} bridge: Connect not passed on: the modem is not ready"); return 503, "the modem did not start in time: try Connect again"
-            wl["log"].append(f"{time.strftime('%H:%M:%S')} bridge: Connect {url[:80]}")
+            if e: wl_note(f"{time.strftime('%H:%M:%S')} bridge: Connect refused: {e}"); return 409, e
+            if not wl_modem_ready(L): wl_note(f"{time.strftime('%H:%M:%S')} bridge: Connect not passed on: the modem is not ready"); return 503, "the modem did not start in time: try Connect again"
+            wl_note(f"{time.strftime('%H:%M:%S')} bridge: Connect {url[:80]}")
     return None
 PAT_PAGES = ("/", "/ui", "/ui/")
 PAT_MODE = {"varahf": ("varahf",), "varafm": ("varafm",), "ardop": ("ardop",), "packet": ("ax25", "ax25+agwpe"), "pactor": ("pactor",)}   # gateway list -> transports
@@ -2478,12 +2496,130 @@ def wl_state():
         on = bool(wl["procs"]); alive = {k: v.poll() is None for k, v in wl["procs"].items()}
         return {**wlset, "drive": wl_drive(), "shared_drive": wlset["drive"], "advice": advice, "on": on, "alive": alive, "by": label_of(wl["by"]) if wl["by"] else None, "since": int(time.time() - wl["since"]) if on else 0,
                 "err": wl["err"], "log": list(wl["log"])[-12:], "pat_port": a.pat_port, "missing": wl_missing(), "link_name": wl_link_name()}
+# ---------------------------------------------------------------- the Mail tab (ft897_mail.py): Pat's mailbox through Pat's own API
+# Pat keeps the mailbox and does the Winlink side. While Winlink runs, the Mail tab uses that Pat. Otherwise the bridge starts
+# a "mail Pat" when the tab opens: Pat with no radio, no modems and no listeners (it can't transmit, and the bridge never asks
+# it to connect), stopped after MAIL_IDLE without use and whenever Winlink starts.
+MAIL_IDLE = float(os.environ.get("FT897_MAIL_IDLE", 900)) if a.dummy else 900
+mail = {"proc": None, "used": 0.0, "err": "", "log": collections.deque(maxlen=20)}
+mail_lock = threading.Lock()
+PAT = mailm.Pat(PAT_INNER)
+def mail_pat():
+    """-> "winlink" (Winlink's Pat), "mail" (the mail Pat) or """""
+    with wl_lock: p = wl["procs"].get("pat")
+    if p and p.poll() is None: return "winlink"
+    pr = mail["proc"]
+    return "mail" if pr and pr.poll() is None else ""
+def mail_config():
+    """Pat's settings without the radio, the listeners or the Winlink password. -> path"""
+    src = wl_pat_config()
+    with open(src) as f: c = json.load(f)
+    for k in ("hamlib_rigs", "secure_login_password"): c.pop(k, None)
+    c["listen"] = []
+    for k in ("varahf", "varafm", "ardop", "ax25"):
+        if isinstance(c.get(k), dict): c[k]["rig"] = ""
+    path = os.path.join(os.path.dirname(src), "pat-mail-config.json" if a.dummy else "config-mail.json")
+    with open(path + ".tmp", "w") as f: json.dump(c, f, indent=2)
+    os.chmod(path + ".tmp", 0o600); os.replace(path + ".tmp", path)
+    return path
+def mail_start():
+    """-> "" (Pat answers, or is starting) or why not"""
+    with mail_lock:
+        mail["used"] = time.time()
+        if mail_pat(): return ""
+        if not wlset["call"]: return "enter your call sign in the Winlink tab first"
+        try: cmd = [pat_bin(), "--config", mail_config(), "http", "--addr", f"127.0.0.1:{PAT_INNER}"]
+        except (OSError, ValueError) as e: return f"Pat's settings could not be written: {e}"
+        if a.dummy and os.environ.get("FT897_WL_FAKE"): cmd = [sys.executable, "-u", os.environ["FT897_WL_FAKE"], "pat", str(PAT_INNER)]
+        os.makedirs(XARA_STATE, exist_ok=True)
+        try: pr = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, cwd=XARA_STATE)
+        except OSError as e: mail["err"] = f"Pat could not start: {e}"; return mail["err"]
+        mail.update(proc=pr, err=""); mail["log"].clear()
+        threading.Thread(target=mail_watch, args=(pr,), daemon=True).start()
+        threading.Thread(target=mail_idle, args=(pr,), daemon=True).start()
+    log("Mail: Pat started for the Mail tab (no radio)")
+    for _ in range(60):
+        if PAT.status() is not None: return ""
+        if pr.poll() is not None:
+            mail["err"] = "Pat stopped: " + (mail["log"][-1] if mail["log"] else f"exit {pr.returncode}"); return mail["err"]
+        time.sleep(.1)
+    return ""
+def mail_watch(pr):
+    for line in iter(pr.stdout.readline, b""):
+        t = line.decode(errors="replace").rstrip()
+        if t: mail["log"].append(t[:200])
+    pr.wait()
+def mail_idle(pr):
+    while pr.poll() is None:
+        time.sleep(5)
+        if time.time() - mail["used"] > MAIL_IDLE and mail["proc"] is pr: mail_stop(f"not used for {MAIL_IDLE / 60:g} min")
+def mail_stop(why=""):
+    with mail_lock: pr = mail["proc"]; mail["proc"] = None
+    if not pr or pr.poll() is not None: return
+    try: pr.terminate(); pr.wait(timeout=4)
+    except subprocess.TimeoutExpired: pr.kill(); pr.wait(timeout=4)
+    except OSError: pass
+    log("Mail: Pat for the Mail tab stopped" + (f" ({why})" if why else ""))
+def mail_state():
+    return {"pat": mail_pat(), "err": mail["err"], "call": wlset["call"]}
+def mail_need_pw(role): return (acc.has("admin") or acc.has("oper")) and not role
+def mail_get(path):
+    """GET /api/mail/<box>[/<mid>[/<file>]] -> (status, JSON or (bytes, content type, file name))"""
+    u = urllib.parse.urlsplit(path); parts = [urllib.parse.unquote(x) for x in u.path.split("/")[3:]]
+    if not 1 <= len(parts) <= 3 or not mailm.ok_box(parts[0]): return 404, {"error": "not found"}
+    if len(parts) >= 2 and not mailm.ok_mid(parts[1]): return 404, {"error": "no such message"}
+    if len(parts) == 3 and not mailm.ok_file(parts[2]): return 404, {"error": "no such attachment"}
+    mail["used"] = time.time()
+    if not mail_pat(): return 503, {"error": "Pat is not running: open the Mail tab again"}
+    if len(parts) == 1:
+        c, r = PAT.list(parts[0]); return (200, {"box": parts[0], "list": r}) if c == 200 else (c, {"error": r})
+    if len(parts) == 2:
+        c, r = PAT.get(parts[0], parts[1])
+        if c != 200: return c, {"error": r}
+        if r["unread"] and PAT.read(parts[0], parts[1], True)[0] == 200: r["unread"] = False
+        return 200, r
+    html = "html=1" in u.query
+    c, d, ct = PAT.file(parts[0], parts[1], parts[2], html)
+    if c != 200: return c, {"error": d.decode("utf-8", "replace")}
+    return (200, {"html": d.decode("utf-8", "replace")}) if html else (200, (d, "application/octet-stream", parts[2]))
+def mail_op(ip, j):
+    """POST /api/mail -> (0, result dict) or (status, error)"""
+    op = j.get("op")
+    if op == "open":
+        e = mail_start(); return (0, mail_state()) if not e else (409, e)
+    mail["used"] = time.time()
+    if not mail_pat(): return 503, "Pat is not running: open the Mail tab again"
+    box, mid = j.get("box"), str(j.get("mid") or "")
+    if op in ("read", "move", "delete") and not (mailm.ok_box(box) and mailm.ok_mid(mid)): return 400, "bad request"
+    if op == "read": c, e = PAT.read(box, mid, j.get("read") is not False)
+    elif op == "move":
+        if j.get("to") not in ("in", "archive") or j["to"] == box: return 400, "messages can be moved to the Inbox or the Archive"
+        c, e = PAT.move(box, mid, j["to"])
+    elif op == "delete":
+        c, e = PAT.delete(box, mid)
+        if c == 200: log(f"Mail: {label_of(ip)} deleted a message from the {mailm.BOX_NAME[box]}")
+    elif op == "send":
+        m, e = mailm.compose(j)
+        if e: return 400, e
+        f = j.get("attach_from")                     # a forward: the original's attachments, fetched here
+        if isinstance(f, dict) and mailm.ok_box(f.get("box")) and mailm.ok_mid(str(f.get("mid") or "")):
+            c, o = PAT.get(f["box"], f["mid"])
+            if c != 200: return c, o
+            for x in o["files"]:
+                c, d, _ = PAT.file(f["box"], f["mid"], x["name"])
+                if c != 200: return c, f"{x['name']}: {d.decode('utf-8', 'replace')}"
+                m[5].append((x["name"], d))
+            if sum(len(d) for _, d in m[5]) > mailm.MAX_BYTES: return 400, f"attachments over {mailm.MAX_BYTES // 1_000_000} MB"
+        c, e = PAT.send(*m)
+        if c == 200: log(f"Mail: {label_of(ip)} put a message for {', '.join((m[0] + m[1])[:3])}{' …' if len(m[0] + m[1]) > 3 else ''} in the Outbox")
+    else: return 400, "bad request"
+    return (0, {}) if c == 200 else (c, e)
 # ---------------------------------------------------------------- fldigi (mode "DFL" to the panel; ft897_fldigi.py)
 # fldigi runs headless (Xvfb) with its own config folder: receive audio from the loopback card (the audio link, as Winlink's
 # modems), PTT through this bridge's CAT port (so the transmit locks apply), driven over XML-RPC. It only transmits text the
 # operator sends from the panel; it never retunes the radio (the CAT guard answers its frequency / mode / VFO commands itself).
 FL_FILE = os.path.join(HERE, "fldigi.json")
-FLDEF = {"mode": "OLIVIA-8/500", "f": 1500, "level": -6.0, "afc": True, "sql": True}
+FLDEF = {"mode": "OLIVIA-8/500", "f": 1500, "level": -6.0, "afc": True, "sql": True, "rsid": False, "rev": False}
 flset = dict(FLDEF)
 fl = {"procs": {}, "by": None, "who": "", "since": 0.0, "log": collections.deque(maxlen=60), "err": "", "err_at": 0.0, "stopping": False,
       "up": False, "rx": "", "n": 0, "trx": "RX", "tx_since": 0.0, "q": 0.0, "name": "", "tx_q": "", "gen": 0}
@@ -2507,7 +2643,7 @@ def fl_clean(j):
     if num(j.get("level")):
         v = float(max(-30.0, min(0.0, j["level"])))
         if v != flset["level"]: flset["level"] = v; ch.append("level")
-    for k in ("afc", "sql"):
+    for k in ("afc", "sql", "rsid", "rev"):
         if isinstance(j.get(k), bool) and j[k] != flset[k]: flset[k] = j[k]; ch.append(k)
     return ch
 def fl_save():
@@ -2520,7 +2656,21 @@ def fl_missing():
     if not shutil.which(a.fldigi): return "fldigi is not installed (sudo apt install --no-install-recommends fldigi xvfb)"
     if not shutil.which("xvfb-run"): return "Xvfb is not installed (sudo apt install --no-install-recommends xvfb)"
     if not FL_NULL and not os.path.exists("/proc/asound/Loopback"): return "the loopback sound card is not there (pi/winlink-install.sh adds it)"
+    if not os.path.exists(SHIM) and not shutil.which("cc"): return "a C compiler is needed once (sudo apt install build-essential)"
     return ""
+def fl_port_check():
+    """A few seconds after fldigi starts: its XML-RPC port (which can make it transmit) must be open to this Pi only.
+    fldigi 4.2 listens on every network whatever --xmlrpc-server-address says; localonly.so keeps it here, and this checks."""
+    for _ in range(15):
+        time.sleep(1)
+        if not fl_running(): return
+        L = tcp_listeners(FL_XML)
+        if L:
+            bad = [x for x in L if x not in ("127.0.0.1", "::1")]
+            if bad:
+                why = f"fldigi's control port {FL_XML} was open to the network ({', '.join(bad)}): stopped"
+                log("fldigi: " + why); fl_set(False, why); fl_err(why)
+            return
 def fl_running():
     with fl_lock: return bool(fl["procs"])
 def fl_mine():
@@ -2606,11 +2756,15 @@ def fl_on(ip=None, stop_voice=False):
         for p_ in (cfgd, home): os.makedirs(p_, exist_ok=True)
         rc = 'pcm.!default {\n type asym\n capture.pcm "null"\n playback.pcm "null"\n}\n' if FL_NULL else flm.asoundrc(LOOP_IN.replace("plughw:", "hw:"), LOOP_OUT.replace("plughw:", "hw:"))
         call = (wlset.get("call") or apset.get("call") or "").split("-")[0]
-        for fn, txt in ((os.path.join(home, ".asoundrc"), rc), (os.path.join(cfgd, "fldigi_def.xml"), flm.def_xml(a.cat_port, call)),
+        for fn, txt in ((os.path.join(home, ".asoundrc"), rc), (os.path.join(cfgd, "fldigi_def.xml"), flm.def_xml(a.cat_port, call, flset["rsid"])),
                         (os.path.join(cfgd, "fldigi.prefs"), flm.prefs(flset["mode"], flset["f"], flset["afc"], flset["sql"]))):
             with open(fn, "w") as f: f.write(txt)
     except OSError as e: return 1, f"fldigi's settings could not be written: {e}"
     env = dict(os.environ, HOME=home)
+    if not FL_FAKE:                                 # fldigi's XML-RPC port on this Pi only (see fl_port_check)
+        e = wl_shim()
+        if e: return 1, e
+        env["LD_PRELOAD"] = SHIM
     cmd = ([sys.executable, "-u", FL_FAKE, str(FL_XML), str(a.cat_port), str(a.audio_port)] if FL_FAKE else
            ["xvfb-run", "-a", a.fldigi, "--config-dir", cfgd, "--xmlrpc-server-address", "127.0.0.1", "--xmlrpc-server-port", str(FL_XML),
             "--arq-server-address", "127.0.0.1", "--arq-server-port", str(FL_ARQ)])
@@ -2621,6 +2775,7 @@ def fl_on(ip=None, stop_voice=False):
         e = e or fl_spawn("fldigi", cmd, env)
     if e: fl_set(False, e); fl_err(e); return 1, e
     with lock: st["fl"] = True; st["fl_at"] = time.time()
+    threading.Thread(target=fl_port_check, daemon=True).start()
     log(f"fldigi mode on ({FL_LABEL.get(flset['mode'], flset['mode'])}, {flset['f']} Hz)" + (f" by {label_of(ip)}" if ip else ""))
     return 0, ""
 def fl_set(on, why=""):
@@ -2649,7 +2804,8 @@ def fl_restart_audio():
     if e: fl_err(e)
 def fl_apply():
     """The running fldigi follows the settings."""
-    for fn, v in (("modem.set_by_name", flset["mode"]), ("modem.set_carrier", flset["f"]), ("main.set_afc", flset["afc"]), ("main.set_squelch", flset["sql"])):
+    for fn, v in (("modem.set_by_name", flset["mode"]), ("modem.set_carrier", flset["f"]), ("main.set_afc", flset["afc"]), ("main.set_squelch", flset["sql"]),
+                  ("main.set_rsid", flset["rsid"]), ("main.set_reverse", flset["rev"])):
         r = fl_try(fn, v)
         if isinstance(r, Exception): fl["log"].append(f"{time.strftime('%H:%M:%S')} bridge: {fn} failed: {r}"); return False
     return True
@@ -2673,7 +2829,11 @@ def fl_loop():
                 fl["rx"] = (fl["rx"] + t)[-6000:]
             fl["q"] = round(float(fl_rpc("modem.get_quality")), 1); fl["name"] = fl_rpc("modem.get_name")
             c = int(fl_rpc("modem.get_carrier"))
-            if flset["afc"] and 200 <= c <= 2800: flset["f"] = c                    # (the display follows AFC; saved with the next change)
+            if flset["rsid"] and fl["name"] != flset["mode"] and fl["name"] in flm.NAMES and not fl_mine():   # RxID found a station:
+                flset["mode"] = fl["name"]                                             # fldigi switched to it; follow, don't undo
+                if 200 <= c <= 2800: flset["f"] = c
+                fl_save(); log(f"fldigi: RxID found {FL_LABEL.get(fl['name'], fl['name'])} at {c} Hz")
+            elif flset["afc"] and 200 <= c <= 2800: flset["f"] = c                  # (the display follows AFC; saved with the next change)
         except (OSError, xmlrpc.client.Error, ValueError, TypeError) as e:
             fl["log"].append(f"{time.strftime('%H:%M:%S')} bridge: fldigi not answering: {str(e)[:120]}"); continue
         now = time.time()
@@ -2696,7 +2856,7 @@ def fl_op(ip, j, admin=False):
         if fl_mine() and any(k in j for k in ("mode", "f", "level")): return 1, "not while transmitting"
         ch = fl_clean(j)
         if ch: fl_save()
-        if st["fl"] and fl["up"] and any(k in ch for k in ("mode", "f", "afc", "sql")): fl_apply()
+        if st["fl"] and fl["up"] and any(k in ch for k in ("mode", "f", "afc", "sql", "rsid", "rev")): fl_apply()
         if "level" in ch and st["fl"]: fl_restart_audio()
         return 0, ""
     if op == "tune":                                   # a click on the waterfall
@@ -3589,6 +3749,7 @@ class Rig:
                         k, sep, v = ln.partition(": ")
                         vals[k if sep else "value"] = v if sep else k
                     if tracked and code == 0: rpt_track(line)
+                    if code == 0 and line[:2] == "F " and line[2:].split(".")[0].isdigit(): st["tuned"] = int(line[2:].split(".")[0])
                     return code, vals
                 except (OSError, ValueError, IndexError):
                     try: self.s.close()
@@ -3702,7 +3863,7 @@ def poller():
         elif not quiet or silent or st["audio"] is None or n % 20 == 0:
             c, v = rig.cmd("f")
             if c == 0:
-                r["freq"] = int(float(v.get("Frequency", 0))); r["freq_at"] = t0
+                r["freq"] = int(float(v.get("Frequency", 0))); r["freq_at"] = t0; st["tuned"] = r["freq"] or st["tuned"]
                 if st["keyed"] and not st["rig"].get("split") and tx_reason(tx_freq(vhz(r["freq"]), st["rig"].get("mode"))): st["tx_hz"] = tx_freq(vhz(r["freq"]), st["rig"].get("mode"))     # dial turned: the watchdog un-keys
             c, v = rig.cmd("m")
             if c == 0:
@@ -4180,6 +4341,15 @@ class Web(BaseHTTPRequestHandler):
             try:
                 with open(os.path.join(os.path.dirname(PANEL), "varac.html"), "rb") as f: return self.reply(200, f.read(), "text/html; charset=utf-8")
             except OSError: return self.reply(404, b"varac.html missing", "text/plain")
+        if self.path == "/api/mail": return self.reply(200, {**mail_state(), "need_pw": mail_need_pw(acc.role(self.token(), ip_of(self.client_address)))})
+        if self.path.startswith("/api/mail/"):
+            if mail_need_pw(acc.role(self.token(), ip_of(self.client_address))): return self.reply(401, {"error": "sign in to use Mail"})
+            c, r = mail_get(self.path)
+            if isinstance(r, tuple):                   # an attachment: always downloaded, never shown as a page of this site
+                d, ct, name = r
+                self.extra = [("Content-Disposition", "attachment; filename*=UTF-8''" + urllib.parse.quote(name, safe="")), ("Content-Security-Policy", "sandbox")]
+                return self.reply(200, d, ct)
+            return self.reply(c, r)
         if self.path == "/api/varac": return self.reply(200, VARAC.read())   # read-only: VarAC is operated in its own window
         if self.path.startswith("/static/"):                  # the map library and APRS icons, kept on the Pi (works with no internet)
             base = os.path.realpath(os.path.join(os.path.dirname(PANEL), "static"))
@@ -4278,6 +4448,10 @@ class Web(BaseHTTPRequestHandler):
                 b = str(j.get("band"))[:12]
                 if acc.untrip(b): log(f"high-SWR lock on {b} reset by {label_of(ip)}")
                 return self.reply(200, {"ok": True})
+            if self.path == "/api/mail":                    # Mail needs the panel sign-in (if any password is set), not control of the radio
+                if mail_need_pw(role): return self.reply(401, {"error": "sign in to use Mail"})
+                c, r = mail_op(ip, j)
+                return self.reply(200, {"ok": True, **r}) if c == 0 else self.reply(c, {"error": r})
             if not allowed(ip):
                 if self.path == "/api/ptt" and not j.get("on"): return self.reply(200, {"ok": True})
                 return self.reply(403, {"error": why_not()})
@@ -4367,7 +4541,7 @@ def web_server():
     srv.serve_forever()
 
 def on_stop(signum, frame):
-    for f in (wl_stop, ap_stop, pk_stop, lambda why: fl_set(False, why)):
+    for f in (wl_stop, mail_stop, ap_stop, pk_stop, lambda why: fl_set(False, why)):
         try: f("the bridge stops")
         except Exception: pass
     try: ap_save_stns(); adv_save()

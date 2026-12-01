@@ -4,6 +4,8 @@
  * transmit. For Winlink over packet the bridge starts Dire Wolf with this library preloaded (LD_PRELOAD): every bind() to
  * "any address" becomes a bind to 127.0.0.1 or ::1, so only programs on the Pi (Pat) can use it. Other binds are untouched.
  * The bridge also checks /proc/net/tcp afterwards and stops Dire Wolf if the port is open to the network anyway.
+ * fldigi 4.2 does the same with its XML-RPC port (which can make it transmit), whatever --xmlrpc-server-address says,
+ * so the bridge starts fldigi with this library too (and checks its port the same way).
  *
  * Built by the bridge the first time it is needed:  cc -shared -fPIC -O2 -o localonly.so localonly.c -ldl
  */

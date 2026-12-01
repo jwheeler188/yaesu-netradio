@@ -62,7 +62,7 @@ impl Usage {
 pub fn meta(k: &str, usage: &Usage) -> bool {
     match k {
         "--help" | "-h" => print!("{}", usage.help()),
-        "--version" | "-V" => println!("{} {}", usage.name, env!("CARGO_PKG_VERSION")),
+        "--version" | "-V" => println!("{} {}", usage.name, crate::version!()),
         _ => return false,
     }
     true

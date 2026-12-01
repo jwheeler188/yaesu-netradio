@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.4a (yaesu-netradio, W5PL, 2026-11-30)
+
+0.1.4 with two fixes for FM after a retune. Cargo only takes x.y.z, so `Cargo.toml` still says 0.1.4; `--version`, the
+log and the web page say 0.1.4a. Patch for 0.1.4: `third_party/xara-0.1.4a-fm-retune.patch`.
+
+- bugfix: FM busy detection relearns the receiver's hiss after the radio is retuned. 0.1.4 learns the hiss in its first
+  second; when Pat tuned the radio to the gateway after xara had started (on another band or frequency), the new hiss
+  no longer matched, the channel read busy, and while busy the learned hiss follows only very slowly, so Pat waited for
+  a clear channel for a minute or more. With rigctld PTT, xara now reads the frequency about once a second while not
+  keyed (`f`), and on FM relearns the hiss when it changes. Other PTT methods and HF are unchanged. Tests:
+  `fm_retune_relearns_the_hiss`, `rigctld_frequency_poll_counts_retunes`.
+- bugfix: after a retune, the FM busy detector waits about 2 s for the radio to settle before it learns the hiss
+  again. A band change (17 m to 2 m) mutes the FT-897D's audio for a moment; learnt as the hiss, that mute made the
+  real hiss read as a station, and Pat waited for a clear channel for about a minute. The hiss test reports nothing
+  while the radio settles (VARA's own signature is still seen). Test: `fm_retune_waits_for_the_radio_to_settle`.
+
 ## 0.1.4 (yaesu-netradio, W5PL, 2026-11-27)
 
 Not from xara's author: x0rro's repository was discontinued and emptied on 2026-11-08. Kept with yaesu-netradio

@@ -4,11 +4,11 @@ Answers the XML-RPC calls the bridge makes, keys the radio through the bridge's 
 for "PTT on mic", T 2, and tries to set the frequency and VFO first, which the bridge must answer itself), and when given the
 audio port it is also the audio link (as ft897-winlink-audio.py is for the real one), playing a 1500 Hz tone while it sends.
 What it "sends" comes back as received text, so the decode path is exercised too. fake.calls lists every call made."""
-import json, math, socket, struct, sys, threading, time
+import json, math, os, socket, struct, sys, threading, time
 from xmlrpc.server import SimpleXMLRPCServer, SimpleXMLRPCRequestHandler
 
 XML, CATP = int(sys.argv[1]), int(sys.argv[2]); AUD = int(sys.argv[3]) if len(sys.argv) > 3 else 0
-S = {"mode": "BPSK31", "carrier": 1500, "afc": True, "sql": False, "trx": "RX", "tx": "", "rx": "", "sent": "", "calls": [], "cat": [], "ptt": False}
+S = {"mode": "BPSK31", "carrier": 1500, "afc": True, "sql": False, "rsid": False, "rev": False, "trx": "RX", "tx": "", "rx": "", "sent": "", "calls": [], "cat": [], "ptt": False}
 L = threading.Lock(); cps = 40.0                          # characters a second while "sending"
 
 
@@ -95,13 +95,19 @@ def abort():
     cat("T 0"); return 0
 
 
-srv = SimpleXMLRPCServer(("127.0.0.1", XML), requestHandler=Q, logRequests=False, allow_none=True)
+srv = SimpleXMLRPCServer(("0.0.0.0" if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "flany")) else "127.0.0.1", XML),   # flany: as fldigi 4.2 does (the check must stop it)
+                          requestHandler=Q, logRequests=False, allow_none=True)
 for n, fn in {"fldigi.version": lambda: "4.2.03 (fake)", "modem.get_name": lambda: S["mode"], "modem.get_carrier": lambda: S["carrier"],
               "modem.get_quality": lambda: 42.0, "main.get_trx_state": lambda: S["trx"], "text.get_rx_length": lambda: len(S["rx"]),
               "text.get_rx": lambda a, n: S["rx"][a:a + n].encode(), "text.clear_rx": lambda: S.update(rx="") or 0,
               "text.clear_tx": lambda: S.update(tx="") or 0, "main.set_afc": lambda v: S.update(afc=v) or v,
-              "main.set_squelch": lambda v: S.update(sql=v) or v, "main.tx": tx, "main.rx": lambda: S.update(trx="RX") or 0,
-              "main.abort": abort, "tx.get_data": lambda: (S["sent"].encode(), S.update(sent=""))[0], "fake.calls": lambda: S["calls"], "fake.cat": lambda: S["cat"], "fake.state": lambda: {k: S[k] for k in ("mode", "carrier", "afc", "sql", "trx", "tx", "ptt")},
+              "main.set_squelch": lambda v: S.update(sql=v) or v,
+              "main.set_rsid": lambda v: S.update(rsid=bool(v)) or not bool(v),
+              "main.get_rsid": lambda: int(S["rsid"]), "main.set_reverse": lambda v: S.update(rev=bool(v)) or not bool(v),
+              "main.get_reverse": lambda: int(S["rev"]),
+              "fake.rsid_found": lambda m, c: S.update(mode=m, carrier=int(c)) or 0,
+              "main.tx": tx, "main.rx": lambda: S.update(trx="RX") or 0,
+              "main.abort": abort, "tx.get_data": lambda: (S["sent"].encode(), S.update(sent=""))[0], "fake.calls": lambda: S["calls"], "fake.cat": lambda: S["cat"], "fake.state": lambda: {k: S[k] for k in ("mode", "carrier", "afc", "sql", "rsid", "rev", "trx", "tx", "ptt")},
               "fake.hold": lambda on: globals().__setitem__("cps", 1.0 if on else 40.0) or 0}.items():
     call(n, fn)
 def set_mode(m):

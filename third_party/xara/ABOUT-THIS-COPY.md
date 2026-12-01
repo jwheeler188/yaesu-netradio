@@ -2,8 +2,8 @@
 
 xara is a VARA-compatible HF/FM modem by **x0rro**, released under the MIT licence (see `LICENSE`). Its original
 repository, github.com/x0rro/xara, was discontinued and emptied by its author on 2026-11-08. This is a copy
-of release **v0.1.3** (commit 09a9201381b00499ada9d9c816bd05bb8f175705) with two changes, released here as
-**0.1.4** (see `CHANGELOG.md`), kept here so yaesu-netradio's Winlink on the Pi
+of release **v0.1.3** (commit 09a9201381b00499ada9d9c816bd05bb8f175705) with three changes, released here as
+**0.1.4a** (see `CHANGELOG.md`), kept here so yaesu-netradio's Winlink on the Pi
 can be built. Thanks to x0rro for writing it.
 
 Differences from that release:
@@ -23,6 +23,16 @@ Differences from that release:
   by default) is now among the default features and switches the higher speed levels on at start; the new
   `--unregistered` flag keeps a run to the lower ones. The same idea as github.com/anelson/xara (2026-11-20). See
   `CHANGELOG.md`, `README.md` (registered mode) and the yaesu-netradio manual. Not part of the FM busy patch.
+
+- **Change 3, by yaesu-netradio (2026-11-30), version 0.1.4a: the FM busy detector relearns the hiss after a retune**
+  (`crates/xara-phy/src/busy.rs` `relearn` and `SETTLE_BLOCKS`, `crates/xara/src/ptt.rs` frequency read,
+  `crates/xara/src/station/fm.rs`; tests `fm_retune_relearns_the_hiss`, `fm_retune_waits_for_the_radio_to_settle` and
+  `rigctld_frequency_poll_counts_retunes`). Change 1 learns the hiss in xara's first second; when Pat then tuned the
+  radio to the gateway, the new frequency's hiss didn't match and the channel read busy for a minute or more. With
+  rigctld PTT, xara now reads the frequency (`f`) about once a second while not keyed and, on a change, waits about 2 s
+  for the radio to settle (a band change mutes its audio for a moment) and then relearns the hiss. Cargo only takes
+  x.y.z, so `Cargo.toml` says 0.1.4; `--version` says 0.1.4a (`crates/xara/src/lib.rs`). As a patch for 0.1.4:
+  `third_party/xara-0.1.4a-fm-retune.patch`.
 
 `pi/winlink-install.sh` builds it (`cargo build --release --offline -p xara --no-default-features --features alsa`).
 Problems with this copy belong to yaesu-netradio, not to xara's author.

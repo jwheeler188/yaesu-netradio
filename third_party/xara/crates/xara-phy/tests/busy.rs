@@ -216,3 +216,48 @@ fn fm_tilted_hiss_is_not_busy_but_vara_fm_in_it_is() {
         assert!(edges[0].0 < 48000 / 2, "{bw:?}: busy only after {} samples", edges[0].0);
     }
 }
+
+// The radio retuned (Pat's QSY after xara started): the hiss learned on the old frequency (here flat, as an HF band in FM
+// sounds) no longer matches. Without relearning, the channel reads busy long after the retune; relearn() clears it within
+// about a second and a half (the learning second plus the hang), and a station is still seen after that.
+#[test]
+fn fm_retune_relearns_the_hiss() {
+    let mut n = Rng::new(5);
+    let before = noise(&mut n, 48000 * 5, db(-25.0));
+    let after = tilted_hiss(&mut n, 48000 * 20);
+    let busy_at = |b: &mut Busy, x: &[f64]| -> Vec<bool> {
+        x.chunks(48000).map(|c| { run(b, c); b.is_on() }).collect()
+    };
+    let mut stale = Busy::fm();
+    run(&mut stale, &before);
+    assert!(!stale.is_on(), "old frequency: not busy");
+    let s = busy_at(&mut stale, &after);
+    assert!(s[..10].iter().all(|&on| on), "without relearning, busy for the first 10 s after the retune: {s:?}");
+    let mut b = Busy::fm();
+    run(&mut b, &before);
+    b.relearn();
+    let s = busy_at(&mut b, &after);
+    assert!(s[2..].iter().all(|&on| !on), "relearned: clear from 2 s on: {s:?}");
+    let x: Vec<f64> = tilted_hiss(&mut n, 48000).iter().zip(tone(48000, 1500.0, db(-20.0))).map(|(h, t)| h * db(-10.0) + t).collect();
+    assert!(run(&mut b, &x).first().is_some_and(|e| e.1), "a station after the relearn: busy");
+}
+
+// A band change (17 MHz to 2 m, Pat's QSY on 2026-11-30): the radio mutes its audio for a moment while it switches, and
+// xara sees the new frequency within a second. Learning the hiss right away learnt the mute as "hiss", the real hiss then
+// read as a station, and the floor (followed 20 times more slowly while busy) took about a minute to catch up. relearn()
+// now lets the radio settle (SETTLE_BLOCKS, about 2 s) before it learns.
+#[test]
+fn fm_retune_waits_for_the_radio_to_settle() {
+    let mut n = Rng::new(6);
+    let before = noise(&mut n, 48000 * 5, db(-25.0));
+    let mute = noise(&mut n, 48000 / 2, db(-70.0));
+    let after = tilted_hiss(&mut n, 48000 * 20);
+    let mut b = Busy::fm();
+    run(&mut b, &before);
+    b.relearn();
+    run(&mut b, &mute);
+    let s: Vec<bool> = after.chunks(48000).map(|c| { run(&mut b, c); b.is_on() }).collect();
+    assert!(s[3..].iter().all(|&on| !on), "after the mute: clear from 3 s on: {s:?}");
+    let x: Vec<f64> = tilted_hiss(&mut n, 48000).iter().zip(tone(48000, 1500.0, db(-20.0))).map(|(h, t)| h * db(-10.0) + t).collect();
+    assert!(run(&mut b, &x).first().is_some_and(|e| e.1), "a station after the relearn: busy");
+}

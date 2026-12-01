@@ -193,7 +193,7 @@ struct Ui {
 fn serve(a: &Args, source: &str, epoch: Option<f64>, stop: &Arc<AtomicBool>) -> io::Result<Option<Ui>> {
     let Some(port) = a.ui.port else { return Ok(None) };
     let (publisher, sub) = bus::channel(EVENT_QUEUE);
-    let info = Info { version: env!("CARGO_PKG_VERSION"), mode: "hf", span_hz: xara::HF_SPAN_HZ };
+    let info = Info { version: xara::version!(), mode: "hf", span_hz: xara::HF_SPAN_HZ };
     let addr = a.ui.addr();
     let ui = UiServer::bind_readonly(addr, port, sub, info, MONITOR, a.ui.hosts.clone())
         .map_err(|e| io::Error::other(format!("--ui-port {port}: {e}")))?;
@@ -221,7 +221,7 @@ fn start(a: &Args, source: &str, epoch: Option<f64>) -> std::io::Result<()> {
         return Ok(());
     }
     let mut o = xara_ui::json::Obj::typed("start")
-        .str("version", env!("CARGO_PKG_VERSION"))
+        .str("version", xara::version!())
         .str("source", source)
         .int("bw", u64::from(a.bw.hz()))
         .bool("blind", a.mon.blind)
@@ -261,7 +261,7 @@ fn run(a: Args, stop: &Arc<AtomicBool>) -> std::io::Result<()> {
         true,
         format_args!(
             "xara-monitor {}: {} Hz, {} configured calls, {} names, blind {}",
-            env!("CARGO_PKG_VERSION"),
+            xara::version!(),
             a.bw.hz(),
             a.mon.calls.len(),
             a.mon.names.len(),

@@ -128,6 +128,7 @@ pub struct Busy {
     /// the band: a station quietens the hiss and puts its own shape in its place. (yaesu-netradio change, 2026-11-27.)
     floor: Option<[f64; 128]>,
     floor_n: u32,
+    settle: u32,
     recent: VecDeque<[f64; 128]>,
     pub fm_dist: f64,
 }
@@ -140,6 +141,10 @@ pub const FLOOR_STEP_DB: f64 = 10.0;
 /// E[10 log10 X] for X exponential with mean 1 (a noise bin's power): -2.51 dB.
 pub const EXP_LOG_BIAS_DB: f64 = 2.507;
 pub const FLOOR_LEARN: u32 = 23;
+/// FM, after a retune: blocks (about 2 s) the radio gets to settle before the hiss is learned again. A band change mutes
+/// the FT-897D's audio for a moment (and can click); learnt as hiss, that held BUSY on for a minute. Nothing is learnt or
+/// reported busy by the hiss test meanwhile (VARA's own signature is still seen). (yaesu-netradio change, 2026-11-30.)
+pub const SETTLE_BLOCKS: u32 = 46;
 /// FM: blocks averaged (about 0.34 s) and the mean distance from the hiss, in dB, that means a station is there. Measured
 /// on an FT-897D with the squelch open: hiss alone 1.2 dB typical, 1.6 dB at most; xara's VARA FM 2.6-5 dB, even 15 dB
 /// under the hiss.
@@ -170,6 +175,7 @@ impl Busy {
             hits: [0; 2],
             floor: None,
             floor_n: 0,
+            settle: 0,
             recent: VecDeque::with_capacity(16),
             fm_dist: 0.0,
         }
@@ -177,6 +183,19 @@ impl Busy {
 
     pub fn is_on(&self) -> bool {
         self.on
+    }
+
+    /// FM: forget the learned hiss and learn it again (FLOOR_LEARN blocks), after the radio is retuned. Each frequency, band
+    /// and squelch setting has its own hiss; measured against another one's, the channel reads busy, and while busy the floor
+    /// follows only very slowly, so Pat could wait for a clear channel for a minute or more. Learning starts after the radio
+    /// has settled (SETTLE_BLOCKS). HF: nothing to forget.
+    pub fn relearn(&mut self) {
+        if let Some(fl) = self.floor.as_mut() {
+            *fl = [f64::NAN; 128];
+            self.floor_n = 0;
+            self.settle = SETTLE_BLOCKS;
+            self.recent.clear();
+        }
     }
 
     pub fn set_bw(&mut self, bw: Bandwidth) {
@@ -243,6 +262,10 @@ impl Busy {
         let peak_db = 20.0 * self.peak.max(1e-12).log10();
         self.vu = peak_db.max(self.vu - 1.0);
         self.peak = 0.0;
+        if self.settle > 0 {
+            self.settle -= 1;
+            return false;
+        }
         if self.vu <= VU_GATE_DBFS {
             return false;
         }

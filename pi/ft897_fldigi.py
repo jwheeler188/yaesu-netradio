@@ -28,14 +28,15 @@ def asoundrc(capture, playback):
             f' playback.pcm {{ type plug\n  slave.pcm "{playback}" }}\n}}\n')
 
 
-def def_xml(cat_port, call=""):
+def def_xml(cat_port, call="", rsid=False):
     """fldigi_def.xml: PortAudio "default" at 48 kHz, PTT through Hamlib NET rigctl on the bridge's CAT port (plain PTT, which
-    the bridge turns into "T 1"), no RSID / TXID, no spotting to PSK Reporter, never asks anything on exit."""
+    the bridge turns into "T 1"), no TXID, RxID as the panel says (searching the whole passband, switching to what it finds,
+    staying on), no spotting to PSK Reporter, never asks anything on exit."""
     k = {"AUDIOIO": 1, "PORTINDEVICE": "default", "PORTININDEX": -1, "PORTOUTDEVICE": "default", "PORTOUTINDEX": -1,
          "SAMPLERATE": 48000, "INSAMPLERATE": 48000, "OUTSAMPLERATE": 48000,
          "CHKUSEHAMLIBIS": 1, "HAMRIGMODEL": 2, "HAMRIGDEVICE": f"127.0.0.1:{cat_port}", "HAMLIBCMDPTT": 1, "HAMLIBPTTONDATA": 0,
          "HAMRIGPOLLRATE": 2000, "CHKUSERIGCATIS": 0, "CHKUSEXMLRPCIS": 0, "RTSPTT": 0, "DTRPTT": 0, "TTYPTT": 0,
-         "TRANSMITRSID": 0, "RECEIVERSID": 0, "PSKREPAUTO": 0, "PSKREP_AUTOSTART": 0, "CONFIRMEXIT": 0, "SAVECONFIG": 0,
+         "TRANSMITRSID": 0, "RECEIVERSID": int(bool(rsid)), "RSIDWIDESEARCH": 1, "RSIDNOTIFYONLY": 0, "RSIDAUTODISABLE": 0, "RSIDMARK": 1, "PSKREPAUTO": 0, "PSKREP_AUTOSTART": 0, "CONFIRMEXIT": 0, "SAVECONFIG": 0,
          "TXATTEN": 0, "TXLEVEL_BY_MODE": 0, "PTTOFFDELAY": 250, "MYCALL": call}
     return "<?xml version=\"1.0\"?>\n<FLDIGI_DEFS>\n" + "".join(f"<{n}>{html.escape(str(v))}</{n}>\n" for n, v in k.items()) + "</FLDIGI_DEFS>\n"
 

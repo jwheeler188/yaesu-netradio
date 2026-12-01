@@ -1,3 +1,12 @@
+/// This copy's version, shown by `--version`, in logs and in the web page. Cargo only takes x.y.z, so `Cargo.toml`
+/// says 0.1.4; this is 0.1.4 with the FM retune fixes (see `CHANGELOG.md`).
+#[macro_export]
+macro_rules! version {
+    () => {
+        "0.1.4a"
+    };
+}
+
 #[macro_use]
 pub mod log;
 pub mod audio;

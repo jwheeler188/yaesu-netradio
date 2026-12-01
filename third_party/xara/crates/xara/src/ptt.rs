@@ -21,7 +21,19 @@ pub trait Ptt: Send {
         self.set(false)
     }
     fn describe(&self) -> String;
+    /// The radio's frequency in Hz, when this PTT link can read it (rigctld). Asked about once a second while not keyed.
+    fn poll_freq(&mut self) -> Option<u64> {
+        None
+    }
 }
+
+/// How often the radio has been seen retuned (rigctld PTT only), and the frequency last read. FM's busy detector relearns
+/// the receiver's hiss when this changes. (yaesu-netradio change, 2026-11-30.)
+static RETUNES: AtomicU64 = AtomicU64::new(0);
+pub fn retunes() -> u64 {
+    RETUNES.load(Ordering::SeqCst)
+}
+pub const FREQ_POLL: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum PttSpec {
@@ -255,6 +267,11 @@ impl Ptt for Rigctld {
     fn describe(&self) -> String {
         format!("rigctld at {}", self.addr)
     }
+
+    fn poll_freq(&mut self) -> Option<u64> {
+        let l = self.exchange(b"f\n").inspect_err(|_| self.link = None).ok()?;
+        l.trim().split('.').next()?.parse().ok() // an error answer ("RPRT -n") is one whole line: nothing left unread
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -429,10 +446,11 @@ impl PttCtl {
             let (mut want, mut tripped, mut stalled) = (false, false, false);
             let (mut off_at, mut on_since, mut last) = (None::<Instant>, Instant::now(), Instant::now());
             let mut fault = None;
+            let (mut freq, mut polled) = (None::<u64>, Instant::now());
             loop {
                 let msg = match k.keyed {
                     true => rx.recv_timeout(Duration::from_millis(2)),
-                    false => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                    false => rx.recv_timeout(FREQ_POLL),
                 };
                 match msg {
                     Ok(w) => {
@@ -475,6 +493,16 @@ impl PttCtl {
                 }
                 if change {
                     log(if k.keyed { Event::On } else { Event::Off });
+                }
+                if !k.keyed && !want && now - polled >= FREQ_POLL {
+                    polled = now;
+                    if let Some(hz) = k.dev.poll_freq() {
+                        if freq.is_some_and(|f| f != hz) {
+                            RETUNES.fetch_add(1, Ordering::SeqCst);
+                            say!("radio retuned to {:.4} MHz: the busy detector learns the hiss again", hz as f64 / 1e6);
+                        }
+                        freq = Some(hz);
+                    }
                 }
             }
             drop(rx);

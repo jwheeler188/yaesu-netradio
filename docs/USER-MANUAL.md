@@ -495,8 +495,17 @@ lower speeds, add `--unregistered` to xara's start-up options, or build without 
    on a transport that is turned off is refused.
 3. **■ Stop** when you are done (or **⏹ Stop all**).
 
+**Waiting for a clear channel.** Before calling, Pat waits until the modem hears the channel clear. On VARA FM, xara
+tells a station from the radio's own hiss (squelch open) by learning that hiss: in its first second, and again after every retune, such as Pat's tuning to the gateway. After a
+retune it first gives the radio about 2 seconds to settle (a band change mutes the radio for a moment), then learns for
+a second, so allow about 4 seconds. It learns the frequency the bridge last set, so a turn of the radio's own dial isn't
+noticed. If Pat waits a long time with nothing on the frequency, cancel and Connect again.
+
+The tab shows the last lines of the Winlink log. The whole log (Pat, xara and the bridge, with dates) is kept on the Pi
+in `~/.local/state/xara/winlink.log`; past 2 MB the old one is kept as `winlink.log.1`.
+
 The modem keys the radio through the bridge's CAT port, so every lock, the transmit time limit and the high-SWR shutdown
-apply. If another computer takes control, Winlink stops. The tab shows the last lines of xara's and Pat's logs. Pat's
+apply. If another computer takes control, Winlink stops. Pat's
 page has no password of its own: anyone who can open the panel can open it while Winlink runs.
 
 ### 5.15 APRS
@@ -636,6 +645,11 @@ fldigi's settings are not touched).
   The width is shown in the list and as two pink lines on the waterfall.
 - **Tuning:** click the signal on the waterfall: its centre goes to **Audio** (on the air you are at the dial plus that, as
   the line under the frequency says). **AFC** follows a station that is a little off; **Squelch** is fldigi's own.
+  **Rev** swaps the high and low tones (some RTTY, or a station on the other sideband).
+- **RxID:** many digital stations start each over with a short mode ID (RSID), and some also paint their call or mode as
+  text on the waterfall (a "video ID"). With **RxID** on, fldigi listens for the mode ID across the whole passband; when it
+  hears one it switches to that mode and tunes to it, and the panel follows (the bridge's log notes what it found).
+  Receive only: the panel never sends an ID (TXID stays off).
 - **Sending:** type in Send. **Enter** sends the line and keeps transmitting (fldigi sends its idle) so you can keep typing;
   **Ctrl+Enter** sends and goes back to receive; **Receive** goes back after what is queued; **Stop** or **Esc** ends at once.
   The buttons (CQ, Answer, …) are the same as for PSK/RTTY, with the same `{CALL}`, `{THEIR}`, `\n` and `<RX>`. After 30 s
@@ -646,7 +660,9 @@ fldigi's settings are not touched).
   do), so it needs the audio link: a voice client is asked to stop first. fldigi keys the radio through the bridge's CAT port,
   so every transmit lock applies; its own frequency, mode and VFO commands are answered by the bridge and never reach the radio.
   If the bridge refuses its PTT (a safety lock, or someone else is transmitting), fldigi's transmission is stopped and the
-  reason shown. RSID, TXID and PSK Reporter spotting are off.
+  reason shown. TXID and PSK Reporter spotting are off. fldigi's control port (XML-RPC, which can make it transmit) is kept
+  on the Pi: fldigi 4.2 opens it to the whole network whatever it is told, so the bridge starts it with `localonly.so` (as
+  for Dire Wolf; a C compiler is needed once to build it) and stops fldigi if the port is open to the network anyway.
 - **Leaving:** another mode, a favorite, an app changing the radio's mode, APRS, Winlink or another computer taking control
   stops fldigi. The administrator can lock **fldigi** under Modes.
 
@@ -678,6 +694,31 @@ sending messages on a packet BBS, or using a node. It needs Dire Wolf and the lo
   connected). Your call is not offered to others, so nobody can connect to you. A connect that is never answered is retried
   6 times; a connection with nothing typed for 30 minutes is closed. Every transmit lock applies; Dire Wolf keys through the
   bridge's CAT port and its AGW port is open to the Pi only.
+
+### 5.20 Mail (read and write Winlink mail)
+
+The **Mail** tab reads and writes your Winlink mail on the Pi without opening Pat's page. Pat still keeps the mailbox and
+does the sending and receiving: the tab talks to Pat for you. Reading and writing never use the radio.
+
+- **Folders:** Inbox, Outbox, Sent and Archive. Unread messages are in bold, and the tab shows how many there are
+  (**Mail (2)**). Opening a message marks it read; **Mark unread** undoes that.
+- **A message:** who it is from and to, the date, the text and its attachments. Click an attachment to download it.
+  Winlink forms (`.xml`) also have **View form**, which shows the form as Pat draws it, in a locked frame where nothing in
+  it can run.
+- **Reply**, **Reply all** (leaves out your own call), **Forward** (the attachments go too), **Archive** (or **To the
+  Inbox** from the Archive) and **Delete**. Pat has no deleted-items folder, so Delete asks first and can't be undone.
+- **✉ New message:** To and Cc take call signs (`N0AAA`, `N0AAA-10`) and e-mail addresses, separated by commas. You can
+  attach up to 10 files, 4 MB in all (Winlink is slow: keep them small). **Peer-to-peer only** keeps the message off the
+  gateways. **Put in the Outbox** files the message; it goes at the next Winlink connect (start Winlink under the radio
+  display, then Connect in Pat with **✉ Mailbox**).
+
+**Which Pat.** While Winlink runs, the tab uses Winlink's Pat. Otherwise, opening the tab starts Pat by itself on the Pi
+for Mail only: with no radio, no modems and no listening, so it can't transmit. It stops after 15 minutes without use,
+and as soon as Winlink starts (Winlink's Pat takes over, with the same mailbox). Your call sign comes from the Winlink tab.
+
+**Sign-in.** When the panel has a password (operator or administrator), Mail asks for it: anyone who can open the panel
+could otherwise read your mail. Mail doesn't need control of the radio, so you can read mail while someone else operates.
+Without any password set, Mail is open to anyone who can open the panel.
 
 ## 6. Audio settings reference
 

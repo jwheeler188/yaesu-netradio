@@ -590,7 +590,7 @@ fn help_and_version_exit_cleanly() {
         assert!(out.starts_with(&format!("usage: {name} ")));
         let (c, out, _) = run(bin, &["--version"]);
         assert_eq!(c, 0);
-        assert_eq!(out.trim(), format!("{name} {}", env!("CARGO_PKG_VERSION")));
+        assert_eq!(out.trim(), format!("{name} {}", xara::version!()));
     }
 }
 
@@ -733,4 +733,50 @@ fn is_hidraw_accepts_only_hidraw_char_devices() {
     {
         assert!(xara::ptt::is_hidraw(h.path().to_str().unwrap()));
     }
+}
+
+// rigctld PTT also reads the frequency about once a second while unkeyed, and counts retunes (FM's busy detector relearns
+// the hiss on each). A failed read or an error answer counts nothing and keeps PTT working.
+#[test]
+fn rigctld_frequency_poll_counts_retunes() {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap().to_string();
+    let freq = Arc::new(Mutex::new("17144500".to_string()));
+    let (f2, log) = (freq.clone(), Arc::new(Mutex::new(Vec::<String>::new())));
+    let log2 = log.clone();
+    thread::spawn(move || {
+        let (s, _) = l.accept().unwrap();
+        let mut w = s.try_clone().unwrap();
+        for line in BufReader::new(s).lines() {
+            let line = line.unwrap();
+            log2.lock().unwrap().push(line.clone());
+            let r = if line == "f" { f2.lock().unwrap().clone() } else { "RPRT 0".into() };
+            if w.write_all(format!("{r}\n").as_bytes()).is_err() {
+                break;
+            }
+        }
+    });
+    let mut r = Rigctld::open(&addr).unwrap();
+    assert_eq!(r.poll_freq(), Some(17144500));
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut c = PttCtl::spawn_with(Box::new(r), PttTiming::default(), stop.clone(), |_| {});
+    let n0 = xara::ptt::retunes();
+    thread::sleep(Duration::from_millis(2300));
+    assert_eq!(xara::ptt::retunes(), n0, "same frequency: no retune");
+    *freq.lock().unwrap() = "145090000".into();
+    thread::sleep(Duration::from_millis(1500));
+    assert_eq!(xara::ptt::retunes(), n0 + 1, "retuned once");
+    *freq.lock().unwrap() = "RPRT -9".into();
+    thread::sleep(Duration::from_millis(1500));
+    assert_eq!(xara::ptt::retunes(), n0 + 1, "an error answer is no retune");
+    *freq.lock().unwrap() = "145090000".into();
+    c.set(true).unwrap();
+    thread::sleep(Duration::from_millis(50));
+    c.set(false).unwrap();
+    thread::sleep(Duration::from_millis(1500));
+    assert_eq!(xara::ptt::retunes(), n0 + 1, "back on the same frequency: no retune");
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = c.finish();
+    let l = log.lock().unwrap();
+    assert!(l.iter().filter(|x| *x == "f").count() >= 6 && l.contains(&"T 1".to_string()), "{l:?}");
 }
