@@ -1166,7 +1166,9 @@ def rx_dec_loop():
     while True:
         d = rx_q.get(); s = array.array("h", d); x = [(s[i] + s[i + 1] + s[i + 2] + s[i + 3]) / 4 for i in range(0, len(s) - 3, 4)]
         k = rxset["kind"]
-        if k == "fax": fax_rx.feed(x)
+        if k == "fax":
+            if fax_scan["on"]: fax_meter.feed(x)                   # (scanning the frequencies: no decoding until it settles)
+            else: fax_rx.feed(x)
         elif k == "navtex": nav_rx.feed(x)
         elif k == "wspr": wspr_feed(x, time.time())
         else: wwv_rx.feed(x, time.time())
@@ -1315,13 +1317,25 @@ def prop_state():
             "st": {n: {f"{k:g}": [round(r * 100), round(snr), sch.on_air(n, k, now)] for k, (r, snr) in PROP.at(n, now.hour).items()} for n in PROP.tab}}
 
 # ---------------------------------------------------------------- mode scheduler (ft897_sched.py: the timetable)
-# Runs presets on a daily UTC timetable. It only replaces runs it started itself: when anyone else uses the radio the slot
-# waits (sch.GRACE_S) and is then skipped; touching the controls during a scheduled run takes it over (the scheduler steps
-# back until Resume or the next free slot). When the last run ends, the radio goes back to how it was before.
+# Runs presets on a daily UTC timetable. Receive mode that is only listening (no chart coming in) is taken over at any
+# time. The panels warn 10 and 5 minutes before a start (Skip there keeps the radio as it is); if nobody skips, the run
+# also takes over what the operator is doing that can be put back afterwards: receive mode, PSK31 / RTTY, CW, SSTV,
+# fldigi, LSB voice, APRS, someone in control or using the controls. Transmitting, Winlink, the packet terminal and outside
+# apps or clients are never taken over: the slot waits (sch.GRACE_S) and is then skipped. Touching the controls during a
+# scheduled run takes it over (the scheduler steps back until Resume or the next free slot). When the last run ends, the
+# radio goes back to how it was before: frequency, mode and whatever mode the panel was in.
 SCHED_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "schedule.json")
 RX_KINDS = ("fax", "navtex", "clock", "wspr")
+RX_WORDS = {"fax": "weather fax receive", "navtex": "NAVTEX receive", "clock": "the radio clock", "wspr": "WSPR receive"}
+SCHED_LEAD = 0 if a.dummy else 240                  # a takeover needs the warning up at least this long before the start
+TP_WAIT = 300                                       # the test pattern check waits this long after the hour
+# the test pattern scan: each frequency gets SETTLE s for the radio's AGC, then LISTEN s scored; passes until FOR s after
+# the hour or a clear winner (a pass of 4 frequencies takes 48 s, so it is settled by about :03:50, before the :05 chart) (OK_DB, or 3 dB above the noise and 3 dB above the worst frequency)
+SCAN = {"settle": 0.4, "listen": 1.5, "for": 30} if a.dummy else {"settle": 2.0, "listen": 10.0, "for": 180}
+SCAN_OK_DB = 6.0
+fax_meter = rxm.FaxMeter(); fax_scan = {"on": False}
 sched = {"entries": [], "paused": False, "status": {}, "log": collections.deque(maxlen=200), "run": None, "prev": None,
-         "resume_at": 0.0, "adopt": False, "waiting": ""}
+         "resume_at": 0.0, "adopt": False, "waiting": "", "warn": None, "warned": {}}
 sched_lock = threading.Lock()                       # (a leaf: nothing else is taken while it is held)
 def sched_freqs():
     return {**{n: f for n, f in rxm.FAX_STATIONS}, "navtex": [f for _, f in rxm.NAVTEX_FREQS], "clock": [float(f) for f in rxm.WWV_FREQS],
@@ -1359,21 +1373,55 @@ def sched_load():
                                      "utc": x["utc"], "minutes": x["minutes"], "days": list(range(7)), "only_idle": True})
         rxset["sched"] = []; rx_save(); log("schedule: the weather fax schedule was moved into the scheduler")
     sched_save()
-def sched_busy():
-    """Why the radio is not free for the scheduler ("" = free). Its own run doesn't count."""
-    run = sched["run"]; ours = (run or {}).get("what")
+def rx_idle():
+    """Receive mode is on but only listening: no fax chart is coming in (NAVTEX, the clock and WSPR are always idle)."""
+    return st["rx"] and not (rxset["kind"] == "fax" and fax_rx.state != "wait")
+def sched_hard():
+    """What the scheduler never takes over, warned or not ("" = none)."""
     if st["keyed"]: return "transmitting"
-    if st["owner"]: return f"{label_of(st['owner'])} has control"
-    if st["lsb"] or st["cw"] or st["kb"] or st["sv"] or st["fl"]: return "a data mode is on"
-    if st["rx"] and ours not in RX_KINDS: return "the receive mode is on"
     if wl_radio(): return "Winlink is running"
     if pk_running(): return "the packet terminal is running"
-    if ap_running() and ours != "aprs": return "APRS is running"
     if st["audio"] is not None and st.get("audio_ip") != "127.0.0.1": return "a voice or data client is connected"
     if any(v["ip"] != "127.0.0.1" for v in st["cat_clients"].values()): return "an app is on the CAT port"
+    return ""
+def sched_busy(warned=False):
+    """Why the radio is not free for the scheduler ("" = free). Its own run doesn't count. warned: the panels warned
+    ahead and nobody skipped, so what can be put back afterwards is taken over (only sched_hard() still counts)."""
+    run = sched["run"]; ours = (run or {}).get("what")
+    h = sched_hard()
+    if h or warned: return h
+    if st["owner"] and not (run and run.get("owner") == st["owner"]): return f"{label_of(st['owner'])} has control"
+    if st["lsb"] or st["cw"] or st["kb"] or st["sv"] or st["fl"]: return "a data mode is on"
+    if st["rx"] and ours not in RX_KINDS and not rx_idle(): return "a weather fax chart is coming in"
+    if ap_running() and ours != "aprs": return "APRS is running"
     u = st["user_at"]
     if u > sched["resume_at"] and time.time() - u < 600 and not (run and u <= run["started"]): return "someone used the controls in the last 10 minutes"
     return ""
+def sched_in_use():
+    """What a scheduled run would stop now and put back afterwards, in words (for the warning and the log)."""
+    L = []
+    if st["rx"]: L.append(RX_WORDS.get(rxset["kind"], "receive mode") + (" (a chart is coming in)" if not rx_idle() else ""))
+    if ap_running(): L.append("APRS")
+    for k, w in (("fl", "fldigi"), ("kb", "PSK31 / RTTY"), ("cw", "the CW keyer"), ("sv", "SSTV"), ("lsb", "LSB voice")):
+        if st[k]: L.append(w)
+    return L
+def sched_modes():
+    """The panel's mode now, to put back after the scheduled runs."""
+    carrier = vhz(st["rig"].get("freq") or 0) if st["lsb"] or st["cw"] else 0
+    return {"rx": rxset["kind"] if st["rx"] else None, "aprs": ap_running(), "fl": bool(st["fl"]), "kb": bool(st["kb"]),
+            "sv": bool(st["sv"]), "cw": bool(st["cw"]), "lsb": bool(st["lsb"]), "carrier": carrier,
+            "rxset": {k: rxset[k] for k in ("fax_station", "fax_khz", "nav_khz", "wwv_khz", "wspr_khz")}}
+def sched_clear(what):
+    """Stop what the operator had on, for a scheduled run of `what` (only after sched_busy said yes)."""
+    if what != "aprs" and ap_running(): ap_stop("schedule")
+    if st["fl"]: fl_set(False, "schedule")
+    if st["lsb"]: lsb_leave(False, "schedule")
+    if st["cw"]: cw_leave(False, "schedule")
+    if st["kb"]: kb_set(False, "schedule")
+    if st["sv"]: sv_set(False, "schedule")
+    if st["rx"]:
+        fax_rx.stop("schedule")
+        if what == "aprs": rx_set(False, "schedule")
 def sched_taken(run):
     """Why the scheduler's own run is no longer its own ("" = still its own)."""
     if st["user_at"] > run["started"] + 1 and st["user_at"] > sched["resume_at"]: return "the controls were used"
@@ -1396,6 +1444,8 @@ def sched_start(e, s, now, back=False):
     if why:
         with sched_lock: sched["status"][k] = {"state": "refused", "note": why}
         slog(f"{e['name']}: not started: {why}"); return False
+    took = sched_in_use() if not back else []
+    sched_clear(e["what"])
     if e["what"] in RX_KINDS:
         if e["what"] == "fax": rxset["fax_station"] = e["station"]; rxset["fax_khz"] = sch.fax_khz(e, now, fax_rel(e["station"], now))
         elif e["what"] == "navtex": rxset["nav_khz"] = e["khz"]
@@ -1410,18 +1460,86 @@ def sched_start(e, s, now, back=False):
     where = f" on {rxset['fax_khz'] if e['what'] == 'fax' else e.get('khz') or apset['freq'] / 1000:g} kHz"
     note = "back" if back else f"started {late} min late" if late >= 1 else ""
     with sched_lock:
-        sched["run"] = {"key": k, "id": e["id"], "what": e["what"], "name": e["name"], "started": time.time(), "end": sch.end_of(e, s).timestamp()}
+        tp = sch.tp_due(s) if e["what"] == "fax" and not back else None
+        if e["what"] == "fax" and sched.pop("tp_test", False): tp = datetime.datetime.now(datetime.timezone.utc)    # (test mode only)
+        sched["run"] = {"key": k, "id": e["id"], "what": e["what"], "name": e["name"], "started": time.time(), "end": sch.end_of(e, s).timestamp(),
+                        "owner": st["owner"], "tp_at": tp.timestamp() if tp else None, "scan": e["what"] == "fax" and e.get("scan") is not False}
         sched["status"][k] = {"state": "running", "note": note}; sched["waiting"] = ""
     if how: how = how + (f" by {e['ack']['call']}" if how == "operator override" else f", control operator {e['ack']['call']}")
-    slog(f"{e['name']}: {'back' if back else 'started'}{where}" + (f" ({note})" if note and not back else "") + (f" [{how}]" if how else ""))
+    slog(f"{e['name']}: {'back' if back else 'started'}{where}" + (f" ({note})" if note and not back else "") + (f" [{how}]" if how else "")
+         + (f"; took over {', '.join(took)} (put back afterwards)" if took else ""))
     return True
+def fax_tune(khz):
+    """Weather fax receive onto another of the station's frequencies (the dial 1.9 kHz lower)."""
+    rxset["fax_khz"] = khz; d = rx_dial(); rig.cmd(f"F {d}")
+    with lock: st["rig"]["freq"] = d
+def sched_scan(key, name, station, home):
+    """At the test pattern: listen on each of the station's frequencies on the air now (it sends the same on all of them),
+    score the fax signal on each from the audio, and stay on the best for the chart. Logged once. Stops if the run is no
+    longer the scheduler's own (taken over, paused, over)."""
+    def ours(): return (sched["run"] or {}).get("key") == key and st["rx"] and rxset["kind"] == "fax" and not st["keyed"]
+    now = datetime.datetime.now(datetime.timezone.utc)
+    fr = [k for k in dict(rxm.FAX_STATIONS).get(station, []) if sch.on_air(station, k, now)] or [home]
+    fr = [home] + [k for k in fr if k != home] if home in fr else fr
+    res = {}; end = time.time() + SCAN["for"]; pick = None
+    fax_rx.stop("scan"); fax_scan["on"] = True
+    try:
+        while True:
+            for k in fr:
+                if not ours(): return
+                fax_tune(k); time.sleep(SCAN["settle"]); fax_meter.reset(); time.sleep(SCAN["listen"])
+                v = fax_meter.score()
+                if v is not None and (res.get(k) is None or v > res[k]): res[k] = v
+                elif k not in res: res[k] = v
+            pick = sch.scan_pick(res, SCAN_OK_DB)
+            if pick or time.time() >= end: break
+        if not ours(): return
+        fax_tune(pick or home)
+    finally:
+        fax_rx.stop("scan"); fax_scan["on"] = False
+    hdr = ", ".join(f"{k:g} kHz {'-' if v is None else f'{v:.0f} dB'}" for k, v in res.items())
+    if pick: slog(f"{name}: test pattern scan: {hdr}: staying on {pick:g} kHz, {station} is reaching you there")
+    else: slog(f"{name}: test pattern scan: {hdr}: nothing above the noise, back on {home:g} kHz ({station} may not be on the air, or isn't reaching you)")
+def sched_tp(run):
+    """A fax run that starts just before the hour listens for the test pattern there: logged once, a start tone heard or
+    not, with the frequency and S-meter, so the log shows whether the station is reaching you on that frequency."""
+    at = run.get("tp_at")
+    if run["what"] != "fax" or not at or run.get("tp_said"): return
+    if run.get("scan"):                                 # scan the frequencies instead (it logs what it found)
+        if time.time() >= at:
+            with sched_lock: run["tp_said"] = True
+            threading.Thread(target=sched_scan, args=(run["key"], run["name"], rxset["fax_station"], rxset["fax_khz"]), daemon=True).start()
+        return
+    heard = fax_rx.state != "wait"; now = time.time()
+    if not heard and now < at + (5 if a.dummy else TP_WAIT): return
+    with sched_lock: run["tp_said"] = True
+    s = st["rig"].get("smeter"); sl = "" if not isinstance(s, int) or not 0 <= s <= 15 else f", S{s}" if s <= 9 else f", S9+{(s - 9) * 10}"
+    k = rxset["fax_khz"]; t0 = time.strftime("%H:%M", time.gmtime(at)); t1 = time.strftime("%H:%M:%S", time.gmtime(now))
+    if heard: slog(f"{run['name']}: test pattern check: a start tone heard at {t1}Z on {k:g} kHz{sl}: {rxset['fax_station']} is reaching you")
+    else: slog(f"{run['name']}: test pattern check: no start tone from {t0}Z to {t1}Z on {k:g} kHz{sl}: {rxset['fax_station']} "
+               "may not be reaching you on this frequency (or sent no test pattern)")
 def sched_stop(run):
     if run["what"] in RX_KINDS: fax_rx.stop("schedule"); rx_set(False, "schedule")
     elif run["what"] == "aprs": ap_stop("schedule")
 def sched_restore():
+    """After the last run: the radio back as it was (frequency, mode) and the panel's mode on again. -> what came back."""
     p = sched["prev"]; sched["prev"] = None
-    if p and p.get("freq") and p.get("mode"):
+    if not p: return ""
+    m = p.get("modes") or {}
+    for k, v in (m.get("rxset") or {}).items():
+        if k in rxset: rxset[k] = v
+    if p.get("freq") and p.get("mode"):
         for c in (f"M {p['mode']} 0", f"F {p['freq']}"): rig.cmd(c)
+    if m.get("aprs"): c, err = ap_start("127.0.0.1"); w = "APRS"
+    elif m.get("rx"): c, err = rx_on(m["rx"]); w = RX_WORDS.get(m["rx"], "receive mode")
+    elif m.get("fl"): c, err = fl_on(); w = "fldigi"
+    elif m.get("kb"): c, err = kb_on(); w = "PSK31 / RTTY"
+    elif m.get("sv"): c, err = sv_on(); w = "SSTV"
+    elif m.get("cw"): c, err = cw_on(m.get("carrier") or None); w = "the CW keyer"
+    elif m.get("lsb"): c, err = lsb_on(m.get("carrier") or None); w = "LSB voice"
+    else: return ""
+    if c: slog(f"{w} could not be put back: {err}"); return ""
+    return w
 def sched_adopt(e, s):
     """After Resume: what is running already is what this slot wants -> the scheduler's own again, without a restart."""
     if e["what"] == "aprs" and ap_running() or e["what"] in RX_KINDS and st["rx"] and rxset["kind"] == e["what"]:
@@ -1433,14 +1551,23 @@ def sched_adopt(e, s):
 def sched_tick():
     now = datetime.datetime.now(datetime.timezone.utc)
     with sched_lock:
-        if sched["paused"]: return
+        if sched["paused"]: sched["warn"] = None; return
         entries = list(sched["entries"]); status = dict(sched["status"]); run = sched["run"]; adopt = sched["adopt"]; sched["adopt"] = False
+    W = sch.upcoming(entries, now, status)                  # the warning the panels show 10 and 5 minutes ahead
+    with sched_lock:
+        if W:
+            wk = sch.key(*W); sched["warned"].setdefault(wk, time.time())
+            sched["warn"] = {"key": wk, "name": W[0]["name"], "what": W[0]["what"], "start": W[1].strftime("%Y-%m-%dT%H:%MZ"),
+                             "at": W[1].timestamp(), "takes": sched_in_use(), "blocked": sched_hard()}
+        else: sched["warn"] = None
+        cut = time.time() - 86400; sched["warned"] = {k: v for k, v in sched["warned"].items() if v > cut}
     T = sch.target(entries, now, status)
     if run:
         why = sched_taken(run)
         if why:
             with sched_lock: sched["status"][run["key"]] = {"state": "taken", "note": why}; sched["run"] = None; sched["prev"] = None
             slog(f"{run['name']}: taken over ({why}): the radio is left as it is"); sched_save(); return
+        sched_tp(run)
         if T and sch.key(*T) == run["key"]: return
         if T and T[0]["id"] == run["id"] and T[1].timestamp() <= run["end"] + 60:     # the same entry goes on (an all-day one at
             k = sch.key(*T)                                                          # midnight): carried over, not restarted
@@ -1455,12 +1582,13 @@ def sched_tick():
             sched["run"] = None
         sched_stop(run)
         if T is None:
-            sched_restore(); slog(f"{run['name']}: over, the radio is back as it was"); sched_save(); return
+            w = sched_restore(); slog(f"{run['name']}: over, the radio is back as it was" + (f" ({w} on again)" if w else "")); sched_save(); return
         slog(f"{run['name']}: {'over' if over else 'paused'}, next: {T[0]['name']}")
     if not T: return
     e, s = T; k = sch.key(e, s); stt = status.get(k, {})
     if adopt and sched_adopt(e, s): sched_save(); return
-    why = sched_busy()
+    wt = sched["warned"].get(k)                             # warned ahead and not skipped: what can be put back is taken over
+    why = sched_busy(warned=wt is not None and wt <= s.timestamp() - SCHED_LEAD)
     if why:
         if stt.get("state") not in ("interrupted", "running") and (now - s).total_seconds() > min(sch.GRACE_S, e["minutes"] * 30):
             with sched_lock: sched["status"][k] = {"state": "skipped", "note": f"radio in use: {why}"}; sched["waiting"] = ""
@@ -1473,7 +1601,7 @@ def sched_tick():
         f = rig.cmd("f")[1]; m = rig.cmd("m")[1]
         try: hz = int(float(f.get("Frequency", 0)))
         except ValueError: hz = 0
-        sched["prev"] = {"freq": hz, "mode": m.get("Mode")} if hz else None
+        sched["prev"] = {"freq": hz, "mode": m.get("Mode"), "modes": sched_modes()} if hz else None
     if not sched_start(e, s, now, back=stt.get("state") == "interrupted") and fresh: sched["prev"] = None    # (nothing started: no snapshot)
     sched_save()
 def sched_loop():
@@ -1523,6 +1651,15 @@ def sched_op(ip, j):
             sched["paused"] = True; run = sched["run"]; sched["run"] = None; sched["prev"] = None
             if run: sched["status"][run["key"]] = {"state": "taken", "note": "paused"}
         slog(f"paused by {label_of(ip)}" + (": the radio is left as it is" if run else "")); sched_save(); return 0, ""
+    if op == "tp_soon" and a.dummy:                   # test mode only: the next fax run checks for a test pattern from its start
+        sched["tp_test"] = True; return 0, ""
+    if op == "skip":                                    # from the warning: this one run doesn't happen, the radio stays as it is
+        k = str(j.get("key") or "")
+        with sched_lock:
+            w = sched["warn"]
+            if not w or w["key"] != k: return 1, "that run has started already or is not coming up: use Pause to stop a run"
+            sched["status"][k] = {"state": "skipped", "note": f"skipped by {label_of(ip)}"}; sched["warn"] = None
+        slog(f"{w['name']} {w['start'][11:16]}Z skipped by {label_of(ip)} (from the warning)"); sched_save(); return 0, ""
     if op == "resume":
         now = datetime.datetime.now(datetime.timezone.utc)
         with sched_lock:
@@ -1538,7 +1675,9 @@ def sched_state():
     now = datetime.datetime.now(datetime.timezone.utc)
     with sched_lock:
         E = list(sched["entries"]); S = dict(sched["status"]); run = dict(sched["run"]) if sched["run"] else None
-        out = {"paused": sched["paused"], "waiting": sched["waiting"], "log": list(sched["log"])[-40:]}
+        w = dict(sched["warn"]) if sched["warn"] else None
+        out = {"paused": sched["paused"], "waiting": sched["waiting"], "log": list(sched["log"])[-40:],
+               "warn": dict(w, secs=max(0, int(w["at"] - time.time()))) if w else None}
     tl = sch.timeline(E, now, S)
     return {**out, "entries": E, "run": run, "timeline": tl, "next": next((r for r in tl if r["state"] == "later"), None),
             "kinds": sch.KINDS, "transmits": sorted(sch.TRANSMITS), "call": ctl_call(), "freqs": {"navtex": rxm.NAVTEX_FREQS, "clock": rxm.WWV_FREQS, "wspr": WSPR_BANDS, "fax": rxm.FAX_STATIONS}}

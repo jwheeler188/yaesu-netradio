@@ -592,21 +592,50 @@ APRS. Each entry has a start time in **UTC**, a length (1 minute to a whole day)
 
 - **Overlapping entries:** the one that started last runs, and the longer one comes back after it. For example, APRS all day
   (00:00 for 1440 minutes) with weather charts at 06:05 gives APRS, then the charts, then APRS again.
-- **It only replaces what it started itself.** If anyone else is using the radio (someone has control, a voice or data client
-  or a CAT app is connected, PSK/RTTY, CW, SSTV, Receive, Winlink or APRS was started by a person, or the controls were used
-  in the last 10 minutes), a slot waits up to 5 minutes and is then **skipped** ("radio in use"). It never switches while
-  transmitting.
+- **Receive mode that is only listening** (fax waiting between charts, NAVTEX, the radio clock or WSPR) doesn't stop a
+  scheduled entry: it takes the radio, and afterwards Receive comes back on with your station and frequency.
+- **Warnings 10 and 5 minutes ahead:** every open panel shows a pop-up, **Scheduled run coming up**, with the entry, its
+  start time and what it will stop, for example "It will stop PSK31 / RTTY and put it back when it is over".
+  - **Skip this run** keeps the radio as it is: that one run is skipped ("skipped by …" in Next 24 hours and the Log). It
+    needs control of the radio, like the rest of the Schedule tab.
+  - **Let it run**, closing the pop-up, or no panel open at all: nobody skipped it, so at the start it takes over what you
+    are doing that it can put back afterwards: Receive (even with a chart coming in), PSK31 / RTTY, CW, SSTV, fldigi, LSB
+    voice and APRS, and it starts even if someone has control or used the controls just now. The Log says what it took
+    over.
+  - **Never taken over**, warning or not: transmitting, Winlink, the packet terminal, a voice or data client, or an app on
+    the CAT port. The pop-up says so ("It can't start while Winlink is running"); the slot then waits up to 5 minutes and
+    is **skipped** ("radio in use").
+  - The takeover needs the warning to have been up since at least 4 minutes before the start. If the bridge was restarted
+    just before a slot, the slot instead waits for the radio to be free (nobody in control, no mode on, controls not used
+    for 10 minutes), as without a warning.
 - **Manual control wins:** using any control during a scheduled run makes it yours ("taken over") and the schedule leaves the
   radio alone. **⏸ Pause** stops it starting or stopping anything; **▶ Resume** hands the radio back. What is already running
   and matches the current slot is taken back without a restart.
-- **Afterwards:** when nothing more is scheduled, the radio goes back to the frequency and mode it had before the first run.
+- **Afterwards:** when nothing more is scheduled, the radio goes back to the frequency and mode it had before the first run,
+  and what the run took over comes back on (for example Receive on your fax station, or PSK31 on your frequency). If that
+  can't be started again, the Log says why.
 - **Weather fax defaults:** **Add the default weather fax times** adds New Orleans (NMG; the analyses from 23:58, 05:58, 11:58 and
   17:58 UTC, 37 minutes each, and the forecast blocks at 06:55 and 18:55) and Point Reyes (NMC, 03:05 and 15:05, switched off). They are on
   **auto** frequency: when the slot starts, the one VOACAP predicts best among those on the air then (without VOACAP, the
   lower one at night and the higher one by day). A new Pi starts with them. The times are from
   NOAA's schedules (dated 2023–2024), so check and edit them. The analyses start 2 minutes before New Orleans' test pattern
   (00:00, 06:00, 12:00, 18:00, five minutes before each analysis): if no test pattern comes in, the station isn't reaching
-  you on that band. Entries still at the old times (00:05 and so on) count as the defaults, so they aren't added twice. From December 1 to May 14 the tropical cyclone slot carries the
+  you on that band.
+- **Test pattern scan** (fax entries, **Scan at the test pattern**, ticked by default): a run that starts 1 to 3 minutes
+  before the hour, like the New Orleans :58 slots, listens at the hour to each of the station's frequencies on the air
+  then. The station sends the same on all of them. Each gets 2 s for the radio to settle and 10 s scored from the audio:
+  the fax band (1500-2300 Hz) against a part of the passband a fax doesn't use, in dB, so band noise reads about 0 dB
+  whatever the S-meter says. It stays on the best for the chart: one at 6 dB or more, or 3 dB or more and 3 dB above the
+  worst. Nothing like that: it tries again until 3 minutes past the hour, then goes back to the entry's own frequency.
+  It is settled by about 4 minutes past, before the chart at 5 past. One line in the Log, for example "test pattern scan:
+  4317.9 kHz 11 dB, 8503.9 kHz 0 dB, 12789.9 kHz 1 dB, 17146.4 kHz -1 dB: staying on 4317.9 kHz, New Orleans NMG is
+  reaching you there", or "… nothing above the noise, back on 4317.9 kHz (New Orleans NMG may not be on the air, or isn't
+  reaching you)". Afterwards your Receive station and frequency come back as before.
+- **Test pattern check** (when the scan is unticked): the run stays on its frequency and logs whether a start tone came by
+  5 minutes past the hour, for example "a start tone heard at 18:00:12Z on 8503.9 kHz, S7: New Orleans NMG is reaching
+  you" or "no start tone from 18:00Z to 18:05:00Z on 8503.9 kHz, S8: New Orleans NMG may not be reaching you on this
+  frequency (or sent no test pattern)".
+- Entries still at the old times (00:05 and so on) count as the defaults, so they aren't added twice. From December 1 to May 14 the tropical cyclone slot carries the
   48-hour high wind/wave warning chart instead.
 - **Control (transmitting entries only):** an entry that transmits (APRS) has a **Control** setting. Receive-only entries
   don't have one and can be anywhere.

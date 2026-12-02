@@ -2,8 +2,10 @@
 
 Entries run every day (or on chosen weekdays) from a UTC time for some minutes. At any moment the entry whose window covers
 now and started most recently is the one that should run, so a long entry (APRS all day) is interrupted by a short one inside
-it (a weather chart at 06:05) and comes back afterwards. The bridge only ever replaces runs the scheduler started itself;
-a radio that anyone else is using is left alone (the slot is skipped after a grace time).
+it (a weather chart at 06:05) and comes back afterwards. Receive mode that is only listening is taken over at any time;
+anything else the operator is doing is taken over only after the panels warned 10 and 5 minutes ahead and nobody skipped
+the run, and only what can be put back afterwards (transmitting, Winlink, packet and outside apps are left alone: the slot
+is skipped after a grace time).
 """
 import datetime, os, re
 
@@ -110,6 +112,7 @@ def clean(x, fax_stations, freqs):
         if k != "auto" and not (isinstance(k, (int, float)) and any(abs(k - f) < 0.05 for f in freqs.get(x["station"], ()))):
             raise ValueError(f"{k} kHz is not one of {x['station']}'s frequencies")
         e["khz"] = k if k == "auto" else float(k)
+        e["scan"] = x.get("scan") is not False          # at the test pattern: try the station's frequencies, keep the best
     elif what in ("navtex", "clock", "wspr"):
         k = x.get("khz")
         if not isinstance(k, (int, float)) or not any(abs(k - f) < 0.05 for f in freqs.get(what, ())): raise ValueError("choose a frequency")
@@ -140,6 +143,32 @@ def target(entries, now, status):
             if s <= now < end_of(e, s) and status.get(key(e, s), {}).get("state") not in ("skipped", "taken", "done", "refused"):
                 if best is None or (s, i) >= (best[1], best[2]): best = (e, s, i)
     return (best[0], best[1]) if best else None
+
+def tp_due(start):
+    """The top of the hour a fax window starting 1-3 minutes before it would hear a test pattern at (New Orleans sends one
+    at 00, 06, 12 and 18 UTC, five minutes before each analysis), or None. (Not 5 minutes before: the forecast blocks
+    start at :55 and their charts can begin on the hour, with no test pattern to scan.)"""
+    h = start.replace(minute=0, second=0, microsecond=0) + datetime.timedelta(hours=1)
+    return h if 0 < (h - start).total_seconds() <= 180 else None
+
+def scan_pick(res, ok_db=6.0):
+    """The test pattern scan's scores {kHz: dB or None} -> the frequency to stay on, or None if nothing stands out from
+    the noise: the best at ok_db or more, or 3 dB or more and 3 dB above the worst (band noise reads about 0 dB)."""
+    sc = {k: v for k, v in res.items() if v is not None}
+    if not sc: return None
+    best = max(sc, key=sc.get); lo = min(sc.values())
+    return best if sc[best] >= ok_db or (sc[best] >= 3.0 and (len(sc) == 1 or sc[best] - lo >= 3.0)) else None
+
+WARN_S = 600                                  # the panels warn 10 and 5 minutes before a start
+def upcoming(entries, now, status, within=WARN_S):
+    """-> (entry, start) of the next window that starts within `within` seconds and isn't skipped already, or None."""
+    best = None
+    for e in entries:
+        if not e["on"]: continue
+        for s in _starts(e, now):
+            if 0 < (s - now).total_seconds() <= within and status.get(key(e, s), {}).get("state") not in ("skipped", "taken", "done", "refused"):
+                if best is None or s < best[1]: best = (e, s)
+    return best
 
 def timeline(entries, now, status, hours=24):
     """Every window that ends after now and starts within `hours`, in order, with what happened or will."""

@@ -55,6 +55,35 @@ def _tone(x, f):
     for v in x: s0 = v + c * s1 - s2; s2 = s1; s1 = s0
     return s1 * s1 + s2 * s2 - c * s1 * s2
 
+class FaxMeter:
+    """How much the audio looks like a fax signal, for comparing frequencies: the power per Hz in the fax band
+    (1500-2300 Hz, where the signal sits on the 1.9 kHz-low dial) against a part of the passband a fax doesn't use
+    (500-1100 Hz), in dB. Band noise reads about 0 dB; a fax signal (or test pattern) reads well above."""
+    BANDS = ((1900.0, 800.0), (800.0, 600.0))                       # (centre, width) Hz: the fax band, the reference
+    def __init__(self):
+        self.l = threading.Lock(); self.co = []
+        for f0, bw in self.BANDS:                                     # two identical biquad band-passes in a row per band
+            w0 = 2 * math.pi * f0 / RX_RATE; al = math.sin(w0) / (2 * f0 / bw); a0 = 1 + al
+            self.co.append((al / a0, -al / a0, -2 * math.cos(w0) / a0, (1 - al) / a0))
+        self.reset()
+    def reset(self):
+        with self.l: self.z = [[0.0] * 8 for _ in self.BANDS]; self.p = [0.0] * len(self.BANDS); self.n = 0
+    def feed(self, x):
+        with self.l:
+            for i, (b0, b2, a1, a2) in enumerate(self.co):
+                x1, x2, y1, y2, u1, u2, v1, v2 = self.z[i]; acc = 0.0
+                for v in x:
+                    y = b0 * v + b2 * x2 - a1 * y1 - a2 * y2; x2, x1, y2, y1 = x1, v, y1, y
+                    w = b0 * y + b2 * u2 - a1 * v1 - a2 * v2; u2, u1, v2, v1 = u1, y, v1, w
+                    acc += w * w
+                self.z[i] = [x1, x2, y1, y2, u1, u2, v1, v2]; self.p[i] += acc
+            self.n += len(x)
+    def score(self):
+        """dB of the fax band over the reference, per Hz; None if under 1 s heard or no audio at all."""
+        with self.l:
+            if self.n < RX_RATE or self.p[1] <= 1e-6 * self.n: return None
+            return 10 * math.log10((self.p[0] / self.BANDS[0][1]) / (self.p[1] / self.BANDS[1][1]))
+
 class FaxRx:
     """Weather fax. state: "wait" (for the start tone), "phasing", "image". rows: the chart so far, one bytes per line.
     on_done(rx) when a chart ends (stop tone, Stop, or the length limit)."""

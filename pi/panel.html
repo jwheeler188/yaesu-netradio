@@ -503,7 +503,8 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
         <button id="schadd">+ Add</button><button id="schdef" title="Adds New Orleans (on) and Point Reyes (off) weather fax times that aren't in the list yet">Add the default weather fax times</button></div>
       <div id="schform" hidden style="margin-top:6px;padding:6px;border:1px solid var(--edge);border-radius:6px">
         <div class="drow"><select id="schwhat"></select><input id="schname" placeholder="Name" style="width:200px">
-          <select id="schst2"></select><select id="schk"></select></div>
+          <select id="schst2"></select><select id="schk"></select>
+          <label class="chk small" id="schscl" title="A run that starts 1-5 minutes before the hour listens to the test pattern on each of the station's frequencies on the air and keeps the strongest for the chart"><input type="checkbox" id="schscan" checked> Scan at the test pattern</label></div>
         <div class="drow" style="margin-top:4px"><span class="small">Start</span><input id="schutc" placeholder="HH:MM" style="width:64px"><span class="small">UTC, for</span>
           <input id="schmin" type="number" min="1" max="1440" value="30" style="width:64px"><span class="small">min</span><span id="schdays" class="small"></span>
           <button id="schsave">Save</button><button id="schcancel">Cancel</button></div>
@@ -590,6 +591,8 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
 <dialog id="schdlg"><form method="dialog"><h2>Control operator</h2><p id="schdtext" style="white-space:pre-line;font-size:14px"></p>
   <label style="display:flex;gap:8px;align-items:flex-start;font-size:14px;margin:8px 0"><input type="checkbox" id="schdok" style="margin-top:3px;width:auto"> I am the control operator. I am responsible for the legal operation of this station.</label>
   <div class="row"><button value="cancel" autofocus>Cancel</button><span style="flex:1"></span><button id="schdgo" value="go" class="primary" disabled>Save</button></div></form></dialog>
+<dialog id="swdlg"><form method="dialog"><h2>Scheduled run coming up</h2><p id="swtext" style="white-space:pre-line;font-size:14px"></p>
+  <div class="row"><button type="button" id="swskip">Skip this run</button><span style="flex:1"></span><button value="ok" class="primary" autofocus>Let it run</button></div></form></dialog>
 <dialog id="tdlg"><form method="dialog"><h2>Transmit a test tone</h2><p id="ttext" style="white-space:pre-line;font-size:14px"></p>
   <div class="row"><button value="cancel" autofocus>Cancel</button><span style="flex:1"></span><button id="tgo" value="go" class="primary">Transmit 3 s</button></div></form></dialog>
 <dialog id="mldlg"><form method="dialog" id="mlform"><h2 id="mldttl">New message</h2>
@@ -1463,7 +1466,7 @@ $("schdays").innerHTML = DAYN.map((d, i) => `<label><input type="checkbox" data-
 $("schpause").onclick = () => schPost({ op: "pause" }); $("schresume").onclick = () => schPost({ op: "resume" });
 $("schdef").onclick = () => schPost({ op: "defaults" });
 function schOpts() {
-  const w = $("schwhat").value, F = S.sched.freqs; $("schst2").hidden = w !== "fax"; $("schk").hidden = w === "aprs";
+  const w = $("schwhat").value, F = S.sched.freqs; $("schst2").hidden = $("schscl").hidden = w !== "fax"; $("schk").hidden = w === "aprs";
   if (w === "fax") {
     if (!$("schst2").options.length) $("schst2").innerHTML = F.fax.map(s => `<option>${esc(s[0])}</option>`).join("");
     const st = F.fax.find(s => s[0] === $("schst2").value) || F.fax[0];
@@ -1491,6 +1494,7 @@ function schForm(e) {
   $("schwhat").value = e ? e.what : "fax"; $("schst2").value = e && e.station || "New Orleans NMG"; schOpts();
   $("schctlv").value = e && e.control || "auto"; $("schov").checked = !!(e && e.override); schOpts();
   if (e && e.khz != null) $("schk").value = String(e.khz);
+  $("schscan").checked = !e || e.scan !== false;
   $("schname").value = e ? e.name : ""; $("schutc").value = e ? e.utc : ""; $("schmin").value = e ? e.minutes : 30;
   for (const c of $("schdays").querySelectorAll("input")) c.checked = !e || e.days.includes(+c.dataset.d);
 }
@@ -1499,7 +1503,7 @@ $("schsave").onclick = async () => {
   const w = $("schwhat").value, k = $("schk").value;
   const entry = { what: w, name: $("schname").value.trim(), utc: $("schutc").value.trim(), minutes: +$("schmin").value,
     days: [...$("schdays").querySelectorAll("input")].filter(c => c.checked).map(c => +c.dataset.d), on: schEdit ? schEdit.on : true };
-  if (w === "fax") { entry.station = $("schst2").value; entry.khz = k === "auto" ? "auto" : +k; } else if (w !== "aprs") entry.khz = +k;
+  if (w === "fax") { entry.station = $("schst2").value; entry.khz = k === "auto" ? "auto" : +k; entry.scan = $("schscan").checked; } else if (w !== "aprs") entry.khz = +k;
   if (schEdit) entry.id = schEdit.id;
   if ((S.sched.transmits || []).includes(w)) { entry.control = $("schctlv").value; entry.override = entry.control === "auto" && $("schov").checked; }
   const op = schEdit ? "update" : "add";
@@ -1513,8 +1517,27 @@ $("schtab").onclick = e => { const b = e.target.closest("[data-sid]"); if (!b) r
   if (b.dataset.act === "edit") schForm(S.sched.entries.find(x => x.id === id));
   if (b.dataset.act === "del" && confirm("Delete this entry?")) schPost({ op: "delete", id }); };
 const hm = iso => iso.slice(11, 16);
+// 10 and 5 minutes before a start: what it will stop (and put back afterwards), with Skip. Doing nothing lets it run.
+const swSeen = new Set();
+$("swskip").onclick = async () => { const k = $("swdlg").dataset.key; if (await schPost({ op: "skip", key: k })) $("swdlg").close(); };
+function schWarn(x) {
+  const w = x.warn, d = $("swdlg");
+  if (!w || x.paused) { if (d.open) d.close(); return; }
+  const id = w.key + (w.secs > 300 ? "/10" : "/5");
+  if (!swSeen.has(id) && !document.querySelector("dialog[open]")) { swSeen.add(id); d.dataset.key = w.key; d.showModal(); }
+  if (!d.open || d.dataset.key !== w.key) return;
+  const m = Math.max(1, Math.ceil(w.secs / 60)), them = w.takes.length > 1 ? "them" : "it";
+  const t = `${w.name} starts at ${w.start.slice(11, 16)} UTC, in ${m} minute${m === 1 ? "" : "s"}.\n\n` +
+    (w.blocked ? `It can't start while ${w.blocked}: it waits up to 5 minutes for that to end, then it is skipped.`
+      : w.takes.length ? `It will stop ${w.takes.join(", ")} and put ${them} back when it is over.`
+      : "It will retune the radio and put it back when it is over.") +
+    "\n\nSkip it to keep the radio as it is. If you do nothing, it runs." + (S.allowed ? "" : "\n\nTake control to skip it.");
+  if ($("swtext").textContent !== t) $("swtext").textContent = t;
+  $("swskip").disabled = !S.allowed;
+}
 function schRender() {
   const x = S && S.sched; if (!x) return;
+  schWarn(x);
   $("schpause").hidden = x.paused; $("schresume").hidden = !x.paused;
   const r = x.run, nx = x.next;
   const t = (x.paused ? "<b>Paused:</b> nothing is started or stopped. " : r ? `<b>Now:</b> ${esc(r.name)} until ${new Date(r.end * 1000).toISOString().slice(11, 16)} UTC. ` : "Nothing scheduled is running. ") +
@@ -1524,7 +1547,7 @@ function schRender() {
   const tl = x.timeline.map(o => `<tr class="${o.state === "running" ? "now" : ""}"><td>${hm(o.start)}–${hm(o.end)}</td><td>${esc(o.name)}</td><td class="${esc(o.state)}">${esc(STN[o.state] ?? o.state)}${o.note ? ": " + esc(o.note) : ""}</td></tr>`).join("") || '<tr><td class="small">Nothing in the next 24 hours.</td></tr>';
   if ($("schtl").innerHTML !== tl) $("schtl").innerHTML = tl;
   const ctl = e => e.control === "remote" ? ", <b>remote control</b>" : e.override ? ", automatic, <b>override</b>" : (x.transmits || []).includes(e.what) ? ", automatic" : "";
-  const det = e => (e.what === "fax" ? `${esc(e.station)}, ${e.khz === "auto" ? "auto" : e.khz + " kHz"}` : e.what === "aprs" ? "APRS page settings" : e.khz + " kHz") + ctl(e) + (e.ack && e.ack.call ? ` (${esc(e.ack.call)}, ${esc(e.ack.date)})` : "");
+  const det = e => (e.what === "fax" ? `${esc(e.station)}, ${e.khz === "auto" ? "auto" : e.khz + " kHz"}${e.scan === false ? "" : ", scan at the test pattern"}` : e.what === "aprs" ? "APRS page settings" : e.khz + " kHz") + ctl(e) + (e.ack && e.ack.call ? ` (${esc(e.ack.call)}, ${esc(e.ack.date)})` : "");
   const days = e => e.days.length === 7 ? "daily" : e.days.map(d => DAYN[d]).join(" ");
   const tb = x.entries.map(e => `<tr><td><input type="checkbox" data-act="on" data-sid="${esc(e.id)}" ${e.on ? "checked" : ""}></td><td>${esc(e.utc)}</td><td>${e.minutes} min</td><td>${days(e)}</td><td>${esc(e.name)}</td><td class="small">${esc(x.kinds[e.what] || e.what)}: ${det(e)}</td>` +
     `<td><button data-act="edit" data-sid="${esc(e.id)}">Edit</button><button data-act="del" data-sid="${esc(e.id)}">Delete</button></td></tr>`).join("");
