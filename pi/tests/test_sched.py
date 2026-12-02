@@ -185,6 +185,9 @@ sc(op="add",entry={"what":"fax","name":"TP quiet","station":"New Orleans NMG","k
 w=waitfor(lambda: any("TP quiet: test pattern check" in l for l in SC()["log"]),15); l=[l for l in SC()["log"] if "TP quiet: test pattern check" in l]
 t("test pattern check, nothing on the air: logged as not heard, with the frequency",w is not None and "no start tone" in l[0] and "8503.9 kHz" in l[0] and "may not be reaching you" in l[0],l)
 time.sleep(6); t("... only once",len([l for l in SC()["log"] if "TP quiet: test pattern check" in l])==1)
+t("... with how close the start tone came",w is not None and "the start tone read at most" in l[0] and "(a start needs 8)" in l[0],l)
+c=rx(op="fax_start")[1]; time.sleep(4); x=SC()
+t("Start pressed by hand during a scheduled fax run: the run stays the scheduler's",c.get("ok") and (x["run"] or {}).get("id")==TQ and not any("TP quiet: taken over" in l for l in x["log"]),(c,x["run"],x["log"][-2:]))
 sc(op="delete",id=TQ); waitfor(lambda: SC()["run"] is None,8); sc(op="resume"); sc(op="tp_soon")
 sc(op="add",entry={"what":"fax","name":"TP heard","station":"New Orleans NMG","khz":8503.9,"scan":False,"utc":hm(),"minutes":5}); TH=eid("TP heard")
 waitfor(lambda: (SC()["run"] or {}).get("id")==TH,8)

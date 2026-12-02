@@ -8,7 +8,7 @@ tests (and nothing else: these modes are never transmitted).
   NAVTEX: 100 baud, 170 Hz shift (mark the higher tone in USB), CCIR 476 seven-bit codes with four 1 bits, every character
          sent twice, the copy 35 bits later. Code table as in fldigi's navtex.cxx.
 """
-import math, threading, zlib, struct
+import math, threading, time, zlib, struct
 
 RX_RATE = 12000
 
@@ -91,6 +91,7 @@ class FaxRx:
     CUT = 600.0         # the discriminator's low-pass: +/- 600 Hz round 1900 (900 let in 1.5x the noise; 450 Hz blurs the 450 Hz stop tone)
     TONE_ON, TONE_OF = 0.15, (8, 12)                     # a start / stop tone: this strong in 8 of the last 12 quarter-seconds
     PH_RUN = 10                                          # phasing lines in a row that end a chart (the next one is starting)
+    PPM_STEP = 100e-6                                    # the most one phasing may move the clock correction (100 ppm)
     def __init__(self, on_done=None, ppm=0.0):
         self.l = threading.Lock(); self.on_done = on_done; self.fm = Fm(1900.0, self.CUT); self.ppm = ppm; self.reset()
     def nominal(self):
@@ -98,12 +99,15 @@ class FaxRx:
         return RX_RATE * 60 / FAX_LPM * (1 + self.ppm / 1e6)
     def reset(self):
         self.state = "wait"; self.rows = []; self.buf = []; self.blk = []; self.apt = 0; self.stop_n = 0; self.h300 = []; self.h450 = []
+        self.tpk = 0.0; self.thits = 0                 # the strongest start tone read while waiting (see tone_best)
         self.ph_at = []; self.drop_ph = False; self.pend = []; self.miss = 0; self.aligned = False; self.since = 0
         self.ph_lines = []; self.period = self.nominal(); self.start = None; self.why = ""; self.phased = False
+        self.t0 = time.time(); self.how = "hand"         # when this chart started, and how: "tone", "phasing" or "hand"
     def start_now(self):
         """Start a chart at once (no start tone heard: tuned in the middle of one). Lines start where they happen to."""
         with self.l:
             self.state = "image"; self.rows = []; self.buf = []; self.period = self.nominal(); self.why = ""; self.frac = 0.0; self.skip = 0
+            self.t0 = time.time(); self.how = "hand"
             self.ph_at = []; self.drop_ph = False; self.pend = []; self.miss = 0; self.aligned = False; self.since = 0; self.h300 = []; self.h450 = []
     def stop(self, why="stopped"):
         with self.l: self._end(why)
@@ -112,6 +116,17 @@ class FaxRx:
             self.why = why
             if self.on_done: self.on_done(self)
         self.state = "wait"; self.buf = []; self.blk = []; self.apt = 0; self.stop_n = 0; self.h300 = []; self.h450 = []
+    def tone_best(self, clear=False):
+        """How close the start tone came while waiting: (strongest reading, most quarter-seconds of the last 12 above TONE_ON).
+        A start tone counts at TONE_ON in TONE_OF[0] of TONE_OF[1]. clear: start counting again."""
+        with self.l:
+            r = (getattr(self, "tpk", 0.0), getattr(self, "thits", 0))
+            if clear: self.tpk = 0.0; self.thits = 0
+            return r
+    def tone_words(self, clear=False):
+        pk, n = self.tone_best(clear)
+        return (f"the start tone read at most {pk * 100:.0f} %, above {self.TONE_ON * 100:.0f} % in {n} of {self.TONE_OF[1]} "
+                f"quarter-seconds (a start needs {self.TONE_OF[0]})")
     def _tone_seen(self, hist, p):
         """A tone heard most of the time lately (noise breaks it up now and then: it needn't be there every quarter-second)."""
         hist.append(p > self.TONE_ON); del hist[:-self.TONE_OF[1]]
@@ -135,14 +150,16 @@ class FaxRx:
                 b = self.blk[:3000]; del self.blk[:3000]; m = sum(b) / len(b); x = [v - m for v in b]; tot = sum(v * v for v in x) * 1500 + 1e-9
                 p300 = _tone(x, 300) / tot; p450 = _tone(x, 450) / tot
                 start = self._tone_seen(self.h300, p300)
+                if self.state == "wait": self.tpk = max(getattr(self, "tpk", 0.0), p300); self.thits = max(getattr(self, "thits", 0), sum(self.h300))
                 if self.state != "image":
-                    if start and self.state == "wait": self.state = "phasing"; self.ph = []; self.ph_on = False
+                    if start and self.state == "wait": self.state = "phasing"; self.ph = []; self.ph_on = False; self.t0 = time.time() - 2; self.how = "tone"
                     self.apt = self.apt + 1 if p300 < 0.1 else 0                 # (here: quarter-seconds since the start tone ended)
                     if self.state == "phasing" and self.apt >= 2 and not self.ph_started(): self.ph_go()
                 else:
                     if self._tone_seen(self.h450, p450): self._end("stop tone"); return
                     if start:                                                    # the next chart's start tone, its stop tone lost in the noise
                         self._end("next chart"); self.state = "phasing"; self.ph = []; self.ph_on = False; self.apt = 0; self.h300 = [True] * 8
+                        self.t0 = time.time() - 2; self.how = "tone"
                         continue
             if self.state == "phasing" and getattr(self, "ph_on", False):
                 self.ph += f
@@ -186,7 +203,10 @@ class FaxRx:
         if getattr(self, "aligned", False) and self.since > 200:
             corr = d / FAX_W * self.period / self.since
             if abs(corr) < self.period * 0.002:
+                corr = max(-self.period * self.PPM_STEP, min(self.period * self.PPM_STEP, corr))
                 self.period += corr; self.ppm = (self.period / (RX_RATE * 60 / FAX_LPM) - 1) * 1e6
+        if self.how != "tone" or time.time() - self.t0 > 90:            # (lined up on the phasing lines alone: its start tone was lost)
+            self.t0 = time.time() - len(h) * 60 / FAX_LPM - 5; self.how = "phasing"
         self.state = "image"; self.rows = []; self.ph_at = []; self.drop_ph = True; self.pend = []; self.miss = 0
         self.phased = self.aligned = True; self.since = 0
         self.skip = int(round(m * self.period / FAX_W))  # the pulse marks where a line starts: lines from there on
@@ -218,8 +238,11 @@ class FaxRx:
             e = darkest(seg + seg[:w], max(0, p - n // 8), p + n // 8) if p >= n // 8 else darkest(seg + seg[:w], 0, p + n // 8)
             es.append((k, e))
         K = len(es); mk = sum(k for k, _ in es) / K; me = sum(e for _, e in es) / K
-        sl = sum((k - mk) * (e - me) for k, e in es) / max(1e-9, sum((k - mk) ** 2 for k, _ in es))
-        sl = max(-n * 0.002, min(n * 0.002, sl))           # (at most 0.2 %: a clock further off than that is a wrong fit)
+        S = sorted((e2 - e1) / (k2 - k1) for i, (k1, e1) in enumerate(es) for k2, e2 in es[i + 1:])
+        sl = S[len(S) // 2]                              # the slant: the median of the slopes between every two lines (noise
+                                                         # moves a few pulses a long way; a straight-line fit followed them)
+        was = self.period - n; d = n * self.PPM_STEP     # a sound card's clock doesn't change: at most PPM_STEP from the last
+        sl = max(was - d, min(was + d, sl))
         e0 = me - sl * mk; self.period = n + sl; self.phased = True
         self.ppm = (self.period / (RX_RATE * 60 / FAX_LPM) - 1) * 1e6        # (kept for the next chart, and for manual starts)
         first = e0 + 30 * sl                               # the first chart line's start, from the start of what follows phasing

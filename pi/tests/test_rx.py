@@ -36,6 +36,13 @@ waitfor(lambda: R()["fax"]["lines"]>=2,10); t("... the chart so far as PNG",w is
 w=waitfor(lambda: R()["charts"],60); C=R()["charts"]
 t("... the chart kept when the stop tone comes",w is not None and C and "New Orleans" in C[0]["station"],C[:1])
 if C: t("... the chart itself",req(A,"/wefax/"+C[0]["name"])[0]==200)
+import struct as _st
+def pngwh(f): d=open(f,"rb").read(24); return _st.unpack(">II",d[16:24])
+if C:
+    n=C[0]["name"]; lw,lh=pngwh("wefax/"+n); ow,oh=pngwh("wefax/original/"+n)
+    t("... kept labelled (a strip on top), and as received in original/",lw==ow==1809 and lh>oh>=20 and req(A,"/wefax/original/"+n)[0]==200,(n,lw,lh,ow,oh))
+    t("... named by when it started and the station (a start tone: 'tone')",n.startswith(time.strftime("%Y%m%d",time.gmtime())) and "-New-Orleans-NMG" in n and "chart" in C[0],C[0])
+t("no files outside original/ either",req(A,"/wefax/original/..%2F..%2Fsettings.json")[0]==404)
 t("no files outside the gallery",req(A,"/wefax/..%2Fsettings.json")[0]==404)
 r=rx(op="set",fax_ppm=-135); t("clock correction setting",r[0]==200 and R()["fax"]["ppm"]==-135)
 r=rx(op="fax_start"); time.sleep(1); t("Start now begins a chart at once",R()["fax"]["state"]=="image")
@@ -129,5 +136,45 @@ t("a stop tone in heavy noise still ends the chart",g and g[0][1]=="stop tone",[
 # 5. the old kind of phasing (white, black pulse) still works from the start tone
 g=run(X.fax_encode(c1)); fd=frame_at(g[0][0]) if g else None
 t("white phasing with a black pulse still lines up",g and (fd<0.03 or fd>0.99),fd)
+
+# 6. a sound card clock 80 ppm off, in noise: the phasing measures it, and one noisy phasing can't move it far
+def stretch(sig, ppm):
+    f=1+ppm*1e-6; return [sig[int(i/f)] for i in range(int(len(sig)*f))]     # a sound card running ppm fast (nearest sample)
+def run2(sig, ppm=0.0):
+    got=[]; f=X.FaxRx(on_done=lambda rx: got.append((list(rx.rows),rx.why,rx.ppm)), ppm=ppm)
+    for i in range(0,len(sig),2400): f.feed(sig[i:i+2400])
+    f.stop("end"); return got
+c3=chart(30,2)
+g=run2(noisy(stretch(X.fax_encode(c3,noaa=True),80),0.7,4))
+t("a clock 80 ppm off: measured from the phasing",g and abs(g[0][2]-80)<30,[round(p) for _,_,p in g])
+if g: fe=frame_at(g[0][0]); t("... and the chart straight (lined up)",fe<0.03 or fe>0.99,fe)
+g=run2(noisy(stretch(X.fax_encode(c3,noaa=True),600),0.7,5),ppm=-150)
+t("a phasing far from the last correction moves it at most 100 ppm",g and -251<=g[0][2]<=-49,[round(p) for _,_,p in g])
+# chart names from the timetables (ft897_faxtimes) and the label strip (ft897_faxlabel)
+import calendar, ft897_faxtimes as FT, ft897_faxlabel as FL
+TT="""TRANS TIME  CONTENTS OF TRANSMISSION                RPM/IOC   VALID MAP
+0230/1400  TEST PATTERN                             120/576
+0325/1525  SURFACE ANALYSIS (PART 1 NE ATLANTIC)    120/576   00/12   2
+0338/1538  SURFACE ANALYSIS (PART 2 NW ATLANTIC)    120/576   00/12   3
+0402/1723  (REBROADCAST OF 0325/1525 NE ATLANTIC)   120/576   00/12   2
+----/1810  24HR SURFACE FORECAST                    120/576   1200    8
+0845/1955  48HR SURFACE FORECAST                    120/576   00/12   4
+"""
+P=FT.parse(TT); D=dict(P)
+t("timetable read: both times of a line, '----' skipped",D.get(205)=="SURFACE ANALYSIS (PART 1 NE ATLANTIC)" and D.get(925) and 1090 in D and len(P)==11,P)
+t("... a rebroadcast named after the chart it repeats",D.get(242)=="SURFACE ANALYSIS (PART 1 NE ATLANTIC) (rebroadcast)",D.get(242))
+ts=lambda h,m,s=0: calendar.timegm((2026,12,2,h,m,s))
+X=FT.FaxTimes("fax-times-test.json")
+t("chart on its start tone: the nearest in the timetable",X.chart("Boston NMF",ts(3,25,4),True)=="SURFACE ANALYSIS (PART 1 NE ATLANTIC)")
+t("... joined partway through: the one before",X.chart("Boston NMF",ts(3,31),False)=="SURFACE ANALYSIS (PART 1 NE ATLANTIC)")
+t("... nothing near: no name",X.chart("Boston NMF",ts(12,0),True)=="")
+t("... across midnight",X.chart("New Orleans NMG",ts(23,59,50),True)=="TEST PATTERN")
+n=X.refresh(lambda u: TT if "marsh" in u else "not a timetable")
+t("refresh: a good download is used, a bad one keeps the old timetable",n==1 and dict(X.t["Boston NMF"])==D and len(X.t["New Orleans NMG"])>20 and "New Orleans" in X.err,(n,X.err))
+Y=FT.FaxTimes("fax-times-test.json"); t("... and kept for next time",dict(Y.t["Boston NMF"])==D)
+os.remove("fax-times-test.json")
+R2=FL.label([bytes(1809)]*10,["Boston NMF - Surface Analysis","2026-12-02 03:25 UTC"],1809)
+t("label strip: on top, full width, white text on black",len(R2)>10+40 and all(len(r)==1809 for r in R2) and 255 in R2[20] and R2[-1]==bytes(1809),len(R2))
+
 
 print(f"{ok} passed, {bad} failed")

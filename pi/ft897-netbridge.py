@@ -32,6 +32,8 @@ import ft897_cw as cwm
 import ft897_kb as kbm
 import ft897_sstv as svm
 import ft897_rx as rxm
+import ft897_faxtimes as fxt
+import ft897_faxlabel as fxl
 import ft897_sched as sch
 import ft897_prop
 import ft897_fldigi as flm
@@ -1100,22 +1102,46 @@ def rx_save():
         with open(RX_FILE + ".tmp", "w") as f: json.dump(rxset, f)
         os.replace(RX_FILE + ".tmp", RX_FILE)
     except OSError as e: log(f"receive.json not saved: {e}")
+FAX_NAME = r"(\d{8}-\d{6}-[A-Za-z0-9-]{1,30}(?:--[A-Za-z0-9-]{1,80})?\.png)"     # date-time (UTC, when the chart started)-station[--chart name].png
+FAX_ORIG = os.path.join(FAX_DIR, "original")            # the same charts as received: no label
+FAXT = fxt.FaxTimes(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fax-times.json") if a.dummy else os.path.expanduser("~/.local/state/ft897-fax-times.json"))
+def fax_slug(s, n): return re.sub(r"-+", "-", re.sub(r"[^A-Za-z0-9]+", "-", s)).strip("-")[:n].strip("-")
+def fax_label(rx, end):
+    """-> (file name, label lines) for a chart that just ended: its time, station, frequency and (from the station's
+    timetable) which chart it is."""
+    t0 = getattr(rx, "t0", end - len(rx.rows) * 60 / rxm.FAX_LPM); how = getattr(rx, "how", "hand")
+    station = rxset["fax_station"]; chart = FAXT.chart(station, t0, how != "hand")
+    def utc(t, f="%Y-%m-%d %H:%M"): return time.strftime(f, time.gmtime(t))
+    loc = time.localtime(t0); local = time.strftime("%b %d, %I:%M %p ", loc).replace(" 0", " ") + (loc.tm_zone or "local")
+    how_w = {"tone": "started on its start tone", "phasing": "lined up on its phasing (start tone not heard)",
+             "hand": "started by hand partway through"}.get(how, "")
+    lines = [f"{station} - {chart.title() if chart else 'chart name not known'}",
+             f"{utc(t0)} UTC ({local}) - {rxset['fax_khz']:g} kHz",
+             f"received to {utc(end, '%H:%M')} UTC, {len(rx.rows)} lines, {how_w}, ended by {rx.why}"]
+    tag = fax_slug(station, 30) or "fax"
+    name = time.strftime("%Y%m%d-%H%M%S", time.gmtime(t0)) + f"-{tag}" + (f"--{fax_slug(chart.title(), 80)}" if chart else "") + ".png"
+    return name, lines
 def fax_list(fresh=False):
     if not fresh and time.time() - fax_gal["at"] < 2: return fax_gal["list"]
-    try: L = sorted((n for n in os.listdir(FAX_DIR) if re.fullmatch(r"\d{8}-\d{6}-[A-Za-z0-9-]{1,30}\.png", n)), reverse=True)
+    try: L = sorted((n for n in os.listdir(FAX_DIR) if re.fullmatch(FAX_NAME, n)), reverse=True)
     except OSError: L = []
-    fax_gal["list"] = [{"name": n, "station": n[16:-4].replace("-", " "), "t": int(datetime.datetime.strptime(n[:15], "%Y%m%d-%H%M%S").replace(tzinfo=datetime.timezone.utc).timestamp())} for n in L]
+    fax_gal["list"] = [{"name": n, "station": n[16:-4].split("--")[0].replace("-", " "), "chart": "--".join(n[16:-4].split("--")[1:]).replace("-", " "),
+                        "t": int(datetime.datetime.strptime(n[:15], "%Y%m%d-%H%M%S").replace(tzinfo=datetime.timezone.utc).timestamp())} for n in L]
     fax_gal["at"] = time.time(); return fax_gal["list"]
 def fax_done(rx):
     """A chart ended: keep it, and the clock correction its phasing measured."""
     try:
         os.makedirs(FAX_DIR, exist_ok=True)
-        tag = re.sub(r"[^A-Za-z0-9]+", "-", rxset["fax_station"]).strip("-")[:30] or "fax"
-        name = time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + f"-{tag}.png"
-        with open(os.path.join(FAX_DIR, name + ".tmp"), "wb") as f: f.write(rxm.png_grey(rx.rows, rxm.FAX_W))
-        os.replace(os.path.join(FAX_DIR, name + ".tmp"), os.path.join(FAX_DIR, name))
+        os.makedirs(FAX_ORIG, exist_ok=True)
+        name, lines = fax_label(rx, time.time())
+        for d, rows in ((FAX_ORIG, rx.rows), (FAX_DIR, fxl.label(rx.rows, lines, rxm.FAX_W))):     # as received, then labelled
+            with open(os.path.join(d, name + ".tmp"), "wb") as f: f.write(rxm.png_grey(rows, rxm.FAX_W))
+            os.replace(os.path.join(d, name + ".tmp"), os.path.join(d, name))
         for old in fax_list(True)[rxset["keep"]:]: os.remove(os.path.join(FAX_DIR, old["name"]))
-        fax_list(True); log(f"weather fax: chart received, {len(rx.rows)} lines ({rx.why}): {name}")
+        kept = {x["name"] for x in fax_list(True)}
+        for n in os.listdir(FAX_ORIG):
+            if n.endswith(".png") and n not in kept: os.remove(os.path.join(FAX_ORIG, n))
+        log(f"weather fax: chart received, {len(rx.rows)} lines ({rx.why}): {name}")
     except OSError as e: log(f"weather fax chart not saved: {e}")
     if getattr(rx, "phased", False) and abs(rx.ppm - rxset["fax_ppm"]) > 0.5:
         rxset["fax_ppm"] = round(rx.ppm, 1); rx_save(); log(f"weather fax: clock correction now {rxset['fax_ppm']} ppm (from the phasing)")
@@ -1248,6 +1274,7 @@ def rx_op(ip, j, admin=False):
     if op == "on": return rx_on(j.get("kind") if j.get("kind") in ("fax", "navtex", "clock", "wspr") else None)
     if op == "fax_start":
         if not st["rx"] or rxset["kind"] != "fax": return 1, "choose Weather fax first"
+        if fax_rx.state == "wait": log(f"weather fax: started by hand; {fax_rx.tone_words()}")
         fax_rx.start_now(); return 0, ""
     if op == "fax_stop": fax_rx.stop("stopped"); return 0, ""
     if op == "fax_delete":
@@ -1255,6 +1282,8 @@ def rx_op(ip, j, admin=False):
         if not any(x["name"] == n for x in fax_list(True)): return 1, "no such chart"
         try: os.remove(os.path.join(FAX_DIR, n))
         except OSError as e: return 1, str(e)
+        try: os.remove(os.path.join(FAX_ORIG, n))
+        except OSError: pass
         fax_list(True); return 0, ""
     if op == "wspr_now" and a.dummy:                   # test mode only: start a slot now, not at the next even minute
         wspr["force"] = True; wspr["rec"] = None; return 0, ""
@@ -1306,6 +1335,8 @@ def prop_loop():
             else:
                 try: PROP.refresh(rxm.FAX_STATIONS, ll, now, ssn); PROP.err = ""
                 except (OSError, subprocess.SubprocessError, ValueError) as e: PROP.err = f"VOACAP did not run: {e}"
+        if not a.dummy and FAXT.due():                  # the fax stations' timetables (chart names), about once a week
+            n = FAXT.refresh(); log(f"weather fax: {n} of {len(fxt.FILES)} station timetables downloaded from NOAA" + (f" ({FAXT.err})" if FAXT.err else ""))
         time.sleep(3 if a.dummy else 120)
 def fax_rel(name, now):
     """{kHz: reliability 0..1} predicted for a fax station at this hour ({} = no prediction)."""
@@ -1462,6 +1493,7 @@ def sched_start(e, s, now, back=False):
     with sched_lock:
         tp = sch.tp_due(s) if e["what"] == "fax" and not back else None
         if e["what"] == "fax" and sched.pop("tp_test", False): tp = datetime.datetime.now(datetime.timezone.utc)    # (test mode only)
+        if e["what"] == "fax": fax_rx.tone_best(True)          # (the run's own start-tone readings, logged at its end)
         sched["run"] = {"key": k, "id": e["id"], "what": e["what"], "name": e["name"], "started": time.time(), "end": sch.end_of(e, s).timestamp(),
                         "owner": st["owner"], "tp_at": tp.timestamp() if tp else None, "scan": e["what"] == "fax" and e.get("scan") is not False}
         sched["status"][k] = {"state": "running", "note": note}; sched["waiting"] = ""
@@ -1517,7 +1549,7 @@ def sched_tp(run):
     k = rxset["fax_khz"]; t0 = time.strftime("%H:%M", time.gmtime(at)); t1 = time.strftime("%H:%M:%S", time.gmtime(now))
     if heard: slog(f"{run['name']}: test pattern check: a start tone heard at {t1}Z on {k:g} kHz{sl}: {rxset['fax_station']} is reaching you")
     else: slog(f"{run['name']}: test pattern check: no start tone from {t0}Z to {t1}Z on {k:g} kHz{sl}: {rxset['fax_station']} "
-               "may not be reaching you on this frequency (or sent no test pattern)")
+               f"may not be reaching you on this frequency (or sent no test pattern); {fax_rx.tone_words()}")
 def sched_stop(run):
     if run["what"] in RX_KINDS: fax_rx.stop("schedule"); rx_set(False, "schedule")
     elif run["what"] == "aprs": ap_stop("schedule")
@@ -1580,6 +1612,7 @@ def sched_tick():
         with sched_lock:
             sched["status"][run["key"]] = {"state": "done", "note": ""} if over else {"state": "interrupted", "note": f"for {T[0]['name']}" if T else ""}
             sched["run"] = None
+        if run["what"] == "fax": slog(f"{run['name']}: {fax_rx.tone_words()}")
         sched_stop(run)
         if T is None:
             w = sched_restore(); slog(f"{run['name']}: over, the radio is back as it was" + (f" ({w} on again)" if w else "")); sched_save(); return
@@ -4505,10 +4538,10 @@ class Web(BaseHTTPRequestHandler):
         if self.path == "/api/aprs": return self.reply(200, ap_full())
         if self.path.split("?")[0] == "/wefax/live.png":
             d = fax_live_png(); return self.reply(200, d, "image/png") if d else self.reply(404, {"error": "no chart coming in"})
-        m = re.fullmatch(r"/wefax/(\d{8}-\d{6}-[A-Za-z0-9-]{1,30}\.png)", self.path.split("?")[0])
+        m = re.fullmatch(r"/wefax/(original/)?" + FAX_NAME, self.path.split("?")[0])
         if m:
             try:
-                with open(os.path.join(FAX_DIR, m[1]), "rb") as f: return self.reply(200, f.read(), "image/png")
+                with open(os.path.join(FAX_ORIG if m[1] else FAX_DIR, m[2]), "rb") as f: return self.reply(200, f.read(), "image/png")
             except OSError: return self.reply(404, {"error": "not found"})
         if self.path.split("?")[0] == "/sstv/live.png":
             d = sv_live_png(); return self.reply(200, d, "image/png") if d else self.reply(404, {"error": "no picture coming in"})
@@ -4594,7 +4627,8 @@ class Web(BaseHTTPRequestHandler):
             if not allowed(ip):
                 if self.path == "/api/ptt" and not j.get("on"): return self.reply(200, {"ok": True})
                 return self.reply(403, {"error": why_not()})
-            if self.path in ("/api/ptt", "/api/aprs", "/api/winlink", "/api/rx", "/api/sstv", "/api/kb", "/api/cw", "/api/fl", "/api/packet"):
+            if self.path in ("/api/ptt", "/api/aprs", "/api/winlink", "/api/rx", "/api/sstv", "/api/kb", "/api/cw", "/api/fl", "/api/packet") \
+                    and not (self.path == "/api/rx" and j.get("op") in ("fax_start", "fax_delete")):    # (starting a chart by hand helps a scheduled run)
                 st["user_at"] = time.time()                  # someone is using the radio: the scheduler steps back
             if self.path == "/api/ptt":
                 c, err = web_ptt(ip, j.get("on") is True, j.get("start") is True)

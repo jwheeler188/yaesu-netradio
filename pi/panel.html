@@ -91,7 +91,8 @@ a.btn { color: var(--dim); font-size: 13px; text-decoration: none; padding: 4px 
 .svgal a { display: block; font-size: 11px; color: var(--dim); text-decoration: none; } .svgal img { width: 100%; border-radius: 4px; display: block; }
 .svgal a.sent img { outline: 2px solid var(--warn); }
 .rxtabs button.on { background: var(--on); border-color: var(--accent); }
-#rxfax img.live { width: 100%; background: #111; border-radius: 6px; min-height: 60px; image-rendering: auto; }
+#rxfgal img { height: 120px; object-fit: cover; object-position: top left; }
+#rxfax .live { display: block; margin: 0 auto; max-width: 100%; max-height: 85vh; background: #111; border-radius: 6px; min-height: 60px; image-rendering: auto; }
 .rxmsg { border-bottom: 1px solid var(--edge); padding: 4px 0; } .rxmsg pre { margin: 2px 0 0; white-space: pre-wrap; font: 12px/1.35 ui-monospace, Menlo, Consolas, monospace; }
 #rxclock .big { font: 600 44px/1.1 ui-monospace, Menlo, Consolas, monospace; letter-spacing: 1px; }
 #schtl td, #schtl th, #schtab td, #schtab th { padding: 2px 6px; font-size: 12px; text-align: left; }
@@ -414,11 +415,11 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
           <span class="small">Nothing is transmitted in this mode.</span></div>
         <div id="rxfax">
           <div class="drow"><select id="rxst"></select><select id="rxfk"></select><button id="rxtune" title="Put the radio there (the dial goes 1.9 kHz lower)">Tune</button>
-            <button id="rxfstart" title="Start a chart now (tuned in the middle of one: there was no start tone)">Start now</button><button id="rxfstop">Stop</button>
+            <button id="rxfstart" title="Start a chart now (tuned in the middle of one: there was no start tone)">Start now</button><button id="rxfstop">Stop</button><button id="rxfrot" title="Turn this station's charts a quarter turn to the left on screen (some stations send them sideways). Remembered for each station on this device; the saved files are not changed.">Rotate</button>
             <span class="small">Clock correction</span><input id="rxppm" type="number" step="1" style="width:76px" title="The sound card's clock error in ppm: measured at each chart that starts with phasing; fix it here if a chart leans"><span class="small">ppm</span></div>
           <div class="small" id="rxfst"></div>
           <div class="small" id="rxprop" title="VOACAP prediction for this hour, from the Pi's position, this month's sunspot number, each station's power, an isotropic antenna there and a short whip here. Reliability is the chance the chart is readable."></div>
-          <img class="live" id="rxflive" alt="">
+          <img id="rxflive" alt="" hidden><canvas class="live" id="rxfcv"></canvas>
           <div id="rxfgal" class="svgal"></div>
           <div class="small" style="margin-top:6px">Charts at set times by themselves: the <b>Schedule</b> tab below.
             <a href="https://www.weather.gov/marine/radiofax_charts" target="_blank" rel="noopener">NOAA radiofax schedules</a></div>
@@ -1157,7 +1158,22 @@ function svRender(on) {
   if (g !== SV.gal) { SV.gal = g; $("svgal").innerHTML = v.pictures.slice(0, 24).map(p => `<a href="/sstv/${p.name}" target="_blank" class="${p.sent ? "sent" : ""}" title="${p.sent ? "sent" : "received"} ${esc(p.mode)}"><img src="/sstv/${p.name}" loading="lazy" alt=""><span>${new Date(p.t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })} ${esc(p.mode)}${p.sent ? " · sent" : ""}</span></a>`).join("") || '<span class="small">No pictures yet.</span>'; }
 }
 // ---------- Receive only (mode DRX): weather fax, NAVTEX, WWV clock
-const RXV = { k: null, liveAt: 0, gal: "", msgs: "", opts: "" };
+const RXV = { k: null, liveAt: 0, gal: "", msgs: "", opts: "", st: "", liveSt: "" };
+// Chart rotation: on screen only, a quarter turn at a time, remembered for each station (this browser)
+function faxRots() { try { return JSON.parse(store("fax_rot") || "{}") || {}; } catch (e) { return {}; } }
+function faxRot(st) { return faxRots()[st] || 0; }
+function rotWords(d) { return { 0: "Rotate", 270: "Rotate (turned left)", 180: "Rotate (upside down)", 90: "Rotate (turned right)" }[d] || "Rotate"; }
+function rotDraw(img, deg, cv, maxW) {          // img drawn into cv turned deg (0/90/180/270), at most maxW wide
+  const w = img.naturalWidth, h = img.naturalHeight; if (!w) return;
+  const W = deg % 180 ? h : w, H = deg % 180 ? w : h, k = maxW ? Math.min(1, maxW / W) : 1;
+  cv.width = Math.round(W * k); cv.height = Math.round(H * k);
+  const c = cv.getContext("2d"); c.translate(cv.width / 2, cv.height / 2); c.rotate(deg * Math.PI / 180); c.scale(k, k); c.drawImage(img, -w / 2, -h / 2);
+}
+function faxLive() { rotDraw($("rxflive"), faxRot(RXV.liveSt), $("rxfcv")); }
+function faxThumb(img) {                         // a gallery picture turned like its station's charts
+  const d = faxRot(img.dataset.st); if (!d || img.dataset.turned) return;
+  const cv = document.createElement("canvas"); rotDraw(img, d, cv, 240); img.dataset.turned = "1"; img.src = cv.toDataURL();
+}
 const rxPost = o => post("/api/rx", o);
 document.querySelectorAll(".rxtabs button").forEach(b => b.onclick = () => rxPost({ op: "set", kind: b.dataset.k }));
 function rxFreqOpts(sel, list, cur, fmt) { const h = list.map(v => `<option value="${v}">${fmt(v)}</option>`).join(""); if (sel.dataset.h !== h) { sel.innerHTML = h; sel.dataset.h = h; } if (document.activeElement !== sel) sel.value = String(cur); }
@@ -1168,6 +1184,14 @@ function propBest(name) {                              // the best predicted fre
 $("rxst").onchange = () => { const st = S.rx.stations.find(x => x[0] === $("rxst").value), b = propBest(st[0]); rxPost({ op: "set", fax_station: st[0], fax_khz: b && b[1] > 0 ? b[0] : st[1][0] }); };
 $("rxtune").onclick = () => rxPost({ op: "set", fax_khz: +$("rxfk").value, kind: "fax" });
 $("rxfk").onchange = () => rxPost({ op: "set", fax_khz: +$("rxfk").value });
+$("rxflive").onload = faxLive;
+$("rxfrot").onclick = () => { const r = faxRots(), st = RXV.st; r[st] = ((r[st] || 0) + 270) % 360; store("fax_rot", JSON.stringify(r)); RXV.liveSt = st; faxLive(); RXV.gal = ""; $("rxfrot").textContent = rotWords(r[st]); };
+$("rxfgal").onclick = e => {                     // a turned station's chart opens turned, full size
+  const a = e.target.closest("a"); if (!a || !faxRot(a.dataset.st)) return;
+  e.preventDefault(); const w = window.open(""), im = new Image();
+  im.onload = () => { const cv = document.createElement("canvas"); rotDraw(im, faxRot(a.dataset.st), cv); cv.toBlob(b => { if (w) w.location = URL.createObjectURL(b); }); };
+  im.src = a.href;
+};
 $("rxfstart").onclick = () => rxPost({ op: "fax_start" }); $("rxfstop").onclick = () => rxPost({ op: "fax_stop" });
 $("rxppm").onchange = () => rxPost({ op: "set", fax_ppm: +$("rxppm").value });
 $("rxnk").onchange = $("rxntune").onclick = () => rxPost({ op: "set", nav_khz: +$("rxnk").value, kind: "navtex" });
@@ -1200,10 +1224,11 @@ function rxRender(on) {
     if ($("rxprop").innerHTML !== ph) $("rxprop").innerHTML = ph;
     if (document.activeElement !== $("rxppm")) $("rxppm").value = x.fax.ppm;
     const f = x.fax; $("rxfst").innerHTML = (x.sched_now ? "<b>Scheduled chart.</b> " : "") + (f.state === "wait" ? "Waiting for a chart's start tone (or press Start now)." : f.state === "phasing" ? "Start tone heard: lining up on the phasing signal…" : `Receiving: line ${f.lines}.`) + ` Dial ${(x.dial / 1e6).toFixed(4)} MHz, USB.`;
-    if (f.state === "image" && Date.now() - RXV.liveAt > 3000) { RXV.liveAt = Date.now(); $("rxflive").src = "/wefax/live.png?" + RXV.liveAt; }
-    else if (f.state !== "image" && x.charts[0] && !$("rxflive").src.includes(x.charts[0].name)) $("rxflive").src = "/wefax/" + x.charts[0].name;
+    if (RXV.st !== x.fax_station) { RXV.st = x.fax_station; $("rxfrot").textContent = rotWords(faxRot(RXV.st)); }
+    if (f.state === "image" && Date.now() - RXV.liveAt > 3000) { RXV.liveAt = Date.now(); RXV.liveSt = x.fax_station; $("rxflive").src = "/wefax/live.png?" + RXV.liveAt; }
+    else if (f.state !== "image" && x.charts[0] && !$("rxflive").src.includes(x.charts[0].name)) { RXV.liveSt = x.charts[0].station; $("rxflive").src = "/wefax/" + x.charts[0].name; }
     const g = x.charts.slice(0, 24).map(c => c.name).join();
-    if (g !== RXV.gal) { RXV.gal = g; $("rxfgal").innerHTML = x.charts.slice(0, 24).map(c => `<a href="/wefax/${c.name}" target="_blank"><img src="/wefax/${c.name}" loading="lazy" alt=""><span>${new Date(c.t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })} ${esc(c.station)}</span></a>`).join("") || '<span class="small">No charts yet.</span>'; }
+    if (g !== RXV.gal) { RXV.gal = g; $("rxfgal").innerHTML = x.charts.slice(0, 24).map(c => `<a href="/wefax/${c.name}" target="_blank" data-st="${esc(c.station)}"><img src="/wefax/${c.name}" loading="lazy" alt="" data-st="${esc(c.station)}" onload="faxThumb(this)"><span>${new Date(c.t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })} ${esc(c.station)}${c.chart ? "<br>" + esc(c.chart) : ""}</span></a>`).join("") || '<span class="small">No charts yet.</span>'; }
   }
   if (k === "navtex" && x.nav) {
     rxFreqOpts($("rxnk"), x.navtex_freqs.map(n => n[1]), x.nav_khz, f => (x.navtex_freqs.find(n => n[1] === f) || [f + " kHz"])[0]);

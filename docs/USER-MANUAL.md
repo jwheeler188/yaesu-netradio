@@ -410,6 +410,18 @@ decodes them. **Nothing is transmitted in this mode**: PTT and every sending fea
   - **Noise:** the decoder listens only to 1300–2500 Hz and ignores noise spikes outside fax's black–white range, so a weak
     chart is speckled grey, not salt-and-pepper. Many charts fill only part of the line: the rest arrives as white (a
     blank margin on paper), so a chart sits on the left with white beside it.
+  - **Labels:** each chart is saved with a strip on top: the station, which chart it is, when it started (UTC and your
+    local time), the frequency, and how it started and ended. Which chart it is comes from the station's timetable (NOAA's
+    radiofax schedule files): built in, and downloaded again from NOAA about once a week (a download that doesn't read as a
+    timetable is ignored). The file name says it too: `20261202-032500-Boston-NMF--Surface-Analysis-Part-1-Ne-Atlantic.png`
+    (the time is when the chart started, UTC). The same chart without the strip is kept in `pi/wefax/original/`. To copy
+    charts elsewhere (a NomadNet page, say), copy the files whose names start with a date: `live.png` is the chart still
+    coming in, and only the newest ones are kept (Keep, above).
+  - **Clock correction:** each phasing measures the sound card's clock again, but one phasing can move the correction by at
+    most 100 ppm, so a phasing spoiled by noise can't make the next charts lean.
+  - **Rotate:** some stations (Boston, for one) send their charts sideways. **Rotate** turns the station's charts a quarter
+    turn to the left on screen each time you press it: the chart coming in, the pictures below it and a picture opened
+    full size. It is remembered for each station on that browser; the saved files in `pi/wefax/` are not changed.
 - **Propagation:** with VOACAP installed (`pi/winlink-install.sh` offers it), the station menu shows each station's best
   frequency for this hour and its predicted reliability (the chance a chart is readable), and the frequency menu shows every
   frequency's %, marking those that are off the air at this hour. Picking a station tunes its best predicted frequency.
