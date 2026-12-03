@@ -92,7 +92,7 @@ t("a CW favorite comes back as CW",i and r[0]==200 and x["rig"]["mode"]=="DCW" a
 RXF=os.environ.get("FT897_RX_FILE","rx.raw")
 cmd(a="mode",mode="USB"); cmd(a="freq",hz=7025000); time.sleep(.4); cmd(a="mode",mode="DCW"); time.sleep(.6)
 P=st(A)["cw"]["pitch"]; d0=int(raw("f")); c0=st(A)["rig"]["freq"]
-tone=array.array("h",[int(8000*math.sin(2*math.pi*(P+200)*i/48000)) for i in range(48000*4)]); open(RXF,"wb").write(tone.tobytes()); time.sleep(1.5)
+tone=array.array("h",[int(8000*math.sin(2*math.pi*(P+200)*i/48000)) for i in range(48000*4)]); open(RXF+".tmp","wb").write(tone.tobytes()); os.replace(RXF+".tmp",RXF); time.sleep(1.5)   # (all at once: see test_kb put())
 r=cw(op="zero",f=P+180); time.sleep(.4); x=st(A)
 t("click 20 Hz off a station 200 Hz above the pitch: the pitch moves onto it",r[0]==200 and abs(r[1].get("pitch",0)-P-200)<=4 and abs(x["cw"]["pitch"]-P-200)<=4,r)
 t("... the dial stays, the carrier (what you send) moves up 200 Hz",int(raw("f"))==d0 and abs(x["rig"]["freq"]-c0-200)<=4,(raw("f"),d0,x["rig"]["freq"],c0))

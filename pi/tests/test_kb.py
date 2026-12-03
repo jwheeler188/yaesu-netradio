@@ -21,6 +21,10 @@ def signal(T, text, f, **kw):
         out+=tx.frame(960,0.3)
         if not fin and not tx.queued(): tx.finish(); fin=True
     return bytes(out)+bytes(48000)
+def put(b):
+    """What the "radio" hears, written all at once (the dummy radio reads the file when its time stamp changes: written in
+    place, it could catch it half-written with the final time stamp already set, and play only part of it)."""
+    open(RXF+".tmp","wb").write(b); os.replace(RXF+".tmp",RXF)
 def heard(p0, R, f, **kw):
     """Decodes what went to the radio since byte p0 with receiver R."""
     d=open(RAW,"rb").read()[p0:]; s=array.array("h",d[:len(d)//2*2])
@@ -41,7 +45,7 @@ t("tune: outside the passband refused",kb(op="tune",f=3500)[0]==409)
 
 # receive PSK31: a signal 3 Hz off, found by the AFC
 msg_="CQ CQ de N0CALL N0CALL pse k"
-open(RXF,"wb").write(signal(kbm.PskTx,"\n"+msg_+"\n",1003))
+put(signal(kbm.PskTx,"\n"+msg_+"\n",1003))
 w=waitfor(lambda: msg_ in K()["rx"], 40)
 k=K(); t("PSK31 received and decoded",w is not None,(k["rx"][-80:],k["q"],k["f"]))
 t("... the AFC followed it to 1003 Hz",abs(k["f"]-1003)<=1,k["f"])
@@ -77,7 +81,7 @@ t("not from a computer that is not in control",r[0]==403,r)
 # RTTY
 r=kb(op="set",mode="rtty",rev=False); t("RTTY chosen",r[0]==200 and K()["mode"]=="rtty")
 msg2="CQ TEST DE N0CALL 599 73"
-open(RXF,"wb").write(signal(kbm.RttyTx,"\n"+msg2+"\n",1500))
+put(signal(kbm.RttyTx,"\n"+msg2+"\n",1500))
 r=kb(op="tune",f=1500,search=False); time.sleep(.3)
 w=waitfor(lambda: msg2 in K()["rx"], 30); t("RTTY received and decoded",w is not None,K()["rx"][-80:])
 p0=mark(); kb(op="text",text="ryry de n0call 599 tu 73\n",end=True)
@@ -90,7 +94,7 @@ kb(op="set",rev=False)
 
 # click to tune: the signal nearest the click
 kb(op="set",mode="psk31")
-open(RXF,"wb").write(signal(kbm.PskTx,"tune "*24,1240)); time.sleep(4)   # (long enough to still be playing at the click)
+put(signal(kbm.PskTx,"tune "*24,1240)); time.sleep(4)   # (long enough to still be playing at the click)
 r=kb(op="tune",f=1228); t("a click 12 Hz off lands on the signal",r[0]==200 and abs(r[1]["f"]-1240)<=4,r)
 
 # All signals: every signal at once, each with its own receiver; a click on one puts the receiver (and the sending) on it
@@ -104,7 +108,7 @@ def mix(*parts):
 def SG(): return K()["sigs"]
 t("All signals on by default",K()["browse"] is True)
 m1="CQ CQ de N0AAA N0AAA pse k"; m2="N0BBB de N0CCC ur 599 599 btu"
-open(RXF,"wb").write(mix(signal(kbm.PskTx,"\n"+m1+"\n",700),signal(kbm.PskTx,"\n"+m2+"\n",1700)))
+put(mix(signal(kbm.PskTx,"\n"+m1+"\n",700),signal(kbm.PskTx,"\n"+m2+"\n",1700)))
 w=waitfor(lambda: any(m1[3:] in c["text"] for c in SG()) and any(m2[3:] in c["text"] for c in SG()),40)
 sg=SG(); t("two PSK31 stations decoded at once",w is not None,[(c["f"],c["text"][-40:]) for c in sg])
 a1=next((c for c in sg if m1[3:] in c["text"]),{}); a2=next((c for c in sg if m2[3:] in c["text"]),{})
@@ -120,7 +124,7 @@ kb(op="set",browse=False); time.sleep(.6); t("All signals off: no list",K()["sig
 kb(op="set",browse=True)
 kb(op="set",mode="rtty"); time.sleep(.5)
 r1="CQ TEST DE N0DDD N0DDD K"; r2="N0EEE 599 TU DE N0FFF"
-open(RXF,"wb").write(mix(signal(kbm.RttyTx,"\n"+r1+"\n",900),signal(kbm.RttyTx,"\n"+r2+"\n",2000)))
+put(mix(signal(kbm.RttyTx,"\n"+r1+"\n",900),signal(kbm.RttyTx,"\n"+r2+"\n",2000)))
 w=waitfor(lambda: any(r1[4:] in c["text"] for c in SG()) and any(r2[4:] in c["text"] for c in SG()),40)
 t("two RTTY stations decoded at once",w is not None,[(c["f"],c["text"][-40:]) for c in SG()])
 cmd(a="freq",hz=7071000); time.sleep(1.5)
