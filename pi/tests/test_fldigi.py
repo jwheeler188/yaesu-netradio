@@ -44,6 +44,8 @@ fl(op="set",mode="MT63-1KL",f=1200,afc=False)
 t("mode and audio frequency go to fldigi",waitfor(lambda: fk()["mode"]=="MT63-1KL" and fk()["carrier"]==1200 and fk()["afc"] is False,5) is not None,fk())
 r=fl(op="tune",f=900); t("tune: a click on the waterfall moves fldigi's carrier",r[0]==200 and r[1].get("f")==900 and waitfor(lambda: fk()["carrier"]==900,3) is not None,(r,fk()))
 t("tune: outside the passband refused",fl(op="tune",f=3500)[0]==409)
+fl(op="set",mode="Cont-4/250")
+t("Contestia 4/250: offered, and sent to fldigi by its own (mixed case) name",any(m[0]=="Cont-4/250" and m[2]==250 for m in F()["modes"]) and waitfor(lambda: fk()["mode"]=="Cont-4/250",5) is not None and F()["width"]==250,(fk(),F()["width"]))
 fl(op="set",mode="OLIVIA-8/500",f=1500)
 waitfor(lambda: fk()["carrier"]==1500,3)
 # RxID and Reverse: the panel's switches go to fldigi; when RxID finds a station, fldigi changes mode and the panel follows

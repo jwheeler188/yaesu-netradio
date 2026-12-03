@@ -12,6 +12,7 @@ import html, re, xmlrpc.client
 MODES = [
     ("OLIVIA-8/250", "Olivia 8/250", 250), ("OLIVIA-8/500", "Olivia 8/500", 500), ("OLIVIA-16/500", "Olivia 16/500", 500),
     ("OLIVIA-32/1K", "Olivia 32/1000", 1000), ("CONTESTIA", "Contestia", 500),
+    ("Cont-4/250", "Contestia 4/250", 250),                     # (fldigi's own name for this one is mixed case)
     ("MFSK16", "MFSK16", 316), ("MFSK32", "MFSK32", 630),
     ("THOR16", "Thor 16", 355), ("THOR22", "Thor 22", 524),
     ("MT63-500L", "MT63 500", 500), ("MT63-1KL", "MT63 1000", 1000), ("MT63-2KL", "MT63 2000", 2000),

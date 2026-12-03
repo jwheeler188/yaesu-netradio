@@ -713,7 +713,7 @@ fldigi's settings are not touched).
 
 - **Install once:** `sudo apt install --no-install-recommends fldigi xvfb` (about 8.6 MB with flmsg and flamp). The loopback
   sound card from [3.6](#36-winlink-on-the-pi-optional) is needed too. Until both are there the mode says what is missing.
-- **Modes:** Olivia 8/250, 8/500, 16/500 and 32/1000, Contestia, MFSK16 and MFSK32, Thor 16 and 22, MT63 500, 1000 and 2000,
+- **Modes:** Olivia 8/250, 8/500, 16/500 and 32/1000, Contestia and Contestia 4/250, MFSK16 and MFSK32, Thor 16 and 22, MT63 500, 1000 and 2000,
   Feld Hell and PSK63. Olivia and Contestia copy well below the noise but are slow; MT63 is robust, fast and wide (the NBEMS
   nets use MT63 2000 on VHF and Olivia or MT63 on HF); MFSK and Thor are in between; Feld Hell prints the text as a picture.
   The width is shown in the list and as two pink lines on the waterfall.
