@@ -29,6 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ft897_access as acc
 from ft897_lsb import Invert, PIVOT
 import ft897_cw as cwm
+import ft897_bcast as bcm
 import ft897_kb as kbm
 import ft897_sstv as svm
 import ft897_rx as rxm
@@ -1053,7 +1054,9 @@ def sv_live_png():
 RX_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "receive.json")
 FAX_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wefax")
 NAV_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "navtex.json")
-RXDEF = {"kind": "fax", "fax_station": "New Orleans NMG", "fax_khz": 8503.9, "fax_ppm": 0.0, "nav_khz": 518.0, "wwv_khz": 10000.0, "wspr_khz": 14095.6, "keep": 50, "sched": []}
+RXDEF = {"kind": "fax", "fax_station": "New Orleans NMG", "fax_khz": 8503.9, "fax_ppm": 0.0, "nav_khz": 518.0, "wwv_khz": 10000.0, "wspr_khz": 14095.6, "keep": 50, "sched": [],
+         "bc_band": "FM", "bc_khz": 0.0, "bc_call": "", "bc_grid": "", "bc_lang": "E", "bc_americas": True}
+BC_RANGE = {"FM": (76000, 108000), "AM": (530, 1710), "SW": (2300, 26100)}     # kHz
 WSPR_BANDS = [("160 m", 1836.6), ("80 m", 3568.6), ("60 m", 5287.2), ("40 m", 7038.6), ("30 m", 10138.7), ("20 m", 14095.6), ("17 m", 18104.6),
               ("15 m", 21094.6), ("12 m", 24924.6), ("10 m", 28124.6), ("6 m", 50293.0)]      # dial frequencies (USB); WSPR is 1400-1600 Hz up
 WSPR_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wspr-run") if a.dummy else os.path.expanduser("~/.local/state/ft897-wspr")
@@ -1079,7 +1082,18 @@ def rx_clean(j):
     ch = []
     if not isinstance(j, dict): return ch
     num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
-    if j.get("kind") in ("fax", "navtex", "clock", "wspr") and j["kind"] != rxset["kind"]: rxset["kind"] = j["kind"]; ch.append("kind")
+    if j.get("kind") in RX_ALL and j["kind"] != rxset["kind"]: rxset["kind"] = j["kind"]; ch.append("kind")
+    if j.get("bc_band") in BC_RANGE and j["bc_band"] != rxset["bc_band"]: rxset["bc_band"] = j["bc_band"]; ch.append("bc_band")
+    if num(j.get("bc_khz")):
+        lo, hi = BC_RANGE[rxset["bc_band"]]
+        if lo <= j["bc_khz"] <= hi and float(j["bc_khz"]) != rxset["bc_khz"]: rxset["bc_khz"] = float(j["bc_khz"]); ch.append("bc_khz")
+    if isinstance(j.get("bc_call"), str):
+        c = j["bc_call"].strip().upper()
+        if c == "" or re.fullmatch(r"[A-Z0-9]{3,7}", c): rxset["bc_call"] = c; ch.append("bc_call")
+    if isinstance(j.get("bc_grid"), str) and (j["bc_grid"].strip() == "" or bcm.grid_ok(j["bc_grid"].strip())):
+        rxset["bc_grid"] = j["bc_grid"].strip(); ch.append("bc_grid")
+    if isinstance(j.get("bc_lang"), str) and len(j["bc_lang"]) <= 4: rxset["bc_lang"] = j["bc_lang"]; ch.append("bc_lang")
+    if isinstance(j.get("bc_americas"), bool): rxset["bc_americas"] = j["bc_americas"]; ch.append("bc_americas")
     st_ = {n: f for n, f in rxm.FAX_STATIONS}
     if j.get("fax_station") in st_: rxset["fax_station"] = j["fax_station"]; ch.append("fax_station")
     if num(j.get("fax_khz")) and 1600 <= j["fax_khz"] <= 30000: rxset["fax_khz"] = float(j["fax_khz"]); ch.append("fax_khz")
@@ -1181,8 +1195,14 @@ def nav_msg(m):
 fax_rx = rxm.FaxRx(on_done=fax_done)
 nav_rx = rxm.NavRx(1000.0, on_msg=nav_msg)
 wwv_rx = rxm.WwvRx()
+RX_ALL = ("fax", "navtex", "clock", "wspr", "bcast")
+def rx_mode(kind=None):
+    """The radio's mode for a receive kind: broadcast FM in WFM, AM and shortwave broadcast in AM, the decoders in DIG."""
+    k = kind or rxset["kind"]
+    return ("WFM" if rxset["bc_band"] == "FM" else "AM") if k == "bcast" and rxset["bc_khz"] else "PKTUSB"     # (no station yet: as it was)
 def rx_dial(kind=None):
     k = kind or rxset["kind"]
+    if k == "bcast": return int(round(rxset["bc_khz"] * 1000))
     return int(round((rxset["fax_khz"] - 1.9) * 1000 if k == "fax" else (rxset["nav_khz"] - 1.0) * 1000 if k == "navtex"
                      else rxset["wspr_khz"] * 1000 if k == "wspr" else (rxset["wwv_khz"] - 1.0) * 1000))
 def rx_set(on, why=""):
@@ -1204,11 +1224,16 @@ def rx_on(kind=None, tune=True):
     if st["cw"]: cw_leave(False, "receive mode chosen")
     if st["kb"]: kb_set(False, "receive mode chosen")
     if st["sv"]: sv_set(False, "receive mode chosen")
-    for c in (("M PKTUSB 0",) + ((f"F {rx_dial()}",) if tune else ())):
+    md = rx_mode(); bcs = rxset["kind"] == "bcast"
+    if bcs and not rxset["bc_khz"]: cmds = (f"M {md} 0",)              # (Broadcast, no station picked yet: DIG, the dial as it is)
+    elif bcs: cmds = ((f"F {rx_dial()}",) if tune else ()) + (f"M {md} 0",)       # (the dial first: the 897 takes WFM only on 76-108 MHz)
+    else: cmds = (f"M {md} 0",) + ((f"F {rx_dial()}",) if tune else ())
+    tune = tune and (not bcs or bool(rxset["bc_khz"]))
+    for c in cmds:
         r = rig.cmd(c)[0]
         if r != 0: return r, f"the radio refused \"{c}\" (RPRT {r})"
     simplex("receive mode")
-    with lock: st["rig"]["mode"] = "PKTUSB"
+    with lock: st["rig"]["mode"] = md; st["rx_at"] = time.time()
     if tune:
         with lock: st["rig"]["freq"] = rx_dial()
     if rxset["kind"] == "clock": wwv_rx.reset()
@@ -1222,7 +1247,7 @@ def rx_dec_loop():
             else: fax_rx.feed(x)
         elif k == "navtex": nav_rx.feed(x)
         elif k == "wspr": wspr_feed(x, time.time())
-        else: wwv_rx.feed(x, time.time())
+        elif k == "clock": wwv_rx.feed(x, time.time())
 # ---- WSPR: each two-minute slot (from an even UTC minute) recorded at 12 kHz and handed to wsprd (from WSJT-X)
 def wspr_feed(x, now):
     """Records from second 0 of an even UTC minute for 115 s (WSPR starts at second 1 and lasts 110.6 s), then decodes."""
@@ -1281,7 +1306,7 @@ def wspr_decode(rec, start, dial):
     except (OSError, subprocess.SubprocessError) as e: wspr["err"] = f"wsprd: {e}"; log(f"WSPR: {e}")
     finally: wspr["busy"] = False
 def rx_feed(d):
-    if st["rx"] and not st["keyed"]:
+    if st["rx"] and not st["keyed"] and rxset["kind"] != "bcast":          # (broadcast radio: nothing to decode)
         try: rx_q.put_nowait(d)
         except queue.Full: pass
 def rx_idle():
@@ -1293,10 +1318,18 @@ def rx_op(ip, j, admin=False):
     if op == "set":
         ch = rx_clean(j)
         if ch: rx_save()
-        if st["rx"] and any(k in ch for k in ("kind", "fax_khz", "nav_khz", "wwv_khz")) and j.get("tune", True):
+        if st["rx"] and any(k in ch for k in ("kind", "fax_khz", "nav_khz", "wwv_khz", "bc_khz")) and j.get("tune", True) and \
+                (rxset["kind"] != "bcast" or rxset["bc_khz"]):
             return rx_on()
         return 0, ""
-    if op == "on": return rx_on(j.get("kind") if j.get("kind") in ("fax", "navtex", "clock", "wspr") else None)
+    if op == "on": return rx_on(j.get("kind") if j.get("kind") in RX_ALL else None)
+    if op == "bc_tune":                                 # a broadcast station picked: its band and frequency, and on
+        ch = rx_clean({"bc_band": j.get("band"), "bc_khz": j.get("khz")})
+        if "bc_khz" not in ch and rxset["bc_khz"] != j.get("khz"): return 1, "that frequency is outside the band"
+        rx_save(); return rx_on("bcast")
+    if op == "bc_lookup":
+        if bc["busy"]: return 0, "already looking"
+        threading.Thread(target=bc_lookup, daemon=True).start(); return 0, ""
     if op == "fax_start":
         if not st["rx"] or rxset["kind"] != "fax": return 1, "choose Weather fax first"
         if fax_rx.state == "wait": log(f"weather fax: started by hand; {fax_rx.tone_words()}")
@@ -1332,6 +1365,8 @@ def rx_state():
     if k == "navtex" or not st["rx"]:
         with rx_lock: out["nav"] = {"q": nav_rx.quality(), "text": nav_rx.text[-1500:], "msgs": rx_nav["msgs"][:50]}
     if k == "clock": out["clock"] = wwv_rx.state()
+    if k == "bcast": out["bc"] = {**{x: bc[x] for x in ("loc", "at", "err", "busy", "season")}, "n": {b: len(bc[b.lower()]) for b in ("FM", "AM", "SW")},
+                                  "call": rxset["bc_call"] or my_call()}
     if k == "wspr":
         now = time.time(); nxt = (int(now) // 120 + 1) * 120
         with rx_lock: sp = wspr["spots"][:150]
@@ -1339,6 +1374,58 @@ def rx_state():
                        "secs": round(len(wspr["rec"]) / rxm.RX_RATE) if wspr["rec"] is not None else 0, "decoding": wspr["busy"], "next": int(nxt - now),
                        "err": wspr["err"], "ready": bool(shutil.which("wsprd")), "me": bool(my_ll())}
     return out
+# ---- broadcast radio: FM / AM stations near you (FCC) and shortwave on the air now (EiBi); see ft897_bcast.py
+BC_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bcast.json")
+BC_BASE = os.environ.get("FT897_BC_BASE", "")                 # (tests: one local server stands in for all three)
+BC_KM = {"FM": 100, "AM": 160}
+bc = {"loc": None, "at": 0, "err": "", "busy": False, "season": "", "fm": [], "am": [], "sw": [], "sw_at": 0}
+def my_call():
+    """The operator's call sign as this Pi knows it: APRS, else Winlink, else the packet terminal."""
+    return next((c.split("-")[0] for c in (apset["call"], wlset["call"], pkset["call"]) if c), "")
+def bc_get(url):
+    import urllib.request
+    rq = urllib.request.Request(url, headers={"User-Agent": bcm.UA})
+    with urllib.request.urlopen(rq, timeout=30) as r: return r.read()
+def bc_load():
+    try:
+        with open(BC_FILE) as f: j = json.load(f)
+        for k in ("loc", "at", "season", "fm", "am", "sw", "sw_at"):
+            if k in j: bc[k] = j[k]
+    except (OSError, ValueError, TypeError): pass
+def bc_save():
+    try:
+        with open(BC_FILE + ".tmp", "w") as f: json.dump({k: bc[k] for k in ("loc", "at", "season", "fm", "am", "sw", "sw_at")}, f)
+        os.replace(BC_FILE + ".tmp", BC_FILE)
+    except OSError as e: log(f"bcast.json not saved: {e}")
+def bc_lookup():
+    """Where you are (the grid square typed in, else the call sign's licence), then the FM and AM stations near there, and the
+    shortwave schedule for this season (again at most once a week)."""
+    bc.update(busy=True, err="")
+    try:
+        g = rxset["bc_grid"]; call = rxset["bc_call"] or my_call()
+        if g:
+            la, lo = bcm.grid_latlon(g); loc = {"lat": la, "lon": lo, "grid": g, "where": "", "from": "grid"}
+        else:
+            loc = dict(bcm.lookup_call(call, bc_get, BC_BASE or bcm.CALLOOK), **{"from": call})
+        la, lo = round(loc["lat"], 2), round(loc["lon"], 2)          # (about 1 km: all the FCC needs)
+        for b in ("FM", "AM"):
+            bc[b.lower()] = bcm.fcc_parse(bc_get(bcm.fcc_url(b, la, lo, BC_KM[b], BC_BASE or bcm.FCC)).decode("latin-1"), b)
+        sea = bcm.season(datetime.datetime.now(datetime.timezone.utc))
+        if sea != bc["season"] or time.time() - bc["sw_at"] > 7 * 86400 or not bc["sw"]:
+            bc["sw"] = bcm.eibi_parse(bc_get(f"{BC_BASE or bcm.EIBI}/dx/sked-{sea}.csv").decode("latin-1")); bc["season"] = sea; bc["sw_at"] = time.time()
+        bc.update(loc=loc, at=time.time()); bc_save()
+        log(f"broadcast stations: {len(bc['fm'])} FM and {len(bc['am'])} AM within {BC_KM['FM']} / {BC_KM['AM']} km of {loc['grid']}, "
+            f"{len(bc['sw'])} shortwave schedule lines ({bc['season']})")
+    except ValueError as e: bc["err"] = str(e)
+    except OSError as e: bc["err"] = f"the lookup failed: {e}"
+    finally: bc["busy"] = False
+AMERICAS = ("NAm", "Am", "ENA", "WNA", "CNA", "USA", "LAm", "CAm", "Car", "SAm", "NAO", "Cub", "MEX")
+def bc_list(band):
+    if band == "SW":
+        L = bcm.on_air(bc["sw"], datetime.datetime.now(datetime.timezone.utc), rxset["bc_lang"])
+        if rxset["bc_americas"]: L = [r for r in L if any(r["target"].startswith(a) or r["target"] == a for a in AMERICAS)]
+        return L
+    return bc[band.lower()]
 def fax_live_png():
     with fax_rx.l:
         if fax_rx.state != "image" or not fax_rx.rows: return None
@@ -1612,6 +1699,7 @@ def sched_adopt(e, s):
             sched["status"][sch.key(e, s)] = {"state": "running", "note": "resumed"}
         slog(f"{e['name']}: resumed (already running)"); return True
     return False
+FAX_OVERRUN = 20 * 60                 # a fax run whose time is up mid-chart goes on until the chart ends: at most this (a chart's 20 min)
 def sched_tick():
     now = datetime.datetime.now(datetime.timezone.utc)
     with sched_lock:
@@ -1641,6 +1729,11 @@ def sched_tick():
             sched_save(); return
         if st["keyed"]: return                                       # never in the middle of a transmission
         over = time.time() >= run["end"] - 1
+        if (over and T is None and run["what"] == "fax" and fax_rx.state in ("phasing", "image")
+                and time.time() < run["end"] + FAX_OVERRUN):                 # time's up with a chart coming in: let it finish
+            if not run.get("overrun"):
+                run["overrun"] = True; slog(f"{run['name']}: time's up, but a chart is coming in: kept on until it ends (up to {FAX_OVERRUN // 60} min)")
+            return
         with sched_lock:
             sched["status"][run["key"]] = {"state": "done", "note": ""} if over else {"state": "interrupted", "note": f"for {T[0]['name']}" if T else ""}
             sched["run"] = None
@@ -1787,7 +1880,7 @@ def tx_block():
     """Asked before the radio is keyed, on every path: why transmitting is not allowed now ("" = go ahead). Reads the
     frequency from the radio, as its dial may have been turned. With split on, the other VFO is the one that transmits."""
     with lock: st["tx_hz"] = 0
-    if st["rx"]: return "the radio is in the receive-only mode (weather fax, NAVTEX, clock): choose another mode to transmit"
+    if st["rx"]: return "the radio is in the receive-only mode (weather fax, NAVTEX, clock, WSPR, broadcast radio): choose another mode to transmit"
     if not cfg["tx"]: return acc.reason(1)
     if st["stuck"]: return "the radio did not go back to receive after the last transmission"
     if st["cat_dead"] or not alive(): return "the radio is not answering"
@@ -4142,13 +4235,13 @@ def poller():
             c, v = rig.cmd("m")
             if c == 0:
                 r["mode"] = v.get("Mode"); r["passband"] = v.get("Passband")
-                why = acc.mode_reason("DLSB" if st["lsb"] else "DCW" if st["cw"] else "DKB" if st["kb"] and r["mode"] == "PKTUSB" else "DSV" if st["sv"] and r["mode"] == "PKTUSB" else "DRX" if st["rx"] and r["mode"] == "PKTUSB" else "DFL" if st["fl"] and r["mode"] == "PKTUSB" else r["mode"])          # (the mode just read, not the last one)
+                why = acc.mode_reason("DLSB" if st["lsb"] else "DCW" if st["cw"] else "DKB" if st["kb"] and r["mode"] == "PKTUSB" else "DSV" if st["sv"] and r["mode"] == "PKTUSB" else "DRX" if st["rx"] and r["mode"] == rx_mode() else "DFL" if st["fl"] and r["mode"] == "PKTUSB" else r["mode"])          # (the mode just read, not the last one)
                 if st["keyed"] and why: st["tx_mode_why"] = why                 # the watchdog un-keys
                 if st["lsb"] and r["mode"] != "PKTUSB" and not st["keyed"] and time.time() - st["lsb_at"] > 2: lsb_set(False, f"the radio is in {r['mode']}")
                 if st["cw"] and r["mode"] != "PKTUSB" and not st["keyed"] and time.time() - st["cw_at"] > 2: cw_set(0, f"the radio is in {r['mode']}")
                 if st["kb"] and r["mode"] != "PKTUSB" and not st["keyed"] and time.time() - st["kb_at"] > 2: kb_set(False, f"the radio is in {r['mode']}")
                 if st["sv"] and r["mode"] != "PKTUSB" and not st["keyed"] and time.time() - st["sv_at"] > 2: sv_set(False, f"the radio is in {r['mode']}")
-                if st["rx"] and r["mode"] != "PKTUSB" and not st["keyed"] and time.time() - st["rx_at"] > 2: rx_set(False, f"the radio is in {r['mode']}")
+                if st["rx"] and r["mode"] != rx_mode() and not st["keyed"] and time.time() - st["rx_at"] > 2: rx_set(False, f"the radio is in {r['mode']}")
                 if st["fl"] and r["mode"] != "PKTUSB" and not st["keyed"] and time.time() - st["fl_at"] > 2: fl_set(False, f"the radio is in {r['mode']}")
         if not st["keyed"] and time.time() - st["alive_at"] > (8 if not st["cat_fail"] and not st["stuck"] else 1.5): alive_check()
         if silent or quiet and st["audio"] is not None: r["ptt"] = False      # live S-meter: only the meter itself
@@ -4549,7 +4642,7 @@ def state_for(ip, role=""):
         cats = [{"ip": v["ip"], "name": host_name(v["ip"]), "since": int(now - v["since"])}
                 for v in st["cat_clients"].values() if v["ip"] != "127.0.0.1"]
         panels = [{"ip": k, "name": v["name"]} for k, v in st["panels"].items() if now - v["seen"] < 5]
-        return {"bridge": VERSION, "release": RELEASE, "radio": {"key": RADIO.key, "name": RADIO.name, "min": RADIO.min_hz, "max": RADIO.max_hz, "caps": RADIO.caps, "ticks": RADIO.ticks, "problem": radio.check()}, "you": ip, "rig_ok": st["rig_ok"] and not st["cat_dead"], "rig": {**st["rig"], "freq": hz, "mode": "DLSB" if st["lsb"] else "DCW", "dial": st["rig"].get("freq")} if st["lsb"] or st["cw"] else {**st["rig"], "mode": "DKB" if st["kb"] else "DSV" if st["sv"] else "DRX" if st["rx"] else "DFL", "dial": st["rig"].get("freq")} if (st["kb"] or st["sv"] or st["rx"] or st["fl"]) and st["rig"].get("mode") == "PKTUSB" else dict(st["rig"]), "lsb": st["lsb"], "cw": cw_state(), "kb": kb_state(), "sv": sv_state(), "rx": rx_state(), "fl": fl_state(), "packet": pk_state_all(), "sched": sched_state(), "winlink": wl_state(), "drive_advice": {k: adv_for(k) for k in ADV_MODES}, "aprs": ap_summary(), "rpt": {**st["rpt"], "tx": tx_freq(hz, st["rig"].get("mode")) if hz else 0},
+        return {"bridge": VERSION, "release": RELEASE, "radio": {"key": RADIO.key, "name": RADIO.name, "min": RADIO.min_hz, "max": RADIO.max_hz, "caps": RADIO.caps, "ticks": RADIO.ticks, "problem": radio.check()}, "you": ip, "rig_ok": st["rig_ok"] and not st["cat_dead"], "rig": {**st["rig"], "freq": hz, "mode": "DLSB" if st["lsb"] else "DCW", "dial": st["rig"].get("freq")} if st["lsb"] or st["cw"] else {**st["rig"], "mode": "DKB" if st["kb"] else "DSV" if st["sv"] else "DRX" if st["rx"] else "DFL", "dial": st["rig"].get("freq")} if (st["kb"] or st["sv"] or st["rx"] or st["fl"]) and st["rig"].get("mode") == "PKTUSB" or st["rx"] and st["rig"].get("mode") == rx_mode() else dict(st["rig"]), "lsb": st["lsb"], "cw": cw_state(), "kb": kb_state(), "sv": sv_state(), "rx": rx_state(), "fl": fl_state(), "packet": pk_state_all(), "sched": sched_state(), "winlink": wl_state(), "drive_advice": {k: adv_for(k) for k in ADV_MODES}, "aprs": ap_summary(), "rpt": {**st["rpt"], "tx": tx_freq(hz, st["rig"].get("mode")) if hz else 0},
                 "rig_age": round(now - st["rig"].get("ts", 0), 1), "rit": st["rit"], "smeter_live": st.get("smeter_live", False),
                 "rep_v": rep["v"], "dcs_codes": DCS, "listening": st["audio"] is not None,
                 "client": st.get("client") if st["audio"] is not None and now - st.get("client_ts", 0) < 5 else None,
@@ -4668,6 +4761,10 @@ class Web(BaseHTTPRequestHandler):
             try: days = max(1, min(400, int(q.get("days", ["30"])[0])))
             except ValueError: days = 30
             return self.reply(200, {"days": days, "rows": FAXLOG.summary(days)})
+        if self.path.split("?")[0] == "/api/bcast":           # broadcast stations: FM / AM near you, shortwave on the air now
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query); b = q.get("band", ["FM"])[0]
+            if b not in BC_RANGE: b = "FM"
+            return self.reply(200, {"band": b, "list": bc_list(b)[:400], "loc": bc["loc"], "at": bc["at"]})
         if self.path == "/api/repeaters":
             with rep_lock: return self.reply(200, {"list": rep["list"], "v": rep["v"]})
         if self.path.split("?")[0] == "/api/audio": return self.audio_stream()
@@ -4838,7 +4935,7 @@ def on_stop(signum, frame):
     log("bridge stopped"); os._exit(0)
 
 if __name__ == "__main__":
-    acc.load(); rpt_load(); cw_load(); wl_load(); ap_load(); adv_load(); kb_load(); sv_load(); rx_load(); sched_load(); fl_load(); pk_load(); cw_dec.set_f(cwset["pitch"])
+    acc.load(); rpt_load(); cw_load(); wl_load(); ap_load(); adv_load(); kb_load(); sv_load(); rx_load(); bc_load(); sched_load(); fl_load(); pk_load(); cw_dec.set_f(cwset["pitch"])
     if acc.problem: log(acc.problem + ": no transmitting until the administration page is saved")
     signal.signal(signal.SIGTERM, on_stop); signal.signal(signal.SIGINT, on_stop)
     log(f"W5PL FT-897D network bridge {VERSION} (yaesu-netradio {RELEASE})" + (f", radio {RADIO.name}" if RADIO.key != "ft897d" else "") + (" (DUMMY test mode)" if a.dummy else ""))

@@ -53,3 +53,4 @@ pi/fldigi.json
 pi/fldigi-state/
 pi/packet.json
 pi/packet-heard.json
+pi/bcast.json

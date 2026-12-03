@@ -4,7 +4,7 @@
 #   pi/tests/run_all.sh [scratch folder]        then pi/tests/run_ft891.sh for the FT-891
 set -e; HERE="$(cd "$(dirname "$0")/.." && pwd)"; D=${1:-/tmp/ft897test}; mkdir -p "$D"; cd "$D"
 cp "$HERE"/*.py "$HERE"/*.c "$HERE"/*.html "$HERE"/tests/test_*.py "$HERE"/tests/wl_fake.py "$HERE"/tests/fl_fake.py "$HERE"/tests/pk_fake.py .; chmod +x wl_fake.py; cp "$HERE/tests/test_access.py" acctest.py; cp ft897-netbridge.py nb.py
-export FT897_FAKE_METERS="$D/meters.json" FT897_TX_RAW="$D/tx.raw" FT897_RX_FILE="$D/rx.raw" FT897_TILE_URL="http://127.0.0.1:18099/t/{z}/{y}/{x}" FT897_FL_FAKE="$D/fl_fake.py" FT897_PK_FAKE="$D/pk_fake.py" FT897_RMSLIST="$D/rmslist.json" FT897_MAIL_IDLE=12; B=""
+export FT897_FAKE_METERS="$D/meters.json" FT897_TX_RAW="$D/tx.raw" FT897_RX_FILE="$D/rx.raw" FT897_TILE_URL="http://127.0.0.1:18099/t/{z}/{y}/{x}" FT897_FL_FAKE="$D/fl_fake.py" FT897_PK_FAKE="$D/pk_fake.py" FT897_RMSLIST="$D/rmslist.json" FT897_MAIL_IDLE=12 FT897_BC_BASE="http://127.0.0.1:18097"; B=""
 stop() { [[ -n "$B" ]] && { kill $B 2>/dev/null || true; sleep 6; kill -9 $B 2>/dev/null || true; }; B=""
         pkill -f "direwolf -c $D/" 2>/dev/null || true; pkill -f "^rigctld -m 1 -T 127.0.0.1 -t 14635" 2>/dev/null || true; pkill -f "^$(command -v python3) -u $D/(ft897-winlink-audio|wl_fake|fl_fake|pk_fake)" 2>/dev/null || true; }   # what a crashed test left
 trap stop EXIT; bad=0; skipped=""
@@ -16,8 +16,8 @@ loop_busy() {   # who has the loopback card open now (a live APRS, Winlink, fldi
     p=$(awk '/^Tgid:/{print $2}' /proc/$p/status 2>/dev/null || echo $p)              # (the owner can be a thread of the program)
     [[ $who == *" $p,"* ]] || who+="$(cat /proc/$p/comm 2>/dev/null || echo ?) $p, "
   done; echo "${who%, }"; }
-for t in ${TESTS:-test_stuck_tx test_lsb test_dead_radio test_repeater_state test_access test_cw test_kb test_fldigi test_packet test_sstv test_rx test_wspr test_sched test_varac test_winlink test_mail test_aprs test_aprs_local test_aprs_keep test_maps}; do
-  rm -f settings.json passwords.json repeaters.json cw.json winlink.json aprs.json aprs-messages.json aprs-stations.json aprs-secret.json log_test_aprs_keep_2.txt noshim tx.raw rx.raw kb.json sstv.json receive.json fax-log.jsonl navtex.json drive-advice.json wspr.json schedule.json fldigi.json packet.json packet-heard.json rmslist.json; rm -f flany xara-state/fake-mbox.json xara-state/winlink.log xara-state/winlink.log.1 pat-mail-config.json; rm -rf maps sstv wefax wspr-run voacap-run fldigi-state; echo '{"swr":0}' > meters.json
+for t in ${TESTS:-test_stuck_tx test_lsb test_dead_radio test_repeater_state test_access test_cw test_kb test_fldigi test_packet test_sstv test_rx test_bcast test_wspr test_sched test_varac test_winlink test_mail test_aprs test_aprs_local test_aprs_keep test_maps}; do
+  rm -f settings.json passwords.json repeaters.json cw.json winlink.json aprs.json aprs-messages.json aprs-stations.json aprs-secret.json log_test_aprs_keep_2.txt noshim tx.raw rx.raw kb.json sstv.json receive.json fax-log.jsonl bcast.json navtex.json drive-advice.json wspr.json schedule.json fldigi.json packet.json packet-heard.json rmslist.json; rm -f flany xara-state/fake-mbox.json xara-state/winlink.log xara-state/winlink.log.1 pat-mail-config.json; rm -rf maps sstv wefax wspr-run voacap-run fldigi-state; echo '{"swr":0}' > meters.json
   if [[ $LOOP_TESTS == *" $t "* ]]; then b=$(loop_busy)
     if [[ -n $b ]]; then echo "== $t: SKIPPED: the loopback sound card is in use ($b): run it when APRS, Winlink, fldigi and packet are off"; skipped+=" $t"; continue; fi; fi
   X=""; [[ $t == test_winlink || $t == test_mail ]] && X="--xara $D/wl_fake.py --ardop $D/wl_fake.py --pat python3 --pat-port 18092"

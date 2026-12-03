@@ -121,6 +121,7 @@ class FaxRx:
     MAX_LINES = 2400                                     # 20 minutes
     CUT = 600.0         # the discriminator's low-pass: +/- 600 Hz round 1900 (900 let in 1.5x the noise; 450 Hz blurs the 450 Hz stop tone)
     TONE_ON, TONE_OF = 0.15, (8, 12)                     # a start / stop tone: this strong in 8 of the last 12 quarter-seconds
+    TONE_STRONG = (0.5, 5)        # a start tone that fades in and out (17 MHz, 2026-12-03: 84 % at its best, 5 of 12): 5 do when one reads 50 %
     PH_RUN = 10                                          # phasing lines in a row that end a chart (the next one is starting)
     PPM_STEP = 100e-6                                    # the most one phasing may move the clock correction (100 ppm)
     def __init__(self, on_done=None, ppm=0.0):
@@ -157,11 +158,14 @@ class FaxRx:
     def tone_words(self, clear=False):
         pk, n = self.tone_best(clear)
         return (f"the start tone read at most {pk * 100:.0f} %, above {self.TONE_ON * 100:.0f} % in {n} of {self.TONE_OF[1]} "
-                f"quarter-seconds (a start needs {self.TONE_OF[0]})")
-    def _tone_seen(self, hist, p):
-        """A tone heard most of the time lately (noise breaks it up now and then: it needn't be there every quarter-second)."""
-        hist.append(p > self.TONE_ON); del hist[:-self.TONE_OF[1]]
-        return sum(hist) >= self.TONE_OF[0]
+                f"quarter-seconds (a start needs {self.TONE_OF[0]}, or {self.TONE_STRONG[1]} when it reads {self.TONE_STRONG[0] * 100:.0f} %)")
+    def _tone_seen(self, hist, p, strong=False):
+        """A tone heard most of the time lately (noise breaks it up now and then: it needn't be there every quarter-second).
+        hist: the last 12 readings. strong (the start tone): a tone that fades in and out still counts when it is strong at its
+        best (noise alone reads a few %)."""
+        hist.append(float(p)); del hist[:-self.TONE_OF[1]]
+        n = sum(v > self.TONE_ON for v in hist)
+        return n >= self.TONE_OF[0] or (strong and n >= self.TONE_STRONG[1] and max(hist) >= self.TONE_STRONG[0])
     def _ph_row(self, row):
         """-> where a phasing line's pulse is (pixel), or None. NOAA sends black lines with a short white pulse where the line
         starts: mostly black, and a narrow window (4 %) of white."""
@@ -180,8 +184,8 @@ class FaxRx:
             while len(self.blk) >= 3000:                   # 0.25 s blocks: listen for the start and stop tones
                 b = self.blk[:3000]; del self.blk[:3000]; m = sum(b) / len(b); x = [v - m for v in b]; tot = sum(v * v for v in x) * 1500 + 1e-9
                 p300 = _tone(x, 300) / tot; p450 = _tone(x, 450) / tot
-                start = self._tone_seen(self.h300, p300)
-                if self.state == "wait": self.tpk = max(getattr(self, "tpk", 0.0), p300); self.thits = max(getattr(self, "thits", 0), sum(self.h300))
+                start = self._tone_seen(self.h300, p300, strong=self.state == "wait")   # (mid-chart: 8 of 12, as before)
+                if self.state == "wait": self.tpk = max(getattr(self, "tpk", 0.0), p300); self.thits = max(getattr(self, "thits", 0), sum(v > self.TONE_ON for v in self.h300))
                 if self.state != "image":
                     if start and self.state == "wait": self.state = "phasing"; self.ph = []; self.ph_on = False; self.t0 = time.time() - 2; self.how = "tone"
                     self.apt = self.apt + 1 if p300 < 0.1 else 0                 # (here: quarter-seconds since the start tone ended)
@@ -189,7 +193,7 @@ class FaxRx:
                 else:
                     if self._tone_seen(self.h450, p450): self._end("stop tone"); return
                     if start:                                                    # the next chart's start tone, its stop tone lost in the noise
-                        self._end("next chart"); self.state = "phasing"; self.ph = []; self.ph_on = False; self.apt = 0; self.h300 = [True] * 8
+                        self._end("next chart"); self.state = "phasing"; self.ph = []; self.ph_on = False; self.apt = 0; self.h300 = [1.0] * 8
                         self.t0 = time.time() - 2; self.how = "tone"
                         continue
             if self.state == "phasing" and getattr(self, "ph_on", False):

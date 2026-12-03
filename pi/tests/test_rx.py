@@ -142,6 +142,20 @@ t("a stop tone in heavy noise still ends the chart",g and g[0][1]=="stop tone",[
 g=run(X.fax_encode(c1)); fd=frame_at(g[0][0]) if g else None
 t("white phasing with a black pulse still lines up",g and (fd<0.03 or fd>0.99),fd)
 
+# 5b. a start tone that fades in and out (5 of every 12 quarter-seconds there, the rest noise), strong when it is there: started
+#     on it; weak readings 5 times in 12 (noise) don't start anything
+def fade(sig,seed=4):
+    r=random.Random(seed); out=list(sig)
+    for q in range(20):                                   # the 5 s start tone: 20 quarter-seconds of 3000 samples
+        if q%12>=5: out[q*3000:(q+1)*3000]=[r.gauss(0,1.0) for _ in range(3000)]
+    return out
+hw=[]; f=X.FaxRx(on_done=lambda rx: hw.append((rx.how,len(rx.rows)))); sig=fade(X.fax_encode(c1,noaa=True))
+for i in range(0,len(sig),2400): f.feed(sig[i:i+2400])
+f.stop("end"); fe=frame_at(f.rows) if f.rows else None
+t("a fading start tone (5 of 12, strong): the chart started on it",hw and hw[0][0]=="tone" and hw[0][1]>=100,(hw,f.tone_words()))
+f=X.FaxRx(); h=[]; seen=[f._tone_seen(h,v,True) for v in [0.2,0.02,0.3,0.25,0.01,0.2,0.02,0.18]]
+t("... 5 weak readings in 12 don't start a chart; one strong one with them does",not any(seen) and f._tone_seen(h,0.6,True),seen)
+h=[0.2]*4; t("... mid-chart (the next chart's start) still needs 8 of 12",not f._tone_seen(h,0.9,False))
 # 6. a sound card clock 80 ppm off, in noise: the phasing measures it, and one noisy phasing can't move it far
 def stretch(sig, ppm):
     f=1+ppm*1e-6; return [sig[int(i/f)] for i in range(int(len(sig)*f))]     # a sound card running ppm fast (nearest sample)

@@ -90,7 +90,8 @@ a.btn { color: var(--dim); font-size: 13px; text-decoration: none; padding: 4px 
 .svgal { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; margin-top: 8px; }
 .svgal a { display: block; font-size: 11px; color: var(--dim); text-decoration: none; } .svgal img { width: 100%; border-radius: 4px; display: block; }
 .svgal a.sent img { outline: 2px solid var(--warn); }
-.rxtabs button.on { background: var(--on); border-color: var(--accent); }
+.rxtabs button.on, .rxbands button.on { background: var(--on); border-color: var(--accent); }
+#rxblist tr.cur td { background: var(--on); }
 #rxfgal img { height: 120px; object-fit: cover; object-position: top left; }
 #rxfax .live { display: block; margin: 0 auto; max-width: 100%; max-height: 85vh; background: #111; border-radius: 6px; min-height: 60px; image-rendering: auto; }
 .rxmsg { border-bottom: 1px solid var(--edge); padding: 4px 0; } .rxmsg pre { margin: 2px 0 0; white-space: pre-wrap; font: 12px/1.35 ui-monospace, Menlo, Consolas, monospace; }
@@ -415,7 +416,7 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
         </div>
       </div>
       <div id="rxbox" hidden>
-        <div class="row"><label class="t">Receive</label><span class="rxtabs"><button data-k="fax">Weather fax</button> <button data-k="navtex">NAVTEX</button> <button data-k="clock">Radio clock</button> <button data-k="wspr">WSPR</button></span>
+        <div class="row"><label class="t">Receive</label><span class="rxtabs"><button data-k="fax">Weather fax</button> <button data-k="navtex">NAVTEX</button> <button data-k="clock">Radio clock</button> <button data-k="wspr">WSPR</button> <button data-k="bcast">Broadcast</button></span>
           <span class="small">Nothing is transmitted in this mode.</span></div>
         <div id="rxfax">
           <div class="drow"><select id="rxst"></select><select id="rxfk"></select><button id="rxtune" title="Put the radio there (the dial goes 1.9 kHz lower)">Tune</button>
@@ -444,6 +445,19 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
           <div class="small" id="rxperr" style="color:var(--warn)"></div>
           <div style="max-height:320px;overflow:auto"><table id="rxpspots" style="font-size:12px;width:100%"></table></div>
           <div class="small">Spots stay on the Pi; nothing is sent to wsprnet.org.</div>
+        </div>
+        <div id="rxbc" hidden>
+          <div class="drow"><span class="rxbands"><button data-b="FM">FM</button> <button data-b="AM">AM</button> <button data-b="SW">Shortwave</button></span>
+            <span class="small" id="rxbst"></span></div>
+          <div class="drow"><span class="small">Near</span><b id="rxbloc">—</b>
+            <span class="small">Call sign</span><input id="rxbcall" style="width:90px;text-transform:uppercase" autocomplete="off" spellcheck="false" title="Your location comes from this call sign's licence (callook.info, US calls)">
+            <span class="small">or grid</span><input id="rxbgrid" style="width:80px" autocomplete="off" spellcheck="false" placeholder="e.g. FN31pr" title="A grid square here is used instead of the call sign's address">
+            <button id="rxblook" class="primary">Find stations</button></div>
+          <div class="drow" id="rxbswrow"><span class="small">Language</span><select id="rxblang" style="width:auto;flex:0 0 auto"><option value="">All</option><option value="E">English</option><option value="S">Spanish</option><option value="F">French</option><option value="P">Portuguese</option><option value="D">German</option><option value="M">Mandarin</option><option value="C">Chinese</option><option value="A">Arabic</option><option value="R">Russian</option><option value="J">Japanese</option><option value="K">Korean</option></select>
+            <label class="chk"><input type="checkbox" id="rxbam"> Aimed at the Americas</label><span class="small">on the air now (EiBi schedule)</span></div>
+          <div class="aptbl" style="max-height:360px;overflow:auto"><table id="rxblist"></table></div>
+          <div class="small">Click a station to tune it: FM in WFM, AM and shortwave in AM (listen with the voice client). Find stations sends the call sign to
+            callook.info and your position (to about 1 km) to the FCC; the shortwave schedule comes from eibispace.de. FM and AM lists are US stations only.</div>
         </div>
         <div id="rxclock" hidden>
           <div class="drow"><select id="rxwk"></select><button id="rxwtune">Tune</button><span class="small" id="rxwst"></span></div>
@@ -583,7 +597,6 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
       <div class="opts">
         <label class="chk"><input type="checkbox" id="slive"> Live S-meter<span id="slnote"> (the voice client removes its ticks)</span></label>
         <label class="chk"><input type="checkbox" id="autosimplex"> Clear repeater shift and tones when I tune more than 50 kHz away from a repeater</label>
-        <label class="chk" id="digrow"><input type="checkbox" id="digvoice"> Voice through the Digirig: band buttons pick LSB voice or DIG (= USB) instead of LSB/USB, where the 897 ignores the Digirig's audio</label>
         <label class="chk"><input type="checkbox" id="hidelk"> Hide receive-only bands and modes on this computer</label>
         <div class="small" id="mnote">The 897 reports these in 16 steps; power is relative to the power you set on the radio.</div>
       </div>
@@ -650,7 +663,7 @@ const MODE_DIAL = {
          "12": 24.900e6, "10": 28.050e6, "6": 50.090e6, "2m": 144.050e6, "70cm": 432.050e6 },
   DSV: { "20": 14.230e6, "17": 18.160e6, "15": 21.340e6, "12": 24.975e6, "10": 28.680e6, "6": 50.680e6, "2m": 144.500e6 } };
 function modeDial(band, mode) { return (MODE_DIAL[mode] || {})[band] || MODE_DIAL.data[band]; }
-const MODE_LABEL = { PKTUSB: "DIG", DLSB: "LSB voice", DCW: "CW keyer", DKB: "PSK/RTTY", DSV: "SSTV", DRX: "Receive", DFL: "fldigi" };   // the 897's DIG mode (USER-U / USER-L is a radio menu setting)
+const MODE_LABEL = { PKTUSB: "USB", DLSB: "LSB", DCW: "CW keyer", DKB: "PSK/RTTY", DSV: "SSTV", DRX: "Receive", DFL: "fldigi" };   // the 897's DIG mode (USER-U / USER-L is a radio menu setting)
 const TONES = [67.0,69.3,71.9,74.4,77.0,79.7,82.5,85.4,88.5,91.5,94.8,97.4,100.0,103.5,107.2,110.9,114.8,118.8,123.0,127.3,
   131.8,136.5,141.3,146.2,151.4,156.7,159.8,162.2,165.5,167.9,171.3,173.8,177.3,179.9,183.5,186.2,189.9,192.8,196.6,199.5,
   203.5,206.5,210.7,218.1,225.7,229.1,233.6,241.8,250.3,254.1];
@@ -663,7 +676,7 @@ function applyRadio(d) {
   if (d.key === rdKey) return; rdKey = d.key; const c = d.caps, hide = (id, h) => $(id).hidden = h;
   document.querySelectorAll("[data-band]").forEach(b => { const z = BANDS.find(x => x[0] === b.dataset.band); b.style.display = z && z[1] > d.max ? "none" : ""; });
   for (const o of [...$("rband").options]) { const z = BANDS.find(x => x[0] === o.value); if (z && z[1] > d.max) o.remove(); }
-  if (!c.lsb) { Object.assign(MODE_LABEL, { PKTUSB: "DATA-U", PKTLSB: "DATA-L", FMN: "FM-N" }); $("digrow").style.display = "none"; $("digvoice").checked = false; document.querySelectorAll("[data-mode]").forEach(b => { b.textContent = MODE_LABEL[b.dataset.mode] || b.dataset.mode; b.classList.toggle("wide", b.textContent.length > 5); }); }
+  if (!c.lsb) { Object.assign(MODE_LABEL, { PKTUSB: "DATA-U", PKTLSB: "DATA-L", FMN: "FM-N" }); document.querySelectorAll("[data-mode]").forEach(b => { b.textContent = MODE_LABEL[b.dataset.mode] || b.dataset.mode; b.classList.toggle("wide", b.textContent.length > 5); }); }
   hide("va", !c.vfo); hide("vb", !c.vfo); hide("vswap", !c.swap); hide("ritnote", c.reports); hide("slnote", !d.ticks); hide("offset", !c.offset); $("offs").readOnly = !c.offset; if (!c.offset) $("offs").title = "Set in the radio's menu (RPT SHIFT 28MHz / 50MHz)";
   document.querySelectorAll("[data-dcs]").forEach(b => b.hidden = !c.dcs.includes(b.dataset.dcs));
   $("pwrow").style.display = c.power ? "" : "none"; if (c.power) { $("pw").min = c.power[0]; $("pw").max = c.power[1]; }
@@ -675,9 +688,7 @@ function store(k, v) { try { if (v === undefined) return localStorage.getItem(k)
 $("pname").value = store("ft897.name") || "";
 $("pname").onchange = () => store("ft897.name", $("pname").value.trim());
 $("autosimplex").checked = store("ft897.autosimplex") === "1"; $("autosimplex").onchange = () => store("ft897.autosimplex", $("autosimplex").checked ? "1" : "0");
-$("digvoice").checked = store("ft897.digvoice") === "1";
 $("hidelk").checked = store("ft897.hidelk") === "1"; $("hidelk").onchange = () => { store("ft897.hidelk", $("hidelk").checked ? "1" : "0"); if (S) render(); };
-$("digvoice").onchange = () => store("ft897.digvoice", $("digvoice").checked ? "1" : "0");
 const headers = () => ({ "Content-Type": "application/json", "X-Panel": "1", "X-Panel-Name": ($("pname").value || "").trim() });
 
 function msg(t) { $("msg").textContent = t || ""; if (t) setTimeout(() => { if ($("msg").textContent === t) $("msg").textContent = ""; }, 5000); }
@@ -742,20 +753,26 @@ for (const b of BANDS) {
     if (KEEP_MODES.includes(cur)) { setFreq(+store("ft897.band." + b[0] + "." + cur) || modeDial(b[0], cur), true); return; }   // stays in that mode
     const saved = JSON.parse(store("ft897.band." + b[0]) || "null");
     let [hz, mode] = saved || [b[3], b[4]];
-    if ($("digvoice").checked && (mode === "USB" || mode === "LSB")) mode = mode === "LSB" && (S && S.modes || []).includes("DLSB") ? "DLSB" : "PKTUSB";
+    mode = modeSent(mode);                                             // (USB and LSB on the 897: through the Digirig)
     setFreq(hz, true); setTimeout(() => cmd({ a: "mode", mode }), 250);
   };
   $("bands").appendChild(el);
 }
 { const g = document.createElement("div"); g.id = "bandgap"; g.className = "gap hid"; g.textContent = "Receive only"; $("bands").appendChild(g); }
+// On the FT-897 the Digirig's audio only goes out in DIG, so the USB and LSB buttons are voice through the Digirig: USB is DIG
+// (PKTUSB, USER-U), LSB is DLSB (the radio in DIG 3 kHz lower, real LSB on the air). Its RTTY (FSK, needs a keying line) is left
+// out, and WFM (broadcast FM) is under Receive > Broadcast, which tunes 76-108 MHz first (the 897 refuses WFM anywhere else).
+function lsbMerged() { return !!(RD().caps.lsb && (S && S.modes || []).includes("DLSB")); }
+function modeSent(m) { return !lsbMerged() ? m : m === "LSB" ? "DLSB" : m === "USB" ? "PKTUSB" : m; }
 function buildModes(list) {
   if ($("modes").dataset.built) return; $("modes").dataset.built = 1;
+  if (lsbMerged()) list = list.filter(m => !["DLSB", "PKTUSB", "RTTY", "WFM"].includes(m));
   { const g = document.createElement("div"); g.id = "modegap"; g.className = "gap hid"; g.textContent = "Receive only"; $("modes").appendChild(g); }
   for (const m of list) {
-    const el = document.createElement("button"); el.textContent = MODE_LABEL[m] || m; el.dataset.mode = m; el.title = !RD().caps.lsb ? "" : m === "DLSB" ? "Real LSB through the Digirig: the radio stays in DIG with its dial 3 kHz lower" : m === "DCW" ? "Send CW from the keyboard: the radio stays in DIG and the Pi sends a keyed tone, which is CW on the air" : m === "DKB" ? "PSK31 and RTTY from the keyboard: the radio stays in DIG, the Pi sends and decodes them. Click a signal on the waterfall to tune it" : m === "DRX" ? "Receive only: weather fax charts, NAVTEX marine messages and the WWV radio clock. Nothing is transmitted in this mode" : m === "DFL" ? "fldigi on the Pi: Olivia, Contestia, MT63, MFSK, Thor and Feld Hell. The radio stays in DIG; click a signal on the waterfall to tune it" : m === "DSV" ? "SSTV pictures: the radio stays in DIG; the Pi decodes what it hears into a gallery and sends a picture from your camera or a file" : m === "CW" || m === "CWR" ? "The radio's own " + m + ": listening only (it needs a key in its KEY jack to send). To send CW from here use CW keyer" : m === "PKTUSB" ? "The radio's DIG mode (USER-U): voice on USB, FT8" : m === "USB" || m === "LSB" ? "The radio's own " + m + ": listening only, it takes no audio from the Digirig" : m; el.dataset.tip = el.title; if (el.textContent.length > 5) el.classList.add("wide");
+    const el = document.createElement("button"); el.textContent = MODE_LABEL[m] || m; el.dataset.mode = m; el.title = !RD().caps.lsb ? "" : m === "LSB" && lsbMerged() ? "LSB through the Digirig: the radio stays in DIG with its dial 3 kHz lower, and the Pi turns it into real LSB" : m === "USB" && lsbMerged() ? "USB through the Digirig: the radio's DIG mode (USER-U), the one USB the 897 takes the Digirig's audio in" : m === "DLSB" ? "Real LSB through the Digirig: the radio stays in DIG with its dial 3 kHz lower" : m === "DCW" ? "Send CW from the keyboard: the radio stays in DIG and the Pi sends a keyed tone, which is CW on the air" : m === "DKB" ? "PSK31 and RTTY from the keyboard: the radio stays in DIG, the Pi sends and decodes them. Click a signal on the waterfall to tune it" : m === "DRX" ? "Receive only: weather fax charts, NAVTEX marine messages and the WWV radio clock. Nothing is transmitted in this mode" : m === "DFL" ? "fldigi on the Pi: Olivia, Contestia, MT63, MFSK, Thor and Feld Hell. The radio stays in DIG; click a signal on the waterfall to tune it" : m === "DSV" ? "SSTV pictures: the radio stays in DIG; the Pi decodes what it hears into a gallery and sends a picture from your camera or a file" : m === "CW" || m === "CWR" ? "The radio's own " + m + ": listening only (it needs a key in its KEY jack to send). To send CW from here use CW keyer" : m === "PKTUSB" ? "The radio's DIG mode (USER-U): voice on USB, FT8" : m === "USB" || m === "LSB" ? "The radio's own " + m + ": listening only, it takes no audio from the Digirig" : m; el.dataset.tip = el.title; if (el.textContent.length > 5) el.classList.add("wide");
     el.onclick = () => { scanStop("stopped: mode changed");
       if (m === "DFL" && S && S.audio && S.audio.ip !== "127.0.0.1") { if (!confirm("The voice client on " + S.audio.name + " is connected. fldigi needs the audio link: stop the voice client and start fldigi?")) return; return cmd({ a: "mode", mode: m, stop_voice: true }); }
-      cmd({ a: "mode", mode: m }); }; $("modes").appendChild(el);
+      cmd({ a: "mode", mode: modeSent(m) }); }; $("modes").appendChild(el);
   }
 }
 for (const t of TONES) { const o = document.createElement("option"); o.value = t; o.textContent = t.toFixed(1) + " Hz"; $("tone").appendChild(o); }
@@ -1223,6 +1240,45 @@ function faxThumb(img) {                         // a gallery picture turned lik
   const cv = document.createElement("canvas"); rotDraw(img, d, cv, 240); img.dataset.turned = "1"; img.src = cv.toDataURL();
 }
 const rxPost = o => post("/api/rx", o);
+// ---- broadcast radio (Receive > Broadcast): FM / AM stations near you, shortwave on the air now
+const BC = { view: null, list: [], key: "", at: 0, typed: {} };
+async function bcFetch(force) {
+  const key = BC.view + "|" + (S.rx.bc && S.rx.bc.at) + "|" + S.rx.bc_lang + "|" + S.rx.bc_americas;
+  if (!force && key === BC.key && (BC.view !== "SW" || Date.now() - BC.at < 60e3)) return;
+  BC.key = key; BC.at = Date.now();
+  try { const j = await (await fetch("/api/bcast?band=" + BC.view, { headers: headers(), cache: "no-store" })).json(); BC.list = j.list || []; bcTable(); } catch (e) { }
+}
+function bcTable() {
+  const x = S.rx, mi = typeof UNIT !== "undefined" && UNIT === "km" ? 1 : 0.621371, u = mi === 1 ? "km" : "mi", cur = x.on && x.kind === "bcast" ? x.bc_band + "|" + x.bc_khz : "";
+  const f = r => r.band === "FM" ? (r.khz / 1000).toFixed(1) + " MHz" : r.khz + " kHz";
+  const head = BC.view === "SW" ? "<tr><th>Frequency</th><th>Station</th><th>Language</th><th>Aimed at</th><th>Until (UTC)</th></tr>"
+    : `<tr><th>Frequency</th><th>Station</th><th>City</th><th>Distance</th><th>Power${BC.view === "AM" ? " (day / night)" : ""}</th></tr>`;
+  const rows = BC.list.map(r => `<tr data-b="${r.band}" data-k="${r.khz}" class="${cur === r.band + "|" + r.khz ? "cur" : ""}" style="cursor:pointer"><td><b>${f(r)}</b></td><td>${esc(r.call)}</td>` +
+    (r.band === "SW" ? `<td>${esc(r.lang)}</td><td>${esc(r.target)}</td><td>${esc(r.until)}</td>` : `<td>${esc(r.city)}</td><td>${Math.round(r.km * mi)} ${u}</td><td>${esc(r.power)}${r.band === "AM" ? " / " + esc(r.night || "off") : ""}</td>`) + "</tr>").join("");
+  const h = BC.list.length ? head + rows : `<tr><td class="small">${BC.view === "SW" ? "No shortwave schedule yet, or nothing on the air with these choices: press Find stations, or change the language." : "No stations yet: press Find stations."}</td></tr>`;
+  if ($("rxblist").innerHTML !== h) $("rxblist").innerHTML = h;
+}
+function bcRender(x) {
+  const b = x.bc || {}; if (!BC.view) BC.view = x.bc_band || "FM";
+  document.querySelectorAll(".rxbands button").forEach(e => e.classList.toggle("on", e.dataset.b === BC.view));
+  $("rxbswrow").style.display = BC.view === "SW" ? "" : "none";
+  const loc = b.loc; $("rxbloc").textContent = loc ? loc.grid + (loc.where ? " · " + loc.where : "") + (loc.from === "grid" ? " (grid typed in)" : ` (from ${loc.from})`) : "—";
+  $("rxbst").textContent = b.busy ? "looking up…" : b.err ? "⚠ " + b.err : x.on && x.bc_khz ? `tuned: ${x.bc_band === "FM" ? (x.bc_khz / 1000).toFixed(1) + " MHz WFM" : x.bc_khz + " kHz AM"}` : "pick a station";
+  for (const [id, k, d] of [["rxbcall", "bc_call", b.call || ""], ["rxbgrid", "bc_grid", ""]])
+    if (!BC.typed[id] && document.activeElement !== $(id)) $(id).value = x[k] || (id === "rxbcall" ? d : "");
+  if ($("rxblang").value !== x.bc_lang && document.activeElement !== $("rxblang")) $("rxblang").value = x.bc_lang;
+  $("rxbam").checked = !!x.bc_americas;
+  $("rxblook").disabled = !!b.busy;
+  bcFetch(); bcTable();
+}
+document.querySelectorAll(".rxbands button").forEach(e => e.onclick = () => { BC.view = e.dataset.b; BC.list = []; bcRender(S.rx); bcFetch(true); });
+for (const id of ["rxbcall", "rxbgrid"]) { $(id).oninput = () => BC.typed[id] = true; }
+$("rxbcall").onchange = async () => { await rxPost({ op: "set", bc_call: $("rxbcall").value.trim() }); BC.typed.rxbcall = false; };
+$("rxbgrid").onchange = async () => { if (await rxPost({ op: "set", bc_grid: $("rxbgrid").value.trim() })) BC.typed.rxbgrid = false; else msg("give a grid square such as FN31 or FN31pr"); };
+$("rxblook").onclick = async () => { await rxPost({ op: "set", bc_call: $("rxbcall").value.trim(), bc_grid: $("rxbgrid").value.trim() }); BC.typed = {}; rxPost({ op: "bc_lookup" }); };
+$("rxblang").onchange = () => rxPost({ op: "set", bc_lang: $("rxblang").value });
+$("rxbam").onchange = () => rxPost({ op: "set", bc_americas: $("rxbam").checked });
+$("rxblist").onclick = e => { const r = e.target.closest("tr[data-k]"); if (r) rxPost({ op: "bc_tune", band: r.dataset.b, khz: +r.dataset.k }); };
 document.querySelectorAll(".rxtabs button").forEach(b => b.onclick = () => rxPost({ op: "set", kind: b.dataset.k }));
 function rxFreqOpts(sel, list, cur, fmt) { const h = list.map(v => `<option value="${v}">${fmt(v)}</option>`).join(""); if (sel.dataset.h !== h) { sel.innerHTML = h; sel.dataset.h = h; } if (document.activeElement !== sel) sel.value = String(cur); }
 function propBest(name) {                              // the best predicted frequency on the air now: [kHz, %] or null
@@ -1262,7 +1318,8 @@ function rxRender(on) {
   $("rxbox").hidden = !on; if (!on) return;
   const x = S.rx, k = x.kind;
   document.querySelectorAll(".rxtabs button").forEach(b => b.classList.toggle("on", b.dataset.k === k));
-  $("rxfax").hidden = k !== "fax"; $("rxnav").hidden = k !== "navtex"; $("rxclock").hidden = k !== "clock"; $("rxwspr").hidden = k !== "wspr";
+  $("rxfax").hidden = k !== "fax"; $("rxnav").hidden = k !== "navtex"; $("rxclock").hidden = k !== "clock"; $("rxwspr").hidden = k !== "wspr"; $("rxbc").hidden = k !== "bcast";
+  if (k === "bcast") bcRender(x);
   if (k === "wspr" && x.wspr) {
     const w = x.wspr; rxFreqOpts($("rxpk"), w.bands.map(b => b[1]), x.wspr_khz, f => (w.bands.find(b => b[1] === f) || [""])[0] + " · " + (f / 1000).toFixed(4) + " MHz");
     $("rxpst").textContent = !w.ready ? "wsprd is not installed" : w.decoding ? "decoding the last slot…" : w.recording ? `recording this slot: ${w.secs} of 115 s` : `next slot in ${w.next} s (every even UTC minute)` + (w.last ? ` · last slot: ${w.last.n} heard` : "");
@@ -1390,7 +1447,7 @@ function render() {
     const gone = hide && !!a.bands[k] && !a.trips[k] && !on; b.classList.toggle("hid", gone); if (why && !gone && b.style.display !== "none") rxo++; });
   $("bandgap").classList.toggle("hid", !rxo);
   let mro = 0;
-  document.querySelectorAll("[data-mode]").forEach(b => { const m = b.dataset.mode, on = m === r.mode, why = m in am ? am[m] || "locked" : "";
+  document.querySelectorAll("[data-mode]").forEach(b => { const m = b.dataset.mode, ms = modeSent(m), on = m === r.mode || (ms !== m && ms === r.mode), why = ms in am ? am[ms] || "locked" : "";
     b.classList.toggle("on", on); b.classList.toggle("locked", !!why); b.title = why ? "Receive only: " + why : b.dataset.tip || ""; b.style.order = why ? 2 : 0;
     const gone = hide && !!why && !on; b.classList.toggle("hid", gone); if (why && !gone) mro++; });
   $("modegap").classList.toggle("hid", !mro);
@@ -1863,6 +1920,7 @@ const repPost = async b => { const ok = await post("/api/repeaters", b); if (ok)
 const FMS = m => !m || m === "FM" || m === "WFM" || m === "FMN";
 const audT = x => x.aud ? [x.aud.rx, x.aud.tx && "TX " + x.aud.tx].filter(Boolean).join(" · ") || "audio" : "";
 const tuneRep = async x => { scanStop("stopped: you tuned"); if (await cmd({ a: "repeater", id: x.id })) { pending = { hz: x.freq, t: Date.now() }; renderFreq(x.freq);
+  if (modeSent(x.mode) !== x.mode) setTimeout(() => cmd({ a: "mode", mode: modeSent(x.mode) }), 250);   // (a favorite in LSB: through the Digirig on the 897)
   if (x.aud && S && S.client && S.client.voice) { const p = { ...x.aud.set }; if (S.access && S.access.locks.txaudio && S.access.role !== "admin") for (const k of AUDK.tx) delete p[k];
     preHold = Date.now() + 4000; aset(p); }               // the favorite's own audio, not the automatic preset
   if (!FMS(x.mode)) return;
@@ -1907,7 +1965,7 @@ function xFm() { const fm = FMS($("xmode").value); document.querySelectorAll(".x
 $("xmode").onchange = xFm;
 const mhzFull = v => (v / 1e6).toFixed(6).replace(/0{1,2}$/, "");
 function repEdit(x, isNew) {
-  if (!$("xmode").options.length) $("xmode").innerHTML = (S && S.modes || ["FM"]).map(m => `<option value="${m}">${MODE_LABEL[m] || m}</option>`).join("");
+  if (!$("xmode").options.length) $("xmode").innerHTML = (S && S.modes || ["FM"]).filter(m => !(lsbMerged() && ["DLSB", "PKTUSB", "RTTY", "WFM"].includes(m))).map(m => `<option value="${m}">${MODE_LABEL[m] || m}</option>`).join("");
   $("xmode").value = x.mode || "FM"; xAud(x); xFm();
   editId = isNew ? null : x.id; $("rttl").textContent = isNew ? (x.fav ? "Save a favorite" : "Add repeater") : x.fav ? "Edit favorite" : "Edit repeater"; $("xdel").style.display = isNew ? "none" : "";
   $("xf").value = mhzFull(x.freq); $("xn").value = x.name || ""; $("xc").value = x.call || ""; $("xs").value = x.shift || "0"; $("xo").value = x.offset ? (x.offset / 1e6).toFixed(3) : "";
@@ -2186,7 +2244,7 @@ $("vtgo").onclick = () => {
   scanStop("");
   if (vt.want) return vtDone("");
   if (!S || S.keyed || !S.allowed) return vtSay(S && S.keyed ? "transmitting" : "");
-  if (!vtSsb(S.rig.mode)) return vtSay("only for SSB (USB, LSB, DIG, LSB voice)");
+  if (!vtSsb(S.rig.mode)) return vtSay("only for SSB (USB and LSB)");
   vt.want = Date.now(); vt.tries = 0; vt.moved = 0; vt.guess = 0; $("vttry").hidden = $("vtundo").hidden = true; $("vtgo").classList.add("on"); vtSay("listening…"); vtTap();
 };
 $("vttry").onclick = async () => { const g = vt.guess; vt.want = null; $("vtgo").classList.remove("on"); $("vttry").hidden = true; vt.guess = 0; if (g && await vtMove(g)) vtSay(`moved ${g > 0 ? "+" : "−"}${Math.abs(g)} Hz (best guess). Not right? Undo, or Tune in voice again.`); vtTap(); };
@@ -2302,9 +2360,9 @@ const scVoice = r => r && r.voiced >= 8 && r.voiced / r.frames > .12 && r.fit > 
 async function scanRun(dir) {                             // dir: +1, -1, or 0 = band scope
   if (scan.on) { const same = scan.dir === dir; scanStop("stopped"); if (same) return; }
   if (!S || S.keyed || !S.allowed) return scSay(S && S.keyed ? "transmitting" : "take control first");
-  if (!vtSsb(S.rig.mode)) return scSay(RD().caps.lsb ? "Scanning for voices works in USB, LSB, DIG and LSB voice." : "Scanning for voices works in USB and LSB.");
+  if (!vtSsb(S.rig.mode)) return scSay(RD().caps.lsb ? "Scanning for voices works in USB and LSB." : "Scanning for voices works in USB and LSB.");
   const sb = vtSign(), { pts, R, lo, hi } = scanPlan(dir, sb); if (!pts.length) return scSay(scan.cust ? "check the range (MHz)" : "no voice segment on this band: use Custom");
-  if (dir && hi < 1e7 && scan.band !== "60" && sb > 0) return scSay(`Voices on ${scan.band} m are on LSB: press ${(S.modes || []).includes("DLSB") ? "LSB voice" : "LSB"} to scan them.`);
+  if (dir && hi < 1e7 && scan.band !== "60" && sb > 0) return scSay(`Voices on ${scan.band} m are on LSB: press LSB to scan them.`);
   const id = ++scan.id, home = curFreq(), go = () => scan.on && scan.id === id, [settle, dwell] = SCSPD[$("scspd").value] || SCSPD.normal;
   scan.on = true; scan.dir = dir; scan.ref = null; scan.hold = false; $(dir > 0 ? "scup" : dir < 0 ? "scdn" : "scband").classList.add("on"); vtTap(); if (!WF.on) wfStart();
   const width = R.reduce((t, r) => t + r[1] - r[0], 0), t0 = Date.now(), next = f => { const n = dir > 0 ? pts.findIndex(p => p >= f) : pts.length - 1 - [...pts].reverse().findIndex(p => p <= f); return n < 0 || n >= pts.length ? (dir > 0 ? 0 : pts.length - 1) : n; };

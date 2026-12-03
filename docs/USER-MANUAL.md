@@ -54,8 +54,8 @@ The radio and Digirig stay at home, plugged into a Raspberry Pi. From any comput
   a whistle.
 - **Voice auto-tuning ("Tune in voice"):** it listens to an SSB voice and moves the dial until the voice sounds right.
 - **Voice scan and band scope:** it steps through the voice segments you pick, stops on a voice and tunes it in.
-- **"LSB voice"** on the FT-897D: real LSB on the air, even though the radio only takes rear-jack audio in its USB
-  data mode.
+- **LSB voice** on the FT-897D: real LSB on the air, even though the radio only takes rear-jack audio in its USB
+  data mode (the panel's LSB button does it).
 - **Repeaters and favorites:** one click sets frequency, mode, shift, offset and tone, plus your audio settings if
   you like.
 - **Sharing:** several people can watch. Only one has control at a time, with hand-over requests and optional
@@ -206,10 +206,13 @@ Connected). On a narrow window the columns stack.
 
 <p align="center"><img src="../screenshots/11-receive-only-bands-modes.png" alt="Receive-only bands and modes" width="720"><br><em>Bands and modes you may transmit on first; the locked ones, with a padlock, after "Receive only". The Filter column is on the right.</em></p>
 
-- **Modes:** LSB, USB, CW, CWR, AM, FM, WFM, RTTY, DIG, and **LSB voice**. For voice through the Digirig use **DIG**
-  for USB and **LSB voice** for LSB. In plain LSB/USB the FT-897 ignores the Digirig's audio. "Voice through the
-  Digirig" (Options tab) makes the band buttons pick these for you.
-- **LSB voice:** the radio stays in DIG with its dial 3 kHz below the carrier, and the Pi flips the audio. It is
+- **Modes:** LSB, USB, CW, CWR, AM and FM, then the Pi's own modes (CW keyer, PSK/RTTY, SSTV, Receive, fldigi).
+  On the FT-897D the radio only takes the Digirig's audio in its DIG mode, so **USB and LSB are both voice through the
+  Digirig**: USB is DIG itself (USER-U, the radio shows DIG), and LSB is DIG with the dial 3 kHz lower (below). Band
+  buttons and favorites use them too, and data programs (WSJT-X, VARA) see the same DIG mode as before. The radio's own
+  RTTY (FSK, which needs a keying line) isn't offered (RTTY is under **PSK/RTTY**), and WFM is under **Receive >
+  Broadcast**, which tunes a broadcast station first (the 897 accepts WFM only on 76–108 MHz).
+- **LSB through the Digirig:** the radio stays in DIG with its dial 3 kHz below the carrier, and the Pi flips the audio. It is
   real LSB on the air. The panel shows the true LSB frequency, and the radio's own display shows 3 kHz less. It needs
   the voice client, and doesn't work with split or VFO A/B.
 - **VFO A/B, Split, Lock** are under Tune. **RIT** shows below the deck in SSB, CW and DIG; it can be set but not
@@ -342,8 +345,8 @@ the air, and band locks check that. Sending needs no voice client; you need it t
 
 The **PSK/RTTY** mode button puts the radio in DIG on the dial shown, and the Pi itself sends and decodes **PSK31** (the
 everyday keyboard mode: 31 baud, about 60 Hz wide) and **RTTY** (45.45 baud, 170 Hz shift, Baudot: capitals only, used in
-contests and by DX stations). No fldigi and no voice client are needed. The radio's own **RTTY** button is the 897's FSK
-mode, which this doesn't use.
+contests and by DX stations). No fldigi and no voice client are needed. (The 897's own FSK RTTY mode isn't offered:
+it needs a keying line the Digirig doesn't provide here.)
 
 <p align="center"><img src="../screenshots/21-psk31-rtty.png" alt="PSK31 and RTTY" width="720"><br><em>PSK31: the signal being received on the left, the Send box and its buttons on the right, and All signals: every PSK31 signal in the passband, decoded at once; click one to answer it. (Test stations, on the simulated radio.)</em></p>
 
@@ -397,14 +400,14 @@ a picture from your camera or a file. Modes: **Scottie S1** (most used in the US
   test card work there too. `--tls-port 0` turns HTTPS off.
 - **Level:** SSTV is one tone at a time, so a little ALC does no harm; start at −6 dBFS. Every transmit lock applies.
 
-### 5.13 Receive: weather fax, NAVTEX, radio clock
+### 5.13 Receive: weather fax, NAVTEX, radio clock, broadcast radio
 
 The **Receive** mode button is for signals you only listen to. The radio goes to DIG on the dial each one needs, and the Pi
 decodes them. **Nothing is transmitted in this mode**: PTT and every sending feature are refused until you pick another mode.
 
 - **Weather fax:** the NOAA / US Coast Guard HF stations (Boston NMF, New Orleans NMG, Point Reyes NMC, Kodiak NOJ, Honolulu
   KVM70) with their frequencies; **Tune** sets the dial 1.9 kHz below the assigned frequency, as fax needs. A chart starts by
-  itself when its start tone is heard, lines up on its phasing signal (that also measures your sound card's clock, the
+  itself when its start tone is heard (a tone that fades in and out counts too, if it is strong when it is there), lines up on its phasing signal (that also measures your sound card's clock, the
   **Clock correction**, kept for the next chart), builds on the page line by line and is kept when its stop tone comes
   (`pi/wefax/`, newest 50). **Start now** begins at once if you tune in partway through (no start tone heard; the lines start
   wherever they happen to, and the saved clock correction keeps them straight). Charts are sent at set times: see NOAA's
@@ -467,6 +470,18 @@ decodes them. **Nothing is transmitted in this mode**: PTT and every sending fea
 - **Radio clock:** WWV (and WWVH) on 2.5, 5, 10, 15, 20 or 25 MHz. The Pi reads the time code WWV sends on a 100 Hz subcarrier
   and shows UTC, the day of the year and UT1 − UTC, and whether it agrees with the Pi's own clock. It needs about two whole
   minutes of signal; it adds what it hears over several minutes, so a noisy signal still gets there.
+- **Broadcast:** FM and AM broadcast stations near you, and shortwave broadcasters on the air now. Click one to tune it:
+  FM in WFM (88–108 MHz), AM and shortwave in AM; listen with the voice client.
+  - **Where you are:** from the **call sign** (the APRS, Winlink or packet one this Pi knows, or one typed in): callook.info
+    gives its licence's location (US calls). A **grid square** typed in (4 or 6 characters, e.g. FN31pr) is used instead.
+    Nothing is looked up until you press **Find stations**: it sends the call sign to callook.info and the position (to
+    about 1 km) to the FCC.
+  - **FM and AM:** licensed US stations from the FCC's own databases, within 100 km (FM) and 160 km (AM), nearest
+    first, with their power (AM: day / night; some AM stations are off the air or very weak at night).
+  - **Shortwave:** the EiBi schedule (eibispace.de, updated each season, fetched again at most once a week): what is on
+    the air at this minute in the broadcast bands, by language, and by default only what is aimed at the Americas.
+    Reception still depends on the band and time of day: in the evening the 31, 41 and 49 m bands (9.4–9.9, 7.2–7.6 and
+    5.9–6.2 MHz) are the best bet.
 
 <p align="center"><img src="../screenshots/17-weather-fax.png" alt="Weather fax" width="720"><br><em>Weather fax: the station and frequency, the chart coming in (here the last one, with its label strip on top), and the charts saved below it, newest first.</em></p>
 
@@ -665,6 +680,9 @@ APRS. Each entry has a start time in **UTC**, a length (1 minute to a whole day)
 - **Afterwards:** when nothing more is scheduled, the radio goes back to the frequency and mode it had before the first run,
   and what the run took over comes back on (for example Receive on your fax station, or PSK31 on your frequency). If that
   can't be started again, the Log says why.
+- **A chart still coming in when the time is up:** a fax run doesn't cut it off. It keeps going until that chart's stop
+  tone (at most 20 minutes more), unless another scheduled run needs the radio, and the Log says "time's up, but a chart is
+  coming in".
 - **Weather fax defaults:** **Add the default weather fax times** adds New Orleans (NMG; the analyses from 23:58, 05:58, 11:58 and
   17:58 UTC, 37 minutes each, and the forecast blocks at 06:55 and 18:55) and Point Reyes (NMC, 03:05 and 15:05, switched off). They are on
   **auto** frequency: when the slot starts, the one VOACAP predicts best among those on the air then (without VOACAP, the
@@ -1001,7 +1019,7 @@ TOT, menu 05-14).
 | No waterfall, or a waterfall but no sound | Is an audio client connected (its window says "connected")? Is your headset the system's sound output? Mac: the client warns if output is left on BlackHole. Check the Pi's Receive level (12) |
 | Radio doesn't key | `--ptt RTS` vs `CAT` for your cable; the log shows "radio KEYED". Is transmitting allowed, and the band unlocked (admin)? Did you take control? Is an audio client connected (needed unless `--no-audio-check`)? |
 | PTT refused, "out of band" | The transmit frequency (shown under the dial) is outside an unlocked band. Check the repeater shift and offset, or press Simplex |
-| Voice heard but nobody hears you | DIG or LSB voice, not plain USB/LSB. The Tone is on and correct for the repeater. Drive isn't too low (watch the ALC and Sent meters) |
+| Voice heard but nobody hears you | DIG for USB (not plain USB); the panel's LSB is already through the Digirig. The Tone is on and correct for the repeater. Drive isn't too low (watch the ALC and Sent meters) |
 | Audio drops out, "network stall", TX underruns | Wi-Fi. Use 5 GHz, keep the laptop near the access point, close Wi-Fi scanners and the Wi-Fi settings pane, and on a Mac try AirDrop off. Put the Pi on Ethernet if you can. Raise `--rx-buffer` |
 | Faint crackle in receive | CAT data leaking into the audio. Keep "Remove CAT ticks" on, and leave Live S-meter off when you don't need it |
 | Noise reduction sounds watery or "tinkles" | Lower it to 6–8, or compare the Neural method |
