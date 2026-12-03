@@ -342,6 +342,8 @@ everyday keyboard mode: 31 baud, about 60 Hz wide) and **RTTY** (45.45 baud, 170
 contests and by DX stations). No fldigi and no voice client are needed. The radio's own **RTTY** button is the 897's FSK
 mode, which this doesn't use.
 
+<p align="center"><img src="../screenshots/21-psk31-rtty.png" alt="PSK31 and RTTY" width="720"><br><em>PSK31: the signal being received on the left, the Send box and its buttons on the right, and All signals: every PSK31 signal in the passband, decoded at once; click one to answer it. (Test stations, on the simulated radio.)</em></p>
+
 - **Tuning:** click a signal on the waterfall. The Pi looks within about 20 Hz of the click for it and moves there; a pink
   line marks where you listen (two lines for RTTY: mark and space). **Audio** shows that frequency; on the air you are at the
   dial plus that (the line under the frequency says where). For PSK31, **AFC** follows a station that drifts or is a few Hz
@@ -375,6 +377,8 @@ The **SSTV** mode button puts the radio in DIG on the dial shown. The Pi decodes
 a picture from your camera or a file. Modes: **Scottie S1** (most used in the US, 110 s; the default), **Martin M1** (Europe,
 114 s), **Robot 36** (quick, 36 s) and **PD120** (sharper, 640 × 496, 126 s). The usual calling frequencies are 14.230,
 21.340 and 28.680 MHz (USB). On 40 and 80 m SSTV is sent in LSB, which this can't receive yet.
+
+<p align="center"><img src="../screenshots/22-sstv.png" alt="SSTV" width="720"><br><em>SSTV: the picture to send on the left (camera, a file or the test card), the picture received on the right, and the pictures kept below it. (A test card, on the simulated radio.)</em></p>
 
 - **Received:** a picture starts by itself when its header (VIS) is heard, whatever the mode, and builds on the right line by
   line; the Pi corrects the slant two sound cards' clocks give. Finished pictures go into the gallery below it (click one for
@@ -464,6 +468,8 @@ decodes them. **Nothing is transmitted in this mode**: PTT and every sending fea
 <p align="center"><img src="../screenshots/17-weather-fax.png" alt="Weather fax" width="720"><br><em>Weather fax: the station and frequency, the chart coming in (here the last one, with its label strip on top), and the charts saved below it, newest first.</em></p>
 
 <p align="center"><img src="../screenshots/18-fax-reception-log.png" alt="The reception log" width="720"><br><em>The reception log: each station's frequencies by hour, best first. Auto picks from it once a frequency has had 5 tries at that hour. (Example data.)</em></p>
+
+<p align="center"><img src="../screenshots/23-navtex.png" alt="NAVTEX" width="720"><br><em>NAVTEX on 518 kHz: a message received, with its id, station letter and time. (A test message.)</em></p>
 
 ### 5.14 Winlink email
 
@@ -703,6 +709,8 @@ and the radio in DIG on the dial shown. The panel picks the mode, sends what you
 own window and settings are never used: the bridge writes them each time (in `~/.local/state/ft897-fldigi`, so a desktop
 fldigi's settings are not touched).
 
+<p align="center"><img src="../screenshots/24-fldigi.png" alt="fldigi" width="720"><br><em>fldigi in Olivia 8/500: the mode, audio frequency and switches on top, the received text on the left, the Send box and buttons on the right. (On the simulated radio.)</em></p>
+
 - **Install once:** `sudo apt install --no-install-recommends fldigi xvfb` (about 8.6 MB with flmsg and flamp). The loopback
   sound card from [3.6](#36-winlink-on-the-pi-optional) is needed too. Until both are there the mode says what is missing.
 - **Modes:** Olivia 8/250, 8/500, 16/500 and 32/1000, Contestia, MFSK16 and MFSK32, Thor 16 and 22, MT63 500, 1000 and 2000,
@@ -777,6 +785,8 @@ sending messages on a packet BBS, or using a node. It needs Dire Wolf and the lo
 
 The **Mail** tab reads and writes your Winlink mail on the Pi without opening Pat's page. Pat still keeps the mailbox and
 does the sending and receiving: the tab talks to Pat for you. Reading and writing never use the radio.
+
+<p align="center"><img src="../screenshots/25-mail.png" alt="The Mail tab" width="720"><br><em>The Mail tab: the Inbox on the left and the message picked on the right, read on the Pi without using the radio. (Test messages.)</em></p>
 
 - **Folders:** Inbox, Outbox, Sent and Archive. Unread messages are in bold, and the tab shows how many there are
   (**Mail (2)**). Opening a message marks it read; **Mark unread** undoes that.
