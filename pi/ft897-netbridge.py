@@ -22,7 +22,7 @@ and new ones from other computers are refused until that computer releases it (o
 Whoever is using the radio is asked first. The administration page (/admin) sets the passwords, the bands and ranges
 where transmitting is locked, and the high-SWR shutdown (ft897_access.py).
 """
-import argparse, array, collections, datetime, shutil, fcntl, json, math, os, queue, re, signal, socket, struct, subprocess, sys, threading, time, glob, urllib.parse
+import argparse, array, collections, datetime, shutil, fcntl, json, math, os, queue, re, signal, socket, statistics, struct, subprocess, sys, threading, time, glob, urllib.parse
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from http.cookies import SimpleCookie, CookieError
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -34,6 +34,7 @@ import ft897_sstv as svm
 import ft897_rx as rxm
 import ft897_faxtimes as fxt
 import ft897_faxlabel as fxl
+import ft897_faxlog as fxlog
 import ft897_sched as sch
 import ft897_prop
 import ft897_fldigi as flm
@@ -1104,12 +1105,15 @@ def rx_save():
     except OSError as e: log(f"receive.json not saved: {e}")
 FAX_NAME = r"(\d{8}-\d{6}-[A-Za-z0-9-]{1,30}(?:--[A-Za-z0-9-]{1,80})?\.png)"     # date-time (UTC, when the chart started)-station[--chart name].png
 FAX_ORIG = os.path.join(FAX_DIR, "original")            # the same charts as received: no label
+FAXLOG = fxlog.FaxLog(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fax-log.jsonl"))    # what came in, where, when, how clean
+fax_n = [0]                                             # charts saved since the bridge started (a run's count is the difference)
+sm_hist = collections.deque(maxlen=4000)                # (time, S-meter) while receiving: a chart's median S
 FAXT = fxt.FaxTimes(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fax-times.json") if a.dummy else os.path.expanduser("~/.local/state/ft897-fax-times.json"))
 def fax_slug(s, n): return re.sub(r"-+", "-", re.sub(r"[^A-Za-z0-9]+", "-", s)).strip("-")[:n].strip("-")
-def fax_label(rx, end):
+def fax_label(rx, end, n=None):
     """-> (file name, label lines) for a chart that just ended: its time, station, frequency and (from the station's
-    timetable) which chart it is."""
-    t0 = getattr(rx, "t0", end - len(rx.rows) * 60 / rxm.FAX_LPM); how = getattr(rx, "how", "hand")
+    timetable) which chart it is. n: the lines kept (the noise at the bottom cut off)."""
+    t0 = getattr(rx, "t0", end - len(rx.rows) * 60 / rxm.FAX_LPM); how = getattr(rx, "how", "hand"); n = len(rx.rows) if n is None else n
     station = rxset["fax_station"]; chart = FAXT.chart(station, t0, how != "hand")
     def utc(t, f="%Y-%m-%d %H:%M"): return time.strftime(f, time.gmtime(t))
     loc = time.localtime(t0); local = time.strftime("%b %d, %I:%M %p ", loc).replace(" 0", " ") + (loc.tm_zone or "local")
@@ -1117,7 +1121,8 @@ def fax_label(rx, end):
              "hand": "started by hand partway through"}.get(how, "")
     lines = [f"{station} - {chart.title() if chart else 'chart name not known'}",
              f"{utc(t0)} UTC ({local}) - {rxset['fax_khz']:g} kHz",
-             f"received to {utc(end, '%H:%M')} UTC, {len(rx.rows)} lines, {how_w}, ended by {rx.why}"]
+             f"received to {utc(end, '%H:%M')} UTC, {n} lines, {how_w}, ended by {rx.why}"
+             + (f" ({len(rx.rows) - n} lines of noise cut off)" if n < len(rx.rows) else "")]
     tag = fax_slug(station, 30) or "fax"
     name = time.strftime("%Y%m%d-%H%M%S", time.gmtime(t0)) + f"-{tag}" + (f"--{fax_slug(chart.title(), 80)}" if chart else "") + ".png"
     return name, lines
@@ -1133,18 +1138,38 @@ def fax_done(rx):
     try:
         os.makedirs(FAX_DIR, exist_ok=True)
         os.makedirs(FAX_ORIG, exist_ok=True)
-        name, lines = fax_label(rx, time.time())
-        for d, rows in ((FAX_ORIG, rx.rows), (FAX_DIR, fxl.label(rx.rows, lines, rxm.FAX_W))):     # as received, then labelled
+        keep = rxm.fax_trim(rx.rows); chart = rx.rows[:keep]        # the noise at the bottom cut off (its stop tone lost)
+        name, lines = fax_label(rx, time.time(), keep)
+        for d, rows in ((FAX_ORIG, chart), (FAX_DIR, fxl.label(chart, lines, rxm.FAX_W))):        # as received, then labelled
             with open(os.path.join(d, name + ".tmp"), "wb") as f: f.write(rxm.png_grey(rows, rxm.FAX_W))
             os.replace(os.path.join(d, name + ".tmp"), os.path.join(d, name))
         for old in fax_list(True)[rxset["keep"]:]: os.remove(os.path.join(FAX_DIR, old["name"]))
         kept = {x["name"] for x in fax_list(True)}
         for n in os.listdir(FAX_ORIG):
             if n.endswith(".png") and n not in kept: os.remove(os.path.join(FAX_ORIG, n))
-        log(f"weather fax: chart received, {len(rx.rows)} lines ({rx.why}): {name}")
+        log(f"weather fax: chart received, {keep} lines ({rx.why})" + (f", {len(rx.rows) - keep} lines of noise cut off" if keep < len(rx.rows) else "") + f": {name}")
+        fax_n[0] += 1; fax_logged(rx, chart, len(rx.rows) - keep)
     except OSError as e: log(f"weather fax chart not saved: {e}")
     if getattr(rx, "phased", False) and abs(rx.ppm - rxset["fax_ppm"]) > 0.5:
         rxset["fax_ppm"] = round(rx.ppm, 1); rx_save(); log(f"weather fax: clock correction now {rxset['fax_ppm']} ppm (from the phasing)")
+def fax_logged(rx, chart, cut):
+    """The chart in the reception log: station, frequency, time, how clean, the S-meter while it came in."""
+    end = time.time(); t0 = getattr(rx, "t0", end - len(rx.rows) * 60 / rxm.FAX_LPM); how = getattr(rx, "how", "hand")
+    S = [v for t, v in list(sm_hist) if t0 <= t <= end and isinstance(v, int)]
+    run = sched["run"] or {}
+    e = {"k": "chart", "t": round(t0), "station": rxset["fax_station"], "khz": rxset["fax_khz"],
+         "chart": FAXT.chart(rxset["fax_station"], t0, how != "hand").title(), "lines": len(chart), "cut": cut, "how": how, "why": rx.why,
+         "clean": rxm.fax_clean(chart), "s": statistics.median(S) if S else None, "run": run.get("name", "") if run.get("what") == "fax" else ""}
+    err = FAXLOG.add(e)
+    if err: log(f"weather fax: reception log not written: {err}")
+def fax_poor(run):
+    """At the end of a scheduled fax run: say so if its frequency keeps giving little at that hour."""
+    stn, khz = rxset["fax_station"], rxset["fax_khz"]; h = time.gmtime(run["started"]).tm_hour
+    v = FAXLOG.record(stn, h).get(khz)
+    if not v or v[1] < sch.LEARN_TRIES or v[0] >= sch.LEARN_GOOD: return
+    loc = time.strftime("%I %p", time.localtime(run["started"])).lstrip("0").lower()
+    slog(f"{run['name']}: {stn} on {khz:g} kHz has given little round {loc} lately ({v[0]} % clean over {v[1]} tries, last 30 days): "
+         + ("auto will try another frequency next time" if run.get("auto") else "set this run's frequency to auto, or choose another"))
 def nav_msg(m):
     m = dict(m, t=int(time.time()), khz=rxset["nav_khz"])
     with rx_lock: rx_nav["msgs"] = ([m] + [x for x in rx_nav["msgs"] if x.get("id") != m["id"]])[:200]
@@ -1478,7 +1503,13 @@ def sched_start(e, s, now, back=False):
     took = sched_in_use() if not back else []
     sched_clear(e["what"])
     if e["what"] in RX_KINDS:
-        if e["what"] == "fax": rxset["fax_station"] = e["station"]; rxset["fax_khz"] = sch.fax_khz(e, now, fax_rel(e["station"], now))
+        if e["what"] == "fax":
+            rxset["fax_station"] = e["station"]; known = FAXLOG.record(e["station"], now.hour)
+            rxset["fax_khz"], picked = sch.fax_pick(e, now, fax_rel(e["station"], now), known)
+            kn = known.get(rxset["fax_khz"])
+            picked = (f"auto: it has done best at this hour, {kn[0]} % clean over {kn[1]} tries" if picked == "learned" and kn
+                      else "auto: predicted best" + (" (the others tried here have given little)" if any(v[1] >= sch.LEARN_TRIES for v in known.values()) else "")
+                      if picked == "predicted" else f"auto: {picked}" if picked else "")
         elif e["what"] == "navtex": rxset["nav_khz"] = e["khz"]
         elif e["what"] == "clock": rxset["wwv_khz"] = e["khz"]
         elif e["what"] == "wspr": rxset["wspr_khz"] = e["khz"]
@@ -1488,13 +1519,13 @@ def sched_start(e, s, now, back=False):
         with sched_lock: sched["status"][k] = {"state": "skipped", "note": err}
         slog(f"{e['name']}: could not start: {err}"); return False
     late = int((now - s).total_seconds() // 60)
-    where = f" on {rxset['fax_khz'] if e['what'] == 'fax' else e.get('khz') or apset['freq'] / 1000:g} kHz"
+    where = f" on {rxset['fax_khz'] if e['what'] == 'fax' else e.get('khz') or apset['freq'] / 1000:g} kHz" + (f" ({picked})" if e["what"] == "fax" and picked else "")
     note = "back" if back else f"started {late} min late" if late >= 1 else ""
     with sched_lock:
         tp = sch.tp_due(s) if e["what"] == "fax" and not back else None
         if e["what"] == "fax" and sched.pop("tp_test", False): tp = datetime.datetime.now(datetime.timezone.utc)    # (test mode only)
         if e["what"] == "fax": fax_rx.tone_best(True)          # (the run's own start-tone readings, logged at its end)
-        sched["run"] = {"key": k, "id": e["id"], "what": e["what"], "name": e["name"], "started": time.time(), "end": sch.end_of(e, s).timestamp(),
+        sched["run"] = {"key": k, "id": e["id"], "what": e["what"], "name": e["name"], "started": time.time(), "fax_n0": fax_n[0], "auto": e.get("khz") == "auto", "end": sch.end_of(e, s).timestamp(),
                         "owner": st["owner"], "tp_at": tp.timestamp() if tp else None, "scan": e["what"] == "fax" and e.get("scan") is not False}
         sched["status"][k] = {"state": "running", "note": note}; sched["waiting"] = ""
     if how: how = how + (f" by {e['ack']['call']}" if how == "operator override" else f", control operator {e['ack']['call']}")
@@ -1560,10 +1591,11 @@ def sched_restore():
     m = p.get("modes") or {}
     for k, v in (m.get("rxset") or {}).items():
         if k in rxset: rxset[k] = v
+    rx_save()                                  # (the run's station may have been saved meanwhile, with a clock correction)
     if p.get("freq") and p.get("mode"):
         for c in (f"M {p['mode']} 0", f"F {p['freq']}"): rig.cmd(c)
     if m.get("aprs"): c, err = ap_start("127.0.0.1"); w = "APRS"
-    elif m.get("rx"): c, err = rx_on(m["rx"]); w = RX_WORDS.get(m["rx"], "receive mode")
+    elif m.get("rx"): c, err = rx_on(m["rx"]); rx_save(); w = RX_WORDS.get(m["rx"], "receive mode")
     elif m.get("fl"): c, err = fl_on(); w = "fldigi"
     elif m.get("kb"): c, err = kb_on(); w = "PSK31 / RTTY"
     elif m.get("sv"): c, err = sv_on(); w = "SSTV"
@@ -1612,7 +1644,12 @@ def sched_tick():
         with sched_lock:
             sched["status"][run["key"]] = {"state": "done", "note": ""} if over else {"state": "interrupted", "note": f"for {T[0]['name']}" if T else ""}
             sched["run"] = None
-        if run["what"] == "fax": slog(f"{run['name']}: {fax_rx.tone_words()}")
+        if run["what"] == "fax":
+            pk = fax_rx.tone_best()[0]; slog(f"{run['name']}: {fax_rx.tone_words()}")
+            err = FAXLOG.add({"k": "run", "t": round(run["started"]), "end": round(time.time()), "station": rxset["fax_station"],
+                              "khz": rxset["fax_khz"], "name": run["name"], "charts": fax_n[0] - run.get("fax_n0", fax_n[0]), "tone": round(pk, 2)})
+            if err: log(f"weather fax: reception log not written: {err}")
+            fax_poor(run)
         sched_stop(run)
         if T is None:
             w = sched_restore(); slog(f"{run['name']}: over, the radio is back as it was" + (f" ({w} on again)" if w else "")); sched_save(); return
@@ -3077,7 +3114,13 @@ def fl_state():
 # frequency (2 m / 70 cm, 1200 baud). Nothing is sent except what the operator does: connect, a line typed, disconnect (and the
 # acknowledgements AX.25 needs while connected). Our call isn't registered with Dire Wolf, so it never answers a connect itself.
 PK_FILE = os.path.join(HERE, "packet.json")
-PKDEF = {"call": "", "freq": 145010000, "drive": -12.0, "target": "", "via": "", "monitor": True, "v20": False}
+PKDEF = {"call": "", "freq": 145010000, "drive": -12.0, "target": "", "via": "", "monitor": True, "v20": False, "retry": False}
+PK_FRACK, PK_RETRY = 4, 8                       # Dire Wolf waits FRACK x (2 x digipeaters + 1) s for an answer, RETRY times
+def pk_patience():
+    """Seconds one connect attempt can take: each digipeater adds two hops of airtime each way (Dire Wolf's own sum), plus slack."""
+    n = len([x for x in pkset["via"].split(",") if x])
+    return PK_FRACK * (2 * n + 1) * (PK_RETRY + 1) + 30
+PK_TRIES = 4                                    # Keep trying: a connect that gets no answer is sent again, up to 4 attempts in all
 pkset = dict(PKDEF)
 pk = {"procs": {}, "by": None, "since": 0.0, "log": collections.deque(maxlen=60), "err": "", "stopping": False, "agw": None,
       "conn": None, "want": None, "term": "", "mon": collections.deque(maxlen=200), "active": 0.0, "queued": 0, "gen": 0}
@@ -3149,7 +3192,7 @@ def pk_clean(j):
         v = [x for x in re.split(r"[\s,]+", str(j.get("via") or "").strip().upper()) if x]
         if len(v) <= 7 and all(agw.good_call(x) for x in v): pkset["via"] = ",".join(v)
         else: why = why or "via: up to 7 call signs (digipeaters or nodes), separated by commas"
-    for k in ("monitor", "v20"):
+    for k in ("monitor", "v20", "retry"):
         if isinstance(j.get(k), bool): pkset[k] = j[k]
     return why
 def pk_save():
@@ -3168,7 +3211,7 @@ def pk_running():
 def pk_conf():
     L = ["ADEVICE null null" if PK_NULL else "ADEVICE plughw:Loopback,1,0 plughw:Loopback,0,1", "ARATE 48000", "ACHANNELS 1", "CHANNEL 0", f"MYCALL {pkset['call']}", "MODEM 1200",
          f"PTT RIG 2 localhost:{a.cat_port}", "TXDELAY 30", "TXTAIL 10", f"AGWPORT {PK_AGW}", "KISSPORT 0", "PACLEN 128", "MAXFRAME 4",
-         "FRACK 4", "RETRY 6"]
+         f"FRACK {PK_FRACK}", f"RETRY {PK_RETRY}"]
     if pkset["v20"] and pkset["target"]: L.append(f"V20 {pkset['target']}")                # an old BBS that only knows AX.25 2.0
     return "\n".join(L) + "\n"
 def pk_term(t):
@@ -3185,8 +3228,14 @@ def pk_frame(kind, frm, to, data):
         with pk_lock: pk["active"] = time.time()
         pk_term(txt)
     elif kind == "d":
-        with pk_lock: was = pk["conn"]; pk["conn"] = None; pk["want"] = None
+        with pk_lock:
+            was = pk["conn"]; want = pk["want"]; pk["conn"] = None
+            again = not was and want and pkset["retry"] and want.get("tries", 1) < PK_TRIES and want["call"] == frm
+            pk["want"] = dict(want, tries=want.get("tries", 1) + 1, at=time.time()) if again else None
         pk_term("\n" + txt.strip("\0 \r\n") + "\n"); log(f"packet: disconnected from {frm}" + ("" if was else " (no connection)"))
+        if again:                 # Keep trying: a slow path (a digipeater) often answers late; a fresh connect picks it up
+            pk_term(f"*** no answer yet: trying again ({want.get('tries', 1) + 1} of {PK_TRIES}) ...\n")
+            threading.Timer(3, pk_again, args=(frm,)).start()
     elif kind in "UIST":
         if kind != "T" and pk_heard.frame(frm, to, txt, pkset["freq"], time.time(), {pkset["call"]}): pk_gw["dirty"] = True
         if pkset["monitor"] or kind == "T":
@@ -3194,6 +3243,22 @@ def pk_frame(kind, frm, to, data):
     elif kind == "y":
         try: pk["queued"] = struct.unpack("<I", data[:4])[0]
         except struct.error: pass
+def pk_again(call):
+    """Keep trying: the next connect attempt (unless Disconnect was pressed, or it connected, meanwhile)."""
+    with pk_lock: c = pk["agw"]; want = pk["want"]; conn = pk["conn"]
+    if not c or conn or not want or want["call"] != call: return
+    why = acc.mode_reason("FM") or tx_block()
+    if why:
+        with pk_lock: pk["want"] = None
+        pk_term(f"*** not trying again: {why}\n"); return
+    v = [x for x in pkset["via"].split(",") if x]
+    try:
+        if v: c.send("v", pkset["call"], call, agw.via(v))
+        else: c.send("C", pkset["call"], call)
+    except OSError as e:
+        with pk_lock: pk["want"] = None
+        pk_term(f"*** not trying again: Dire Wolf: {e}\n"); return
+    log(f"packet: connecting to {call}" + (f" via {','.join(v)}" if v else "") + f" again (try {want.get('tries')} of {PK_TRIES})")
 def pk_closed(why):
     with pk_lock: mine = not pk["stopping"]; pk["agw"] = None; pk["conn"] = None
     if mine and pk_running():
@@ -3297,7 +3362,7 @@ def pk_loop():
             try: c.send("d", pkset["call"], conn["call"])
             except OSError: pass
             with pk_lock: pk["active"] = time.time()
-        if want and not conn and time.time() - want["at"] > 120:
+        if want and not conn and time.time() - want["at"] > pk_patience():
             with pk_lock: pk["want"] = None
 def pk_op(ip, j):
     op = j.get("op")
@@ -3347,6 +3412,8 @@ def pk_op(ip, j):
         return 0, ""
     if op == "disconnect":
         if not conn and not want: return 1, "not connected"
+        if not conn:
+            with pk_lock: pk["want"] = None                  # (no more Keep trying attempts)
         try: c.send("d", pkset["call"], (conn or want)["call"])
         except OSError as e: return 1, f"Dire Wolf: {e}"
         return 0, ""
@@ -3367,7 +3434,7 @@ def pk_state():
     with pk_lock:
         on = bool(pk["procs"]); conn = pk["conn"]
         return {**pkset, "on": on, "by": label_of(pk["by"]) if pk["by"] else None, "since": int(now - pk["since"]) if on else 0,
-                "conn": {"call": conn["call"], "for": int(now - conn["since"])} if conn else None, "connecting": (pk["want"] or {}).get("call"),
+                "conn": {"call": conn["call"], "for": int(now - conn["since"])} if conn else None, "connecting": (pk["want"] or {}).get("call"), "try": (pk["want"] or {}).get("tries", 1),
                 "term": pk["term"][-6000:], "mon": list(pk["mon"])[-40:], "queued": pk["queued"], "err": pk["err"], "log": list(pk["log"])[-10:],
                 "missing": pk_missing()}
 def pk_state_all():
@@ -4060,7 +4127,9 @@ def poller():
         else:
             c, v = rig.cmd("l RAWSTR")                   # 0..15 on the FT-897 (S0..S9+60)
             if c == 0:
-                try: r["smeter"] = radio.smeter(int(float(v.get("value", 0))))
+                try:
+                    r["smeter"] = radio.smeter(int(float(v.get("value", 0))))
+                    if st["rx"]: sm_hist.append((time.time(), r["smeter"]))
                 except ValueError: pass
         if n % ((20 if st["audio"] is not None else 10) if quiet else 4) == 0 and not st["keyed"] and not silent:
             c, v = rig.cmd("v")
@@ -4559,6 +4628,11 @@ class Web(BaseHTTPRequestHandler):
         if m:                                              # offline map tiles, from the downloaded areas
             d = mapstore.tile(m[1], int(m[2]), int(m[3]), int(m[4]))
             return self.reply(200, d, "image/jpeg") if d else self.reply(404, b"", "image/jpeg")
+        if self.path.split("?")[0] == "/api/faxlog":          # the reception log, by station, frequency and hour
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            try: days = max(1, min(400, int(q.get("days", ["30"])[0])))
+            except ValueError: days = 30
+            return self.reply(200, {"days": days, "rows": FAXLOG.summary(days)})
         if self.path == "/api/repeaters":
             with rep_lock: return self.reply(200, {"list": rep["list"], "v": rep["v"]})
         if self.path.split("?")[0] == "/api/audio": return self.audio_stream()

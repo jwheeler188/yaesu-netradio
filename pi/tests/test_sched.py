@@ -32,6 +32,12 @@ E3=[dict(E[1],days=[0])]; t("only on chosen days (30 Nov 2026 is a Monday)",K.ta
 tl=K.timeline(E,D(6,0),{}); t("timeline: in order, switched-off entries left out",[r["id"] for r in tl][:2]==["a","f"] and all(r["id"]!="w" for r in tl),[(r["id"],r["start"]) for r in tl])
 t("fax auto: the higher frequency by day, the lower at night",K.fax_khz(E[1],D(18,0))==8503.9 and K.fax_khz(E[1],D(6,0))==4317.9)
 t("... with a prediction: the best one on the air",K.fax_khz(E[1],D(18,0),{4317.9:.1,8503.9:.5,12789.9:.7,17146.4:.9})==17146.4 and K.fax_khz(E[1],D(22,0),{4317.9:.1,8503.9:.5,12789.9:.7,17146.4:.9})==12789.9)
+PR={4317.9:.1,8503.9:.5,12789.9:.7,17146.4:.9}
+t("fax auto, learned: the frequency that has worked best at this hour beats the prediction",K.fax_pick(E[1],D(18,0),PR,{8503.9:(80,6),12789.9:(45,9)})==(8503.9,"learned"))
+t("... too few tries yet: the prediction",K.fax_pick(E[1],D(18,0),PR,{8503.9:(80,4)})==(17146.4,"predicted"))
+t("... one tried enough that never works: the best predicted of the others",K.fax_pick(E[1],D(18,0),PR,{17146.4:(3,8)})==(12789.9,"predicted"))
+t("... a learned one off the air now isn't chosen",K.fax_pick(E[1],D(21,0),PR,{17146.4:(90,8)})[0]==12789.9)
+t("... a fixed frequency stays fixed",K.fax_pick(dict(E[1],khz=8503.9),D(18,0),PR,{12789.9:(90,9)})==(8503.9,""))
 t("on the air: part-time frequencies by NOAA's hours (also across midnight)",not K.on_air("New Orleans NMG",17146.4,D(21,0)) and K.on_air("New Orleans NMG",17146.4,D(13,0)) and K.on_air("Honolulu KVM70",16135.0,D(2,0)) and not K.on_air("Honolulu KVM70",16135.0,D(10,0)))
 t("97.221: receive-only entries anywhere",K.rule_check("fax",8502000)=="")
 t("... APRS on 2 m allowed",K.rule_check("aprs",144390000)=="")
@@ -147,6 +153,7 @@ t("... logged as taken over, to be put back",any("took over weather fax receive 
 sc(op="delete",id=WI); w=waitfor(lambda: SC()["run"] is None and st(A)["rx"]["kind"]=="fax",8); time.sleep(1); x=st(A)
 t("... afterwards fax receive is on again, same station and frequency",w is not None and x["rx"]["on"] and x["rx"]["fax_station"]=="Boston NMF" and x["rx"]["fax_khz"]==6340.5 and raw("f")==f0,(x["rx"]["on"],x["rx"]["kind"],x["rx"]["fax_station"],raw("f"),f0))
 t("... and logged",any("fax receive on again" in l for l in SC()["log"][-2:]),SC()["log"][-2:])
+R_=json.load(open("receive.json")); t("... and saved that way (a restart comes back on the same station)",R_["kind"]=="fax" and R_["fax_station"]=="Boston NMF" and R_["fax_khz"]==6340.5,R_)
 cmd(a="mode",mode="USB"); time.sleep(.6)
 def nextmin(): return hm(2) if datetime.datetime.now(datetime.timezone.utc).second > 50 else hm(1)
 # PSK31 on (a data mode, the controls just used): warned ahead, not skipped -> taken over at the start, put back after
@@ -189,12 +196,21 @@ t("... with how close the start tone came",w is not None and "the start tone rea
 c=rx(op="fax_start")[1]; time.sleep(4); x=SC()
 t("Start pressed by hand during a scheduled fax run: the run stays the scheduler's",c.get("ok") and (x["run"] or {}).get("id")==TQ and not any("TP quiet: taken over" in l for l in x["log"]),(c,x["run"],x["log"][-2:]))
 sc(op="delete",id=TQ); waitfor(lambda: SC()["run"] is None,8); sc(op="resume"); sc(op="tp_soon")
+FL_=[r for r in req(A,"/api/faxlog")[1].get("rows",[]) if r["station"]=="New Orleans NMG" and r["khz"]==8503.9]
+t("a scheduled fax run is in the reception log (no chart: an empty run)",FL_ and FL_[0]["runs"]>=1 and FL_[0]["empty"]>=1,FL_)
 sc(op="add",entry={"what":"fax","name":"TP heard","station":"New Orleans NMG","khz":8503.9,"scan":False,"utc":hm(),"minutes":5}); TH=eid("TP heard")
 waitfor(lambda: (SC()["run"] or {}).get("id")==TH,8)
 chart=[bytes(255 if (xx//40)%2 else 0 for xx in range(400)) for y in range(30)]; play(X.fax_encode(chart))
 w=waitfor(lambda: any("TP heard: test pattern check" in l for l in SC()["log"]),20); l=[l for l in SC()["log"] if "TP heard: test pattern check" in l]
 t("... a start tone heard: logged as reaching you",w is not None and "a start tone heard at" in l[0] and "New Orleans NMG is reaching you" in l[0],l)
 sc(op="delete",id=TH); waitfor(lambda: SC()["run"] is None,8)
+# auto learns: with a record in the reception log, the frequency that has worked at this hour, and why
+with open("fax-log.jsonl","a") as f_:
+    for i in range(6): f_.write(json.dumps({"k":"chart","t":time.time()-86400*(i+1),"station":"New Orleans NMG","khz":12789.9,"clean":80})+"\n")
+sc(op="resume"); sc(op="add",entry={"what":"fax","name":"Learned","station":"New Orleans NMG","khz":"auto","scan":False,"utc":hm(),"minutes":5}); LE=eid("Learned")
+w=waitfor(lambda: any("Learned: started on" in l for l in SC()["log"]),10); l=[l for l in SC()["log"] if "Learned: started on" in l]
+t("auto: the frequency that has worked at this hour, saying why",w is not None and "on 12789.9 kHz (auto: it has done best at this hour, 80 % clean over 6 tries)" in l[0] and st(A)["rx"]["fax_khz"]==12789.9,l)
+sc(op="delete",id=LE); waitfor(lambda: SC()["run"] is None,8)
 # the test pattern scan (on by default): nothing on the air -> back on the entry's frequency
 open(RXF+".tmp","wb").write(b""); os.replace(RXF+".tmp",RXF); time.sleep(2)
 sc(op="resume"); sc(op="tp_soon")

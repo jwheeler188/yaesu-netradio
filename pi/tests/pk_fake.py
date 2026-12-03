@@ -29,7 +29,8 @@ def serve(c):
                 def go(frm=frm, to=to, vias=vias):
                     if state["mon"]: out("T", frm, to, f"1:Fm {frm} To {to}" + (f" Via {','.join(vias)}" if vias else "") + " <SABME P=1 >[00:00:00]\r\0")
                     time.sleep(0.5)
-                    if to == "TSTBBS":
+                    state[to] = state.get(to, 0) + 1
+                    if to == "TSTBBS" or to == "TSTLAT" and state[to] >= 2:      # TSTLAT: answers the second attempt
                         state["conn"] = to
                         out("C", to, frm, f"*** CONNECTED With Station {to}\r")
                         out("D", to, frm, f"[BPQ-6.0.24]\rWelcome to the test BBS" + (f" (via {','.join(vias)})" if vias else "") + "\rde TSTBBS>\r")

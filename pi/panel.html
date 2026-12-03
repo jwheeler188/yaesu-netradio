@@ -421,6 +421,12 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
           <div class="small" id="rxprop" title="VOACAP prediction for this hour, from the Pi's position, this month's sunspot number, each station's power, an isotropic antenna there and a short whip here. Reliability is the chance the chart is readable."></div>
           <img id="rxflive" alt="" hidden><canvas class="live" id="rxfcv"></canvas>
           <div id="rxfgal" class="svgal"></div>
+          <details id="rxflog" style="margin-top:6px"><summary class="small">Reception log: which frequency works best, and when</summary>
+            <div class="small" style="margin:4px 0">Every chart saved and every scheduled fax run, by station, frequency and hour (your local time).
+              <b>Clean</b> is the share of a chart's lines that aren't noise: about 80 % for a good chart, under 10 % for one lost in the noise.
+              Show the last <select id="rxflogd"><option>7</option><option selected>30</option><option>90</option></select> days.</div>
+            <div class="aptbl"><table><thead><tr><th>Station</th><th>kHz</th><th>Time</th><th title="Charts at least 70 % clean / all charts saved">Good charts</th><th>Clean (avg, best)</th><th title="Median S-meter while the charts came in">S</th><th title="Scheduled runs that saved no chart / all scheduled runs">Empty runs</th></tr></thead><tbody id="rxflogb"></tbody></table></div>
+          </details>
           <div class="small" style="margin-top:6px">Charts at set times by themselves: the <b>Schedule</b> tab below.
             <a href="https://www.weather.gov/marine/radiofax_charts" target="_blank" rel="noopener">NOAA radiofax schedules</a></div>
         </div>
@@ -555,6 +561,7 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
         <button id="pkgo">▶ Start</button></div>
       <div class="row"><label class="t">Connect to</label><input id="pktarget" style="width:110px;text-transform:uppercase" autocomplete="off" spellcheck="false" placeholder="BBS or node">
         <span class="small">via</span><input id="pkvia" style="width:180px;text-transform:uppercase" autocomplete="off" spellcheck="false" placeholder="digipeaters or nodes, in order" title="Up to 7 digipeaters or nodes, in order, separated by commas">
+        <label class="chk" title="A connect that gets no answer is sent again, up to 4 attempts in all (Disconnect stops it). Paths through a digipeater are slow: the station often answers after this end has given up, and the next attempt picks it up."><input type="checkbox" id="pkretry"> Keep trying</label>
         <button id="pkconn" class="primary">Connect</button><button id="pkdisc">Disconnect</button><button id="pkclear">Clear</button></div>
       <pre id="pkterm" style="height:260px;overflow:auto;font:13px/1.35 ui-monospace,Menlo,Consolas,monospace;background:var(--lcd);color:var(--lcdtext);border-radius:6px;padding:6px 8px;margin:6px 0 0;white-space:pre-wrap;word-break:break-word"></pre>
       <div class="drow" style="margin-top:6px"><input id="pkline" class="f" placeholder="Type a command (e.g. L to list messages, R 12 to read one, B to leave) and press Enter" autocomplete="off" spellcheck="false"></div>
@@ -942,14 +949,14 @@ cwMacros();
 let cwRxShown = null;
 
 // ---------- packet terminal (tab Packet): connected-mode AX.25 through Dire Wolf on the Pi
-const PK = { termShown: null, monShown: null, setT: null, dirKey: null };
+const PK = { termShown: null, monShown: null, setT: null, toT: null, dirKey: null };
 const agoT = s => s < 90 ? s + " s" : s < 5400 ? Math.round(s / 60) + " min" : s < 172800 ? Math.round(s / 3600) + " h" : Math.round(s / 86400) + " d";
-async function pkUse(call, freq) { if (await post("/api/packet", { op: "use", call, freq })) { if (lastReply.note) msg(lastReply.note); $("pktarget").dataset.typed = ""; } }
+async function pkUse(call, freq) { if (await post("/api/packet", { op: "use", call, freq })) { if (lastReply.note) msg(lastReply.note); pkTyped(false); } }
 const pkSet = o => { clearTimeout(PK.setT); PK.setT = setTimeout(async () => { if (await post("/api/packet", { op: "set", ...o }) && lastReply.note) msg(lastReply.note); }, 300); };
 $("pkcall").onchange = () => pkSet({ call: $("pkcall").value.trim() });
 $("pkfreq").onchange = () => { const f = parseFloat($("pkfreq").value); if (!(f > 0)) return msg("frequency in MHz, e.g. 145.010"); pkSet({ freq: Math.round(f * 1e6) }); };
 $("pkdrive").oninput = () => { $("pkdrivev").textContent = $("pkdrive").value + " dBFS"; pkSet({ drive: +$("pkdrive").value }); };
-$("pkmon").onchange = () => pkSet({ monitor: $("pkmon").checked }); $("pkv20").onchange = () => pkSet({ v20: $("pkv20").checked });
+$("pkmon").onchange = () => pkSet({ monitor: $("pkmon").checked }); $("pkretry").onchange = () => pkSet({ retry: $("pkretry").checked }); $("pkv20").onchange = () => pkSet({ v20: $("pkv20").checked });
 $("pkgo").onclick = () => {
   const p = S && S.packet; if (!p) return;
   if (p.on) { if (p.conn && !confirm("Connected to " + p.conn.call + ": disconnect and stop?")) return; return post("/api/packet", { op: "stop" }); }
@@ -957,7 +964,15 @@ $("pkgo").onclick = () => {
   if (S.audio && S.audio.ip !== "127.0.0.1") { if (!confirm("The voice client on " + S.audio.name + " is connected. Stop it and start the packet terminal?")) return; return post("/api/packet", { op: "start", stop_voice: true }); }
   post("/api/packet", { op: "start" });
 };
-$("pkconn").onclick = () => post("/api/packet", { op: "connect", target: $("pktarget").value.trim(), via: $("pkvia").value.trim() });
+// Connect to / via: what's typed stays (the 1 s refresh doesn't put the saved value back) until it is saved, when the box
+// is left or on Connect; a refused one (a bad call sign) stays as typed, to be fixed
+const pkTyped = on => { for (const id of ["pktarget", "pkvia"]) $(id).dataset.typed = on ? "1" : ""; };
+const pkTo = () => ({ target: $("pktarget").value.trim(), via: $("pkvia").value.trim() });
+for (const id of ["pktarget", "pkvia"]) {
+  $(id).oninput = () => { $(id).dataset.typed = "1"; };
+  $(id).onchange = () => { clearTimeout(PK.toT); PK.toT = setTimeout(async () => { if (await post("/api/packet", { op: "set", ...pkTo() })) pkTyped(false); }, 300); };
+}
+$("pkconn").onclick = async () => { clearTimeout(PK.toT); if (await post("/api/packet", { op: "connect", ...pkTo() })) pkTyped(false); };
 $("pkdisc").onclick = () => post("/api/packet", { op: "disconnect" }); $("pkclear").onclick = () => post("/api/packet", { op: "clear" });
 $("pkline").onkeydown = e => { if (e.key !== "Enter") return; e.preventDefault(); const t = $("pkline").value; $("pkline").value = ""; post("/api/packet", { op: "send", text: t }); };
 function pkRender() {
@@ -965,10 +980,14 @@ function pkRender() {
   const act = document.activeElement;
   for (const [id, v] of [["pkcall", p.call], ["pkfreq", (p.freq / 1e6).toFixed(4)], ["pktarget", p.target], ["pkvia", p.via]]) if (act !== $(id) && !$(id).dataset.typed) $(id).value = v;
   if (act !== $("pkdrive")) { $("pkdrive").value = p.drive; $("pkdrivev").textContent = Math.round(p.drive) + " dBFS"; }
-  $("pkmon").checked = p.monitor; $("pkv20").checked = p.v20;
+  $("pkmon").checked = p.monitor; $("pkv20").checked = p.v20; if (act !== $("pkretry")) $("pkretry").checked = !!p.retry;
   $("pkgo").textContent = p.on ? "■ Stop" : "▶ Start"; $("pkgo").classList.toggle("running", p.on);
   $("pkconn").disabled = !p.on || !!p.conn || !!p.connecting; $("pkdisc").disabled = !p.on || !(p.conn || p.connecting); $("pkline").disabled = !p.conn;
-  $("pkstat").textContent = p.missing ? "Not ready: " + p.missing : p.err ? p.err : !p.on ? "Stopped." : p.conn ? `Connected to ${p.conn.call} for ${Math.floor(p.conn.for / 60)} min ${p.conn.for % 60} s · ${(p.freq / 1e6).toFixed(4)} MHz FM` : p.connecting ? `Connecting to ${p.connecting}…` : `Running on ${(p.freq / 1e6).toFixed(4)} MHz FM, not connected` + (p.by ? ` (started by ${p.by})` : "");
+  const ph = p.conn ? "Type a command (e.g. L to list messages, R 12 to read one, B to leave) and press Enter"
+    : p.connecting ? "Connecting" + (p.try > 1 ? ` (try ${p.try} of 4)` : "") + "… you can type once " + p.connecting + " answers"
+    : p.on ? "Connect to a BBS or node first: what you type here goes to the station you're connected to" : "Start the packet terminal, then connect to a BBS or node";
+  if ($("pkline").placeholder !== ph) $("pkline").placeholder = ph;
+  $("pkstat").textContent = p.missing ? "Not ready: " + p.missing : p.err ? p.err : !p.on ? "Stopped." : p.conn ? `Connected to ${p.conn.call} for ${Math.floor(p.conn.for / 60)} min ${p.conn.for % 60} s · ${(p.freq / 1e6).toFixed(4)} MHz FM` : p.connecting ? `Connecting to ${p.connecting}` + (p.try > 1 ? ` (try ${p.try} of 4)` : "") + "…" : `Running on ${(p.freq / 1e6).toFixed(4)} MHz FM, not connected` + (p.by ? ` (started by ${p.by})` : "");
   if (p.term !== PK.termShown) { const b = $("pkterm"), end = b.scrollTop + b.clientHeight >= b.scrollHeight - 4; b.textContent = p.term; PK.termShown = p.term; if (end) b.scrollTop = b.scrollHeight; }
   const m = p.mon.join("\n"); if (m !== PK.monShown) { const b = $("pkmonbox"); b.textContent = m || "(packets heard show here)"; PK.monShown = m; b.scrollTop = b.scrollHeight; }
   pkDir(p);
@@ -1186,6 +1205,17 @@ $("rxtune").onclick = () => rxPost({ op: "set", fax_khz: +$("rxfk").value, kind:
 $("rxfk").onchange = () => rxPost({ op: "set", fax_khz: +$("rxfk").value });
 $("rxflive").onload = faxLive;
 $("rxfrot").onclick = () => { const r = faxRots(), st = RXV.st; r[st] = ((r[st] || 0) + 270) % 360; store("fax_rot", JSON.stringify(r)); RXV.liveSt = st; faxLive(); RXV.gal = ""; $("rxfrot").textContent = rotWords(r[st]); };
+async function faxLog() {                         // the reception log, grouped (loaded when opened, and every 5 minutes while open)
+  if (!$("rxflog").open) return;
+  try {
+    const j = await (await fetch("/api/faxlog?days=" + $("rxflogd").value, { headers: headers(), cache: "no-store" })).json();
+    const hr = h => { const d = new Date(); d.setUTCHours(h, 0, 0, 0); const f = x => x.toLocaleTimeString([], { hour: "numeric" }); const e = new Date(d.getTime() + 3600e3); return `${f(d)}–${f(e)}`; };
+    $("rxflogb").innerHTML = j.rows.map(r => `<tr><td>${esc(r.station)}</td><td>${r.khz}</td><td>${hr(r.hour)}</td><td>${r.good} / ${r.charts}</td>` +
+      `<td>${r.charts ? r.clean + " %, " + r.best + " %" : "–"}</td><td>${r.s == null ? "–" : "S" + r.s}</td><td>${r.runs ? r.empty + " / " + r.runs : "–"}</td></tr>`).join("")
+      || '<tr><td colspan="7" class="small">Nothing yet: charts and scheduled fax runs are logged from now on.</td></tr>';
+  } catch (e) { }
+}
+$("rxflog").ontoggle = faxLog; $("rxflogd").onchange = faxLog; setInterval(faxLog, 300e3);
 $("rxfgal").onclick = e => {                     // a turned station's chart opens turned, full size
   const a = e.target.closest("a"); if (!a || !faxRot(a.dataset.st)) return;
   e.preventDefault(); const w = window.open(""), im = new Image();

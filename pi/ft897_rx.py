@@ -25,6 +25,37 @@ def png_grey(rows, w):
     ch = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
     return b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", w, len(rows), 8, 0, 0, 0, 0)) + ch(b"IDAT", zlib.compress(raw, 6)) + ch(b"IEND", b"")
 
+def fax_rough(r):
+    """How rough a fax line is: the mean step between neighbouring pixels. Noise reads about 42; chart lines, even
+    a weak, streaky chart or a satellite picture, stay under about 32 (measured on Boston charts, Dec 2026)."""
+    n = len(r) // 2
+    return sum(abs(r[i] - r[i + 1]) for i in range(0, 2 * n - 1, 2)) / max(1, n)
+
+def fax_clean(rows, rough=30):
+    """-> % of a chart's lines that aren't noise (every 4th line looked at): about 80 for a good chart, under 10 for
+    one lost in the noise."""
+    s = rows[::4]
+    return round(100 * sum(fax_rough(r) < rough for r in s) / len(s)) if s else 0
+
+def fax_trim(rows, rough=36, least=40, keep=100):
+    """-> how many of a chart's lines to keep: the noise at the bottom cut off (a chart whose stop tone was lost runs on
+    until the next chart, or 20 minutes). Only a run of at least `least` noise lines is cut, with the stop tone's black
+    band above it, and only if `keep` lines are left (a chart that's noise all the way down is kept as it is)."""
+    n = len(rows); i = n; miss = 0
+    while i > 0:                                         # up from the bottom while it's noise (a few smoother lines allowed)
+        if fax_rough(rows[i - 1]) >= rough: miss = 0
+        else:
+            miss += 1
+            if miss > 3: break
+        i -= 1
+    i += miss
+    if n - i < least or i < keep: return n
+    for _ in range(40):                                  # the stop tone above the noise: dark, or rough
+        r = rows[i - 1]
+        if sum(r) / max(1, len(r)) < 64 or fax_rough(r) >= 30: i -= 1
+        else: break
+    return i if i >= keep else n
+
 
 # ---------------------------------------------------------------- weather fax
 FAX_LPM, FAX_W = 120, 1809                 # IOC 576: 576 x pi pixels a line

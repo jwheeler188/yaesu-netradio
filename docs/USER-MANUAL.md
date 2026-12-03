@@ -41,7 +41,7 @@ programs over the network, and voice from a web page with a headset.
 
 ## 1. What it does
 
-<p align="center"><img src="../screenshots/1-panel-20m.png" alt="The web panel on 20 m" width="720"><br><em>The web panel: the radio it is connected to beside the name, waterfall and scan on top, the radio display with its meters and PTT, under it the row of what is running (here the voice client, lit green, with Stop all at the right), then Tune, Band, Mode and Filter side by side. (Taken on the simulated radio, with some bands and modes locked.)</em></p>
+<p align="center"><img src="../screenshots/1-panel-20m.png" alt="The web panel on 20 m" width="720"><br><em>The web panel: the radio it is connected to beside the name, waterfall and scan on top, the radio display with its meters and PTT, under it the row of what can be started (voice client, APRS, Winlink), then Tune, Band, Mode (with CW keyer, PSK/RTTY, SSTV, Receive and fldigi) and Filter side by side. The tabs (Audio, Favorites, Repeaters, Winlink, Mail, Packet, Schedule, Options) are below. (Taken on the simulated radio.)</em></p>
 
 The radio and Digirig stay at home, plugged into a Raspberry Pi. From any computer on your network or VPN you get:
 
@@ -417,6 +417,25 @@ decodes them. **Nothing is transmitted in this mode**: PTT and every sending fea
     (the time is when the chart started, UTC). The same chart without the strip is kept in `pi/wefax/original/`. To copy
     charts elsewhere (a NomadNet page, say), copy the files whose names start with a date: `live.png` is the chart still
     coming in, and only the newest ones are kept (Keep, above).
+  - **Noise at the bottom:** a chart whose stop tone is lost runs on until the next chart starts (or 20 minutes), picking
+    up plain noise after the chart. That noise, and the stop tone's dark band above it, are cut off before the chart is
+    saved, and the label says how many lines went. Only a long run of noise (40 lines or more) at the very bottom is cut,
+    and a chart that is noisy all the way down is kept as it is.
+  - **Reception log:** every chart saved and every scheduled fax run is written to `pi/fax-log.jsonl` (one line each:
+    station, frequency, when, how it started and ended, the S-meter while it came in, and how clean it was: the share of
+    its lines that aren't noise, about 80 % for a good chart and under 10 % for one lost in the noise). **Reception log**
+    under the charts groups the last 7, 30 or 90 days by station, frequency and hour (your local time), best first, with
+    how many charts were good and how many scheduled runs saved nothing. After a week or two it shows which frequency to
+    use for each station at each time of day; set the schedule from it.
+  - **Auto learns from the log:** a scheduled fax run whose frequency is **auto** uses the log. Once a frequency has
+    5 or more tries round that hour (an hour either side, last 30 days; each chart is a try scored by how clean it was,
+    each run that saved nothing a try scored 0) and averages 30 % clean or better, auto picks the best of those. A
+    frequency tried that often that never gets there is passed over for the best predicted of the others, so auto keeps
+    trying new ones until something works. With too little history yet, auto uses the propagation prediction as before.
+    The schedule log says which it did (`started on 9110 kHz (auto: it has done best at this hour, 81 % clean over 7
+    tries)`). At the end of a run, if its frequency has given little at that hour over 5 or more tries, the log says so,
+    and for a fixed frequency suggests auto or another one. The test-pattern scan, when on, still has the last word:
+    it listens to every frequency and stays on the one that is actually coming in.
   - **Clock correction:** each phasing measures the sound card's clock again, but one phasing can move the correction by at
     most 100 ppm, so a phasing spoiled by noise can't make the next charts lean.
   - **Rotate:** some stations (Boston, for one) send their charts sideways. **Rotate** turns the station's charts a quarter
@@ -441,6 +460,10 @@ decodes them. **Nothing is transmitted in this mode**: PTT and every sending fea
 - **Radio clock:** WWV (and WWVH) on 2.5, 5, 10, 15, 20 or 25 MHz. The Pi reads the time code WWV sends on a 100 Hz subcarrier
   and shows UTC, the day of the year and UT1 − UTC, and whether it agrees with the Pi's own clock. It needs about two whole
   minutes of signal; it adds what it hears over several minutes, so a noisy signal still gets there.
+
+<p align="center"><img src="../screenshots/17-weather-fax.png" alt="Weather fax" width="720"><br><em>Weather fax: the station and frequency, the chart coming in (here the last one, with its label strip on top), and the charts saved below it, newest first.</em></p>
+
+<p align="center"><img src="../screenshots/18-fax-reception-log.png" alt="The reception log" width="720"><br><em>The reception log: each station's frequencies by hour, best first. Auto picks from it once a frequency has had 5 tries at that hour. (Example data.)</em></p>
 
 ### 5.14 Winlink email
 
@@ -602,6 +625,8 @@ can't control it: VarAC runs in its own window, set up and operated as its autho
 The **Schedule** tab (next to Winlink) runs modes by themselves at set times: weather fax, NAVTEX, the radio clock, WSPR and
 APRS. Each entry has a start time in **UTC**, a length (1 minute to a whole day) and the days it runs (every day, or chosen weekdays).
 
+<p align="center"><img src="../screenshots/19-schedule.png" alt="The Schedule tab" width="720"><br><em>The Schedule tab: what runs in the next 24 hours (one run skipped by hand), and the entries with their UTC time, length, days and what they do.</em></p>
+
 - **Overlapping entries:** the one that started last runs, and the longer one comes back after it. For example, APRS all day
   (00:00 for 1440 minutes) with weather charts at 06:05 gives APRS, then the charts, then APRS again.
 - **Receive mode that is only listening** (fax waiting between charts, NAVTEX, the radio clock or WSPR) doesn't stop a
@@ -712,6 +737,8 @@ fldigi's settings are not touched).
 The **Packet** tab is a terminal for connected-mode packet (AX.25, 1200 baud) through Dire Wolf on the Pi: for reading and
 sending messages on a packet BBS, or using a node. It needs Dire Wolf and the loopback sound card, as APRS does.
 
+<p align="center"><img src="../screenshots/20-packet-terminal.png" alt="The packet terminal" width="720"><br><em>Connected to a BBS through a digipeater, with <b>Keep trying</b> ticked; the command line under the terminal is open once connected. Below: every packet heard (Monitor all) and the stations heard here. (Test stations.)</em></p>
+
 - **Settings:** your **call sign** (with an SSID if you like, e.g. W5PL-1), the **frequency** in MHz (FM simplex on 2 m,
   1.25 m or 70 cm; ask locally which one your BBS or node uses) and the **Level** (about −12 dBFS, as for APRS).
   **AX.25 2.0** is for an old BBS that never answers Dire Wolf's version 2.2 connect request.
@@ -719,7 +746,17 @@ sending messages on a packet BBS, or using a node. It needs Dire Wolf and the lo
   client is asked to stop; APRS, Winlink, fldigi and the DIG modes are refused while it runs). **■ Stop** disconnects first.
 - **Connect to** a BBS or node, **via** up to 7 digipeaters or nodes in order. The terminal shows what it sends; type a
   command in the line below and press Enter (for example `L` to list messages, `R 12` to read number 12, `B` to leave).
-  **Disconnect** ends the connection, **Clear** empties the screen.
+  **Disconnect** ends the connection, **Clear** empties the screen. The command line stays locked until you are
+  connected (what you type goes to the station you are connected to); its hint says what it is waiting for.
+  - **Through a digipeater** each packet goes out twice (you to the digipeater, the digipeater onward) and the answer
+    comes back the same way, so everything takes longer. Dire Wolf allows for it: it waits 4 s for an answer, times
+    (2 x the number of digipeaters + 1), and asks 8 times before giving up (about 2 minutes with one digipeater). Use
+    the SSID a node's beacon names: `N0NODE Packet Node ... Connect via MYTOWN to: N0NODE-13 for the node` means
+    Connect to `N0NODE-13`, via `MYTOWN`.
+  - **Keep trying:** with it ticked, a connect that gets no answer is sent again, up to 4 attempts in all; the panel
+    shows which attempt it is on, and **Disconnect** stops it. Over a slow path the station often answers just after
+    this end has given up (Dire Wolf then tells it "not connected", and it keeps calling back); the next attempt
+    connects properly.
 - **Monitor all** shows every packet heard below the terminal (ours are always shown).
 - **Heard here:** every station the terminal hears (with Monitor all on) is listed with its frequency, when it was last
   heard and its last text, nodes and BBSs first (a station sending an ID, beacon or node broadcast, or naming BBS, BPQ,

@@ -42,6 +42,7 @@ pi/tools/wifi24.sh
 make-test-package.sh
 macOS/FT-897 Voice Link.app/
 pi/receive.json
+pi/fax-log.jsonl
 pi/wefax/
 pi/navtex.json
 pi/wspr.json

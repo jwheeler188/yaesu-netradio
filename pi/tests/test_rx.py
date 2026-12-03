@@ -42,6 +42,11 @@ if C:
     n=C[0]["name"]; lw,lh=pngwh("wefax/"+n); ow,oh=pngwh("wefax/original/"+n)
     t("... kept labelled (a strip on top), and as received in original/",lw==ow==1809 and lh>oh>=20 and req(A,"/wefax/original/"+n)[0]==200,(n,lw,lh,ow,oh))
     t("... named by when it started and the station (a start tone: 'tone')",n.startswith(time.strftime("%Y%m%d",time.gmtime())) and "-New-Orleans-NMG" in n and "chart" in C[0],C[0])
+if C:
+    L=[json.loads(l) for l in open("fax-log.jsonl")]; e=L[-1] if L else {}
+    t("... in the reception log: station, frequency, how it started, how clean",e.get("k")=="chart" and e.get("station")=="New Orleans NMG" and e.get("how")=="tone" and isinstance(e.get("clean"),int) and e.get("lines",0)>=20,e)
+    j=req(A,"/api/faxlog?days=7")[1]; r0=[r for r in j.get("rows",[]) if r["station"]=="New Orleans NMG"]
+    t("... and in the summary by station, frequency and hour",j.get("days")==7 and r0 and r0[0]["charts"]>=1 and r0[0]["hour"]==time.gmtime(e["t"]).tm_hour,j)
 t("no files outside original/ either",req(A,"/wefax/original/..%2F..%2Fsettings.json")[0]==404)
 t("no files outside the gallery",req(A,"/wefax/..%2Fsettings.json")[0]==404)
 r=rx(op="set",fax_ppm=-135); t("clock correction setting",r[0]==200 and R()["fax"]["ppm"]==-135)
@@ -175,6 +180,40 @@ Y=FT.FaxTimes("fax-times-test.json"); t("... and kept for next time",dict(Y.t["B
 os.remove("fax-times-test.json")
 R2=FL.label([bytes(1809)]*10,["Boston NMF - Surface Analysis","2026-12-02 03:25 UTC"],1809)
 t("label strip: on top, full width, white text on black",len(R2)>10+40 and all(len(r)==1809 for r in R2) and 255 in R2[20] and R2[-1]==bytes(1809),len(R2))
+# a chart whose stop tone was lost runs on in noise: the noise (and the stop tone's black band) cut off the bottom
+import ft897_rx as RXM
+rr=random.Random(7); W=1809
+def line(y): return bytes(0 if (x%150<3 or (y%40<2) or (y%25==0 and x%7<3)) else 255 for x in range(W))   # grid, text-ish dots
+def nz(): return bytes(max(0,min(255,int(rr.gauss(93,37)))) for _ in range(W))
+ch=[line(y) for y in range(300)]
+t("trim: a clean chart is kept whole",RXM.fax_trim(ch)==300,RXM.fax_trim(ch))
+tail=ch+[bytes([0,255]*(W//2)+[0])]*8+[bytes(W)]*20+[nz() for _ in range(200)]
+t("... noise after a lost stop tone cut off, with the stop tone's band",RXM.fax_trim(tail)==300,RXM.fax_trim(tail))
+t("... a short bit of noise left alone",RXM.fax_trim(ch+[nz() for _ in range(20)])==320)
+allnz=[nz() for _ in range(300)]; t("... a chart that's noise all the way down kept as it is",RXM.fax_trim(allnz)==300)
 
+# the reception log on its own: grouping, a damaged line skipped, the days limit, trimmed to the newest lines
+import ft897_faxlog as FLG
+if os.path.exists("fl-test.jsonl"): os.remove("fl-test.jsonl")
+G=FLG.FaxLog("fl-test.jsonl"); T0=calendar.timegm((2026,12,2,8,5,0))
+for c in (82,78,5): G.add({"k":"chart","t":T0,"station":"Boston NMF","khz":6340.5,"clean":c,"s":7})
+G.add({"k":"chart","t":T0+600,"station":"Boston NMF","khz":9110.0,"clean":4,"s":None})
+G.add({"k":"run","t":T0,"end":T0+3600,"station":"Boston NMF","khz":6340.5,"name":"night","charts":3,"tone":0.9})
+G.add({"k":"run","t":T0+86400*40,"end":T0+86400*40+60,"station":"Boston NMF","khz":9110.0,"name":"day","charts":0,"tone":0.02})
+open("fl-test.jsonl","a").write('{"k":"chart","t":12\n')
+S_=G.summary(30,now=T0+3600); a=[r for r in S_ if r["khz"]==6340.5]
+t("reception log: grouped by station, frequency and hour, best first",a and a[0]["charts"]==3 and a[0]["good"]==2 and a[0]["clean"]==55 and a[0]["best"]==82 and a[0]["s"]==7 and a[0]["runs"]==1 and a[0]["empty"]==0 and S_[0]["khz"]==6340.5 and a[0]["hour"]==8,S_)
+t("... a damaged line skipped, the days limit kept to",len(G.entries())==6 and len(S_)==2,(len(G.entries()),S_))
+t("... an empty run counted",[r for r in G.summary(400,now=T0+86400*41) if r["khz"]==9110.0][0]["empty"]==1)
+Rc=G.record("Boston NMF",8,30,now=T0+3600)
+t("... a frequency's record round an hour: charts by clean %, an empty run a 0",Rc.get(6340.5)==(55,3) and Rc.get(9110.0)==(2,2),Rc)
+n0=G.record("Boston NMF",9,30,now=T0+3600)[9110.0][1]
+G.add({"k":"run","t":T0+3600,"end":T0+3600+5400,"station":"Boston NMF","khz":9110.0,"name":"day","charts":0,"tone":0.02})
+Rc=G.record("Boston NMF",9,30,now=T0+7200)
+t("... an empty run counts once for each hour it covered (09 and 10 UTC are near 09)",Rc[9110.0][1]==n0+2,(n0,Rc))
+FLG.KEEP=20
+for i in range(200): G.add({"k":"run","t":T0+i,"end":T0+i,"station":"Kodiak NOJ","khz":4298.0,"name":"x","charts":0,"tone":0})
+t("... trimmed to the newest lines now and then",len(G.entries())<=200 and G.entries()[-1]["t"]==T0+199,len(G.entries()))
+os.remove("fl-test.jsonl"); FLG.KEEP=5000
 
 print(f"{ok} passed, {bad} failed")

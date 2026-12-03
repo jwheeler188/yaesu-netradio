@@ -28,14 +28,30 @@ def on_air(station, khz, now):
     t = now.strftime("%H:%M"); a, b = w
     return a <= t <= b if a <= b else (t >= a or t <= b)
 def daytime(hour): return 13 <= hour < 23
-def fax_khz(e, now, rel=None):
-    """The frequency for an entry: its own, or for "auto" the best predicted one on the air now (rel: {kHz: 0..1} from
-    VOACAP), else the station's lower frequency at night and the higher one by day."""
-    if e.get("khz") != "auto": return float(e["khz"])
+LEARN_TRIES, LEARN_GOOD = 5, 30          # a frequency's record counts after 5 tries; a mean clean % of 30 or more is "works"
+def fax_khz(e, now, rel=None, known=None):
+    """The frequency for an entry: its own, or for "auto": the one that has worked best at this hour (known: {kHz: (mean
+    clean %, tries)} from the reception log), else the best predicted one on the air now (rel: {kHz: 0..1} from VOACAP)
+    among those not known to fail, else the station's lower frequency at night and the higher one by day."""
+    return fax_pick(e, now, rel, known)[0]
+def fax_pick(e, now, rel=None, known=None):
+    """-> (kHz, why: "" / "learned" / "predicted" / "day/night")"""
+    if e.get("khz") != "auto": return float(e["khz"]), ""
     st = e.get("station")
+    K = {k: v for k, v in (known or {}).items() if v[1] >= LEARN_TRIES and on_air(st, k, now)}
+    works = {k: v[0] for k, v in K.items() if v[0] >= LEARN_GOOD}
+    if works: return max(works, key=works.get), "learned"
+    fails = set(K)                                       # tried enough and never worked here at this hour: try the others first
     if rel:
-        on = {k: v for k, v in rel.items() if on_air(st, k, now)}
-        if on and max(on.values()) > 0: return max(on, key=on.get)
+        on = {k: v for k, v in rel.items() if on_air(st, k, now) and k not in fails}
+        if on and max(on.values()) > 0: return max(on, key=on.get), "predicted"
+    r = fax_dn(st, now)
+    if r in fails:
+        other = [k for k in (rel or {}) if on_air(st, k, now) and k not in fails]
+        if other: return other[0], "day/night"
+    return r, "day/night"
+def fax_dn(st, now):
+    """The station's lower frequency at night, the higher one by day (whichever is on the air)."""
     d, n = FAX_AUTO.get(st, (8503.9, 4317.9))
     k = d if daytime(now.hour) else n
     return k if on_air(st, k, now) else (n if k == d else d)
