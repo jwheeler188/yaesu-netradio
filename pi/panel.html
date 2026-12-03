@@ -339,6 +339,7 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
           <span class="small">Level</span><input type="range" id="cwlevel" min="-30" max="0" step="1" style="width:90px" aria-label="Level" title="How hard the tone drives the radio: watch ALC, and keep it out of the red"><span id="cwlevelv" class="v"></span>
           <label class="chk" title="Your own keying, played in this browser at once (the radio sends it 0.25 s later)"><input type="checkbox" id="cwside"> Sidetone</label><input type="range" id="cwsvol" min="0" max="100" step="1" style="width:70px" aria-label="Sidetone volume">
         </div>
+        <div class="small" id="cwadv"></div>
         <div class="row cwio">
           <div><div class="small">Received <span id="cwstat"></span> <label class="chk" style="display:inline-flex" title="Follow a station that is a little off your pitch"><input type="checkbox" id="cwauto"> follow the signal</label> <label class="chk" style="display:inline-flex" title="When you click a station on the waterfall, narrow the voice client's filter around the pitch (CW narrow)"><input type="checkbox" id="cwnarrow"> narrow filter on click</label> <button id="cwclear">Clear</button></div><pre id="cwrx"></pre></div>
           <div><div class="small">Send <span id="cwerr"></span></div>
@@ -356,8 +357,9 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
           <label class="chk" title="Print nothing while there is no signal (fldigi's squelch)"><input type="checkbox" id="flsql"> Squelch</label>
           <label class="chk" title="RxID: when a station sends a mode ID (the short burst many send at the start of an over), fldigi finds it anywhere in the passband, switches to its mode and tunes to it. Receive only: nothing is sent."><input type="checkbox" id="flrsid"> RxID</label>
           <label class="chk" title="Reverse: swap the high and low tones (some RTTY, or a station on the other sideband)"><input type="checkbox" id="flrev"> Rev</label>
-          <span class="small">Level</span><input type="range" id="fllevel" min="-30" max="0" step="1" style="width:90px" aria-label="Level" title="How hard fldigi's audio drives the radio: keep ALC low (these modes splatter when driven hard)"><span id="fllevelv" class="v"></span>
+          <span class="small">Level</span><input type="range" id="fllevel" min="-30" max="12" step="1" style="width:90px" aria-label="Level" title="How hard fldigi's audio drives the radio (0 = as fldigi plays it; above 0 boosts it, for modes fldigi plays quietly): keep ALC low (these modes splatter when driven hard)"><span id="fllevelv" class="v"></span>
         </div>
+        <div class="small" id="fladv"></div>
         <div class="row cwio">
           <div><div class="small">Received <span id="flstat"></span> <button id="flclear">Clear</button></div><pre id="flrx" title="Double-click a call sign to put it in 'Their call'"></pre></div>
           <div><div class="small">Send <span id="flerr"></span></div>
@@ -378,6 +380,7 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
           <label class="chk" title="Decode every PSK31 (or RTTY) signal on the waterfall at once, each on its own line and marked on the waterfall: click one to answer it"><input type="checkbox" id="kbbrowse"> All signals</label>
           <span class="small">Level</span><input type="range" id="kblevel" min="-30" max="0" step="1" style="width:90px" aria-label="Level" title="How hard the signal drives the radio: no ALC for PSK31 (it splatters), a little is fine for RTTY"><span id="kblevelv" class="v"></span>
         </div>
+        <div class="small" id="kbadv"></div>
         <div class="row cwio">
           <div><div class="small">Received <span id="kbstat"></span> <button id="kbclear">Clear</button></div><pre id="kbrx" title="Double-click a call sign to put it in 'Their call'"></pre></div>
           <div><div class="small">Send <span id="kberr"></span></div>
@@ -395,6 +398,7 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
           <span class="small">Level</span><input type="range" id="svlevel" min="-30" max="0" step="1" style="width:90px" aria-label="Level" title="How hard the picture drives the radio: SSTV is one tone at a time, a little ALC is fine"><span id="svlevelv" class="v"></span>
           <span class="small">Keep</span><select id="svkeep" title="How many pictures the Pi keeps (received and sent); the oldest go"><option>10</option><option>25</option><option>50</option><option>100</option><option>200</option></select>
         </div>
+        <div class="small" id="svadv"></div>
         <div class="row cwio">
           <div><div class="small">Send <span id="sverr" style="color:var(--warn)"></span></div>
             <video id="svcam" autoplay playsinline muted hidden style="width:100%;max-height:240px;background:#000;border-radius:6px"></video>
@@ -636,6 +640,16 @@ const BANDS = [
   ["17", 18.068e6, 18.168e6, 18.130e6, "USB"], ["15", 21.0e6, 21.45e6, 21.300e6, "USB"], ["12", 24.89e6, 24.99e6, 24.950e6, "USB"],
   ["10", 28.0e6, 29.7e6, 28.400e6, "USB"], ["6", 50e6, 54e6, 50.125e6, "USB"], ["2m", 144e6, 148e6, 146.520e6, "FM"],
   ["70cm", 420e6, 450e6, 446.000e6, "FM"]];
+// The Pi's own modes keep running when you change band: each band remembers its last dial for each of them, else starts on
+// that band's usual frequency for the mode (PSK31's for PSK/RTTY, fldigi and Receive; the CW end for the keyer; SSTV's).
+const KEEP_MODES = ["DFL", "DKB", "DCW", "DSV", "DRX"];
+const MODE_DIAL = {
+  data: { "160": 1.838e6, "80": 3.580e6, "60": 5.3305e6, "40": 7.070e6, "30": 10.142e6, "20": 14.070e6, "17": 18.100e6, "15": 21.070e6,
+          "12": 24.920e6, "10": 28.120e6, "6": 50.290e6, "2m": 144.150e6, "70cm": 432.100e6 },
+  DCW: { "160": 1.810e6, "80": 3.530e6, "60": 5.3305e6, "40": 7.030e6, "30": 10.110e6, "20": 14.050e6, "17": 18.080e6, "15": 21.050e6,
+         "12": 24.900e6, "10": 28.050e6, "6": 50.090e6, "2m": 144.050e6, "70cm": 432.050e6 },
+  DSV: { "20": 14.230e6, "17": 18.160e6, "15": 21.340e6, "12": 24.975e6, "10": 28.680e6, "6": 50.680e6, "2m": 144.500e6 } };
+function modeDial(band, mode) { return (MODE_DIAL[mode] || {})[band] || MODE_DIAL.data[band]; }
 const MODE_LABEL = { PKTUSB: "DIG", DLSB: "LSB voice", DCW: "CW keyer", DKB: "PSK/RTTY", DSV: "SSTV", DRX: "Receive", DFL: "fldigi" };   // the 897's DIG mode (USER-U / USER-L is a radio menu setting)
 const TONES = [67.0,69.3,71.9,74.4,77.0,79.7,82.5,85.4,88.5,91.5,94.8,97.4,100.0,103.5,107.2,110.9,114.8,118.8,123.0,127.3,
   131.8,136.5,141.3,146.2,151.4,156.7,159.8,162.2,165.5,167.9,171.3,173.8,177.3,179.9,183.5,186.2,189.9,192.8,196.6,199.5,
@@ -724,6 +738,8 @@ function bandOf(hz) { return BANDS.find(b => hz >= b[1] && hz <= b[2]); }
 for (const b of BANDS) {
   const el = document.createElement("button"); el.textContent = b[0]; el.dataset.band = b[0];
   el.onclick = async () => {
+    const cur = S && S.rig && S.rig.mode;
+    if (KEEP_MODES.includes(cur)) { setFreq(+store("ft897.band." + b[0] + "." + cur) || modeDial(b[0], cur), true); return; }   // stays in that mode
     const saved = JSON.parse(store("ft897.band." + b[0]) || "null");
     let [hz, mode] = saved || [b[3], b[4]];
     if ($("digvoice").checked && (mode === "USB" || mode === "LSB")) mode = mode === "LSB" && (S && S.modes || []).includes("DLSB") ? "DLSB" : "PKTUSB";
@@ -1036,9 +1052,22 @@ $("flmode").onchange = () => flSet({ mode: $("flmode").value });
 $("flf").onchange = () => post("/api/fl", { op: "tune", f: +$("flf").value });
 $("flafc").onchange = () => flSet({ afc: $("flafc").checked }); $("flsql").onchange = () => flSet({ sql: $("flsql").checked });
 $("flrsid").onchange = () => flSet({ rsid: $("flrsid").checked }); $("flrev").onchange = () => flSet({ rev: $("flrev").checked });
-$("fllevel").oninput = () => { $("fllevelv").textContent = $("fllevel").value + " dBFS"; flSet({ level: +$("fllevel").value }); };
+const flLv = v => (v > 0 ? "+" : "") + Math.round(v) + " dB";
+$("fllevel").oninput = () => { $("fllevelv").textContent = flLv(+$("fllevel").value); flSet({ level: +$("fllevel").value }); };
 $("flrx").ondblclick = () => { const w = (getSelection().toString() || "").trim().toUpperCase(); if (/^[A-Z0-9]{1,3}[0-9][A-Z0-9]{0,4}(\/[A-Z0-9]+)?$/.test(w)) $("flthem").value = w; };
 $("flthem").value = store("ft897.kbthem") || ""; $("flthem").onchange = () => store("ft897.kbthem", $("flthem").value.trim().toUpperCase());
+// the drive advisor for the Pi's own modes: what the last transmissions at this Level looked like, and Use to apply its suggestion
+const ADVM = { fl: ["fldigi", "fllevel", "fllevelv", o => flSet(o), v => flLv(v)], kb: ["PSK/RTTY", "kblevel", "kblevelv", o => kbSet(o)],
+               cw: ["CW keyer", "cwlevel", "cwlevelv", o => cwSet(o)], sv: ["SSTV", "svlevel", "svlevelv", o => svSet(o)] };
+function advModes() {
+  for (const [k, [name]] of Object.entries(ADVM)) {
+    const m = S[k], on = m && m.on, ad = on && S.drive_advice ? S.drive_advice[k] : null;
+    const h = advHtml(ad, name, S.allowed && !m.keyed, "(after this transmission)"); if ($(k + "adv").innerHTML !== h) $(k + "adv").innerHTML = h;
+  }
+}
+for (const [k, [, sl, vl, set, fmt]] of Object.entries(ADVM))
+  $(k + "adv").onclick = e => { const b = e.target.closest("button[data-adv]"); if (!b) return; const v = +b.dataset.adv;
+    set({ level: v }); $(sl).value = v; $(vl).textContent = fmt ? fmt(v) : v + " dBFS"; };
 function flRender(on) {
   $("flbox").hidden = !on;
   if (!on) return;
@@ -1046,7 +1075,7 @@ function flRender(on) {
   const ms = JSON.stringify(k.modes); if (ms !== FL.modes) { FL.modes = ms; $("flmode").innerHTML = ""; for (const [v, lab, w] of k.modes) { const o = document.createElement("option"); o.value = v; o.textContent = lab + " (" + w + " Hz)"; $("flmode").appendChild(o); } flMacros(); }
   if (Date.now() - FL.setAt > 1500) {
     $("flmode").value = k.mode; if (act !== $("flf")) $("flf").value = k.f; $("flafc").checked = k.afc; $("flsql").checked = k.sql; $("flrsid").checked = !!k.rsid; $("flrev").checked = !!k.rev;
-    if (act !== $("fllevel")) { $("fllevel").value = k.level; $("fllevelv").textContent = Math.round(k.level) + " dBFS"; }
+    if (act !== $("fllevel")) { $("fllevel").value = k.level; $("fllevelv").textContent = flLv(k.level); }
   }
   for (const id of ["flmode", "flf"]) $(id).disabled = k.keyed;
   $("fllevel").disabled = k.keyed || (S.access && S.access.locks && S.access.locks.txaudio && S.access.role !== "admin");
@@ -1380,11 +1409,14 @@ function render() {
   $("txlock").hidden = !a.tx_why; $("txlock").title = a.tx_why || "";
   $("signout").style.display = a.role ? "" : "none"; $("signout").title = a.role ? "Signed in as " + (a.role === "admin" ? "administrator" : "operator") : "";
   if (S.access) renderNotes(a);
-  if (band && r.freq && r.mode && !tx) store("ft897.band." + band[0], JSON.stringify([r.freq, r.mode]));
+  if (band && r.freq && r.mode && !tx) {
+    if (KEEP_MODES.includes(r.mode)) store("ft897.band." + band[0] + "." + r.mode, String(r.freq));   // (the band's own memory stays the voice / DIG one)
+    else store("ft897.band." + band[0], JSON.stringify([r.freq, r.mode]));
+  }
   $("va").classList.toggle("on", r.vfo !== "VFOB"); $("vb").classList.toggle("on", r.vfo === "VFOB");
   $("vsplit").classList.toggle("on", !!r.split); $("vlock").classList.toggle("on", locked);
   rit = S.rit || 0; $("rit").textContent = (rit > 0 ? "+" : "") + rit + " Hz";
-  cwRender(r.mode === "DCW"); kbRender(r.mode === "DKB"); svRender(r.mode === "DSV"); rxRender(r.mode === "DRX"); flRender(r.mode === "DFL");
+  cwRender(r.mode === "DCW"); kbRender(r.mode === "DKB"); svRender(r.mode === "DSV"); rxRender(r.mode === "DRX"); flRender(r.mode === "DFL"); advModes();
   $("fmrow").classList.toggle("show", fm); $("ritrow").style.display = fm ? "none" : ""; if (!rd.caps.offset && R.offset) $("offs").value = (R.offset / 1e6).toFixed(3);
   document.querySelectorAll("[data-func]").forEach(b => b.classList.toggle("on", funcs[b.dataset.func]));
   dcsList(S.dcs_codes); document.querySelectorAll("[data-dcs]").forEach(b => b.classList.toggle("on", dcsOn === b.dataset.dcs));
@@ -1498,11 +1530,11 @@ for (const [k, n] of PATT) {
   l.innerHTML = `<input type="checkbox" data-patt="${k}"> ${n}`; $("wlpat").appendChild(l);
 }
 $("wlpat").onchange = () => wlSet({ pat_show: [...$("wlpat").querySelectorAll("input[data-patt]")].filter(c => c.checked).map(c => c.dataset.patt) });
-function advHtml(ad, name, canSet) {
+function advHtml(ad, name, canSet, wait) {
   if (!ad) return "";
   const col = ad.verdict === "lower" ? "var(--warn)" : ad.verdict === "raise" ? "var(--accent)" : "";
   return `<span style="color:${col}">Drive check, ${esc(name)} (${ad.n} transmission${ad.n === 1 ? "" : "s"} at ${ad.drive} dB): ${esc(ad.why)}.` +
-    (ad.suggest != null ? ` Try <b>${ad.suggest} dB</b>.</span> ` + (canSet ? `<button data-adv="${ad.suggest}">Use ${ad.suggest} dB</button>` : `<span class="small">(stop it to change Drive)</span>`) : "</span>");
+    (ad.suggest != null ? ` Try <b>${ad.suggest} dB</b>.</span> ` + (canSet ? `<button data-adv="${ad.suggest}">Use ${ad.suggest} dB</button>` : `<span class="small">${wait || "(stop it to change Drive)"}</span>`) : "</span>");
 }
 $("wladv").onclick = e => { const b = e.target.closest("button[data-adv]"); if (b && S && S.winlink) { wlSet({ drive: +b.dataset.adv, drive_link: S.winlink.link }); $("wldrive").value = b.dataset.adv; $("wldrivev").textContent = b.dataset.adv + " dBFS"; } };
 async function wlStart(link) {

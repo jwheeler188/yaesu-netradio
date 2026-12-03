@@ -196,7 +196,10 @@ Connected). On a narrow window the columns stack.
 ### 5.2 Frequency, mode, VFO
 
 - **Frequency:** scroll a digit or click its upper or lower half. ← → tune by the chosen step. You can also type a
-  frequency (14.250 = MHz) and press Set. Each band button remembers your last frequency and mode in that browser.
+  frequency (14.250 = MHz) and press Set. Each band button remembers your last frequency and mode in that browser. In the Pi's own modes (fldigi, PSK/RTTY,
+  CW keyer, SSTV, Receive) a band button keeps that mode: it goes to where you last were in that mode on the band, else to
+  the band's usual frequency for it (the PSK31 frequencies for PSK/RTTY, fldigi and Receive, e.g. 14.070 MHz; the CW end for
+  the keyer; 14.230, 21.340 and 28.680 MHz for SSTV).
 - **Bands and modes you may transmit on come first.** Receive-only ones (locked on the administration page, with a
   padlock) follow after a "Receive only" line. The **Options** tab can hide them on your computer, and the
   administrator can hide them for everyone. The band and mode you are on always stay visible.
@@ -483,10 +486,15 @@ packet rarely want the same level).
 **Drive check.** Every transmission leaves its audio peak and the radio's ALC and power readings, and under the Drive slider
 the Winlink tab says what they show for that link, from its last 30 transmissions at the current Drive (it needs 5):
 - **Lower it** when the audio reached full scale (0 dBFS: the sound card clips, which distorts the signal) in more than one
-  transmission, or when ALC runs high (8/15 or more): 3 dB down for clipping, 2 dB for ALC.
+  transmission, or when ALC runs high (4/15 or more): 3 dB down for clipping, 2 dB for ALC. It also goes back down to a
+  lower Drive that gave the same power with less ALC: once the radio's power has levelled off, more drive only adds ALC
+  (on the author's FT-897D power stops rising at about −8 dBFS peak, with ALC 2–3/15).
 - **Raise it** when ALC stays idle and the peaks are below −6 dBFS: up to 3 dB, leaving the peaks about 3 dB below full scale.
 - Otherwise **about right**. For VARA FM and packet there is no ALC to read and FM deviation can't be measured here, so only
   clipping counts; check your deviation on another radio.
+
+The same check runs for the Pi's own modes (fldigi, PSK/RTTY, the CW keyer and SSTV), each on its own **Level**, shown under
+its settings once it has 3 transmissions at that Level; **Use** sets the Level it suggests (between transmissions).
 
 **Use** sets the suggested level (Winlink must be stopped). It only advises: nothing changes by itself. The same check, for
 Dire Wolf, is under **Transmit level** on the APRS page. The readings are kept in `drive-advice.json` next to the bridge.
@@ -728,8 +736,11 @@ fldigi's settings are not touched).
   **Ctrl+Enter** sends and goes back to receive; **Receive** goes back after what is queued; **Stop** or **Esc** ends at once.
   The buttons (CQ, Answer, …) are the same as for PSK/RTTY, with the same `{CALL}`, `{THEIR}`, `\n` and `<RX>`. After 30 s
   of nothing to send the bridge puts fldigi back to receive.
-- **Level:** these modes splatter when driven into ALC: start at −6 dBFS and keep the ALC at zero. Changing it while fldigi
-  runs restarts only the audio link.
+- **Level:** 0 dB sends fldigi's audio as fldigi plays it, which for Olivia, Contestia and the other tone modes is only
+  about −12 dBFS at its loudest: on the FT-897 that is about a fifth of full power and no ALC. Above 0 the bridge boosts it,
+  up to +12 dB (clipped at full scale, so don't go past the point where the power stops rising). These modes splatter when
+  driven into ALC: raise Level until the power is where you want it with the ALC at zero or just moving. Changing it while
+  fldigi runs restarts only the audio link.
 - **How it is joined:** fldigi's audio goes through the loopback sound card and the bridge's audio link (as Winlink's modems
   do), so it needs the audio link: a voice client is asked to stop first. fldigi keys the radio through the bridge's CAT port,
   so every transmit lock applies; its own frequency, mode and VFO commands are answered by the bridge and never reach the radio.
@@ -760,7 +771,9 @@ sending messages on a packet BBS, or using a node. It needs Dire Wolf and the lo
     comes back the same way, so everything takes longer. Dire Wolf allows for it: it waits 4 s for an answer, times
     (2 x the number of digipeaters + 1), and asks 8 times before giving up (about 2 minutes with one digipeater). Use
     the SSID a node's beacon names: `N0NODE Packet Node ... Connect via MYTOWN to: N0NODE-13 for the node` means
-    Connect to `N0NODE-13`, via `MYTOWN`.
+    Connect to `N0NODE-13`, via `MYTOWN`. Dire Wolf remembers the path it first used to each station and would use it
+    again, so when you change **via** for a station you have already tried, the terminal restarts Dire Wolf first (a few
+    seconds; the terminal says so).
   - **Keep trying:** with it ticked, a connect that gets no answer is sent again, up to 4 attempts in all; the panel
     shows which attempt it is on, and **Disconnect** stops it. Over a slow path the station often answers just after
     this end has given up (Dire Wolf then tells it "not connected", and it keeps calling back); the next attempt

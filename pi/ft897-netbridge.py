@@ -2833,6 +2833,7 @@ flset = dict(FLDEF)
 fl = {"procs": {}, "by": None, "who": "", "since": 0.0, "log": collections.deque(maxlen=60), "err": "", "err_at": 0.0, "stopping": False,
       "up": False, "rx": "", "n": 0, "trx": "RX", "tx_since": 0.0, "q": 0.0, "name": "", "tx_q": "", "gen": 0}
 FL_LABEL = {m[0]: m[1] for m in flm.MODES}
+FL_MAX_LEVEL = 12.0                  # fldigi plays Olivia, Contestia and the like at about -12 dBFS at most, so Level may boost them
 fl_lock = threading.Lock()                     # fl, the processes
 fl_rpc_lock = threading.Lock()                 # one XML-RPC call at a time (leaf: nothing else is taken while it's held)
 FL_XML, FL_ARQ = a.cat_port + 3000, a.cat_port + 3001          # fldigi's XML-RPC and ARQ ports, 127.0.0.1 only (7533 / 7534)
@@ -2850,7 +2851,7 @@ def fl_clean(j):
     if j.get("mode") in flm.NAMES and j["mode"] != flset["mode"]: flset["mode"] = j["mode"]; ch.append("mode")
     if num(j.get("f")) and 200 <= j["f"] <= 2800 and int(j["f"]) != flset["f"]: flset["f"] = int(j["f"]); ch.append("f")
     if num(j.get("level")):
-        v = float(max(-30.0, min(0.0, j["level"])))
+        v = float(max(-30.0, min(FL_MAX_LEVEL, j["level"])))
         if v != flset["level"]: flset["level"] = v; ch.append("level")
     for k in ("afc", "sql", "rsid", "rev"):
         if isinstance(j.get(k), bool) and j[k] != flset[k]: flset[k] = j[k]; ch.append(k)
@@ -3305,7 +3306,7 @@ def pk_start(ip, stop_voice=False):
     env = None if PK_FAKE or (a.dummy and os.path.exists(os.path.join(HERE, "noshim"))) else dict(os.environ, LD_PRELOAD=SHIM)
     dw = [sys.executable, "-u", PK_FAKE, str(PK_AGW)] if PK_FAKE else ["direwolf", "-c", conf, "-t", "0", "-q", "d"]
     with pk_lock:
-        pk["gen"] += 1; pk.update(err="", stopping=False, by=ip, since=time.time(), conn=None, want=None, active=time.time(), queued=0)
+        pk["gen"] += 1; pk.update(err="", stopping=False, by=ip, since=time.time(), conn=None, want=None, active=time.time(), queued=0, paths={})
         pk["log"].clear()
         e = "" if PK_FAKE or PK_NULL else pk_spawn("audio", [sys.executable, "-u", os.path.join(HERE, "ft897-winlink-audio.py"), "--port", str(a.audio_port),
                                                   "--name", "Packet terminal on the Pi (Dire Wolf)", "--gain-db", f"{pkset['drive']:g}"])
@@ -3401,6 +3402,20 @@ def pk_op(ip, j):
         if not pkset["target"]: return 1, "whom to connect to? (a BBS or node call sign)"
         why = acc.mode_reason("FM") or tx_block()
         if why: return 1, why
+        old = (pk.get("paths") or {}).get(pkset["target"])
+        if old is not None and old != pkset["via"]:
+            # Dire Wolf keeps a link record for each station it has tried, path included, and uses that path again for a later
+            # connect to the same station (seen: "via" emptied, SABMs still went out via the old digipeater). Restarting it is
+            # the only way to make it forget: a few seconds, nothing is sent.
+            pk_term(f"\n*** Dire Wolf remembers the path it used to {pkset['target']} ({old.replace(',', ', ') or 'direct'}): "
+                    f"restarting it so the new one is used ...\n")
+            log(f"packet: restarting Dire Wolf for a new path to {pkset['target']} ({old or 'direct'} -> {pkset['via'] or 'direct'})")
+            pk_stop(f"new path to {pkset['target']}")
+            r, e = pk_start(ip)
+            if r: return r, e
+            with pk_lock: c = pk["agw"]
+            if not c: return 1, "Dire Wolf did not come back"
+        pk["paths"][pkset["target"]] = pkset["via"]
         v = [x for x in pkset["via"].split(",") if x]
         try:
             if v: c.send("v", pkset["call"], pkset["target"], agw.via(v))
@@ -3444,21 +3459,31 @@ def pk_dir(now):
     return {"gw": gw, "gw_err": pk_gw["err"], "gw_age": int(age) if age is not None else None, "refreshing": pk_gw["refreshing"],
             "note": pk_gw["note"], "heard": [{**e, "ago": int(now - e["last"])} for e in pk_heard.list()]}
 # ---------------------------------------------------------------- drive advisor
-# Every transmission by Winlink or APRS on the Pi leaves its audio peak and the radio's ALC and power readings. From the last ones at
-# the same Drive it suggests a level: down if the audio hit full scale (clipping) or ALC is high, up if ALC is idle and the peaks low.
-# Only advice: the operator changes Drive. FM links (VARA FM, packet, APRS) have no ALC to read, and deviation can't be measured here.
+# Every transmission by Winlink, APRS or one of the Pi's own modes (fldigi, PSK/RTTY, the CW keyer, SSTV) leaves its audio peak and
+# the radio's ALC and power readings. From the last ones at the same Drive / Level it suggests a level: down if the audio hit full
+# scale (clipping), if ALC is up, or if a lower level gave the same power with less ALC (the radio's power has levelled off: on the
+# author's FT-897D at about -8 dBFS peak, power 6/15 with ALC 2-3, where -4 dBFS gave the same power and ALC 5); up if ALC is idle
+# and the peaks low. Only advice: the operator applies it (the panel's Use button). FM links (VARA FM, packet, APRS) have no ALC to
+# read, and deviation can't be measured here.
 ADV_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "drive-advice.json")
 ADV_FM = ("fm", "packet", "aprs")
 adv = {"recs": {}, "dirty": False}
 adv_lock = threading.Lock()                         # a leaf lock: nothing else is taken while it is held
+ADV_MODES = ("fl", "kb", "cw", "sv")              # the Pi's own modes: fldigi, PSK/RTTY, CW keyer, SSTV (their Level settings)
 def adv_link():
     if wl_running() and wlset["link"] != "telnet": return wlset["link"]
     if ap_running(): return "aprs"
+    for k in ADV_MODES:
+        if st[k]: return k
     return None
+def adv_drive(L):
+    return float({"aprs": apset["drive"], "fl": flset["level"], "kb": kbset["level"], "cw": cwset["level"], "sv": svset["level"]}[L]) \
+        if L in ("aprs",) + ADV_MODES else wl_drive(L)
+def adv_max(L): return FL_MAX_LEVEL if L == "fl" else 0.0
 def adv_add(rec, L=None):
     L = L or adv_link()
     if not L or rec["sound"] < 0.3: return                     # (a PTT tail or a blip says nothing)
-    rec = dict(rec, t=int(time.time()), drive=float(apset["drive"]) if L == "aprs" else wl_drive(L))
+    rec = dict(rec, t=int(time.time()), drive=adv_drive(L))
     with adv_lock: r = adv["recs"].setdefault(L, []); r.append(rec); del r[:-60]; adv["dirty"] = True
 def adv_load():
     try:
@@ -3478,24 +3503,34 @@ def adv_for(L):
     """-> None, or {"n", "drive", "peak", "clip", "alc", "po", "verdict": "few"|"ok"|"lower"|"raise", "suggest", "why"}"""
     with adv_lock: R = list(adv["recs"].get(L) or [])
     if not R: return None
-    d = R[-1]["drive"]; R = [r for r in R if r["drive"] == d][-30:]       # only the ones at the Drive used last
+    ALL = R; d = R[-1]["drive"]; R = [r for r in R if r["drive"] == d][-30:]       # only the ones at the Drive used last
     pk = sorted(r["peak"] for r in R); p90 = pk[min(len(pk) - 1, int(len(pk) * 0.9))]
     clip = sum(1 for r in R if r["peak"] >= -0.5)
     al = sorted(r["alc"] for r in R if r.get("alc") is not None); po = [r["po"] for r in R if r.get("po") is not None]
     a80 = al[min(len(al) - 1, int(len(al) * 0.8))] if al else None; amax = al[-1] if al else None
     o = {"n": len(R), "drive": d, "peak": round(p90), "clip": clip, "alc": round(amax * 15) if al else None, "po": round(max(po) * 15) if po else None,
          "fm": L in ADV_FM, "suggest": None}
-    lv = lambda x: max(-30.0, min(0.0, d + x))
-    if len(R) < 5: return dict(o, verdict="few", why=f"only {len(R)} transmission(s) at {d:g} dB so far")
+    lv = lambda x: max(-30.0, min(adv_max(L), d + x))
+    need = 3 if L in ADV_MODES else 5               # (keyboard overs are long; Winlink and APRS bursts short)
+    if len(R) < need: return dict(o, verdict="few", why=f"only {len(R)} transmission(s) at {d:g} dB so far")
     if clip and (clip >= 2 or clip / len(R) >= 0.05):
         return dict(o, verdict="lower", suggest=lv(-3), why=f"the audio reached full scale (clipping) in {clip} of {len(R)} transmissions")
     if L in ADV_FM:
         return dict(o, verdict="ok", why=f"peaks at {p90:.0f} dBFS, no clipping (FM: deviation can't be measured here; listen on another radio)")
-    if a80 is not None and a80 >= 0.5:
+    if a80 is not None and po and amax >= 2 / 15 - 0.01:            # power levelled off: a lower level gave as much with less ALC
+        best = None
+        for dd in sorted({r["drive"] for r in ALL if r["drive"] <= d - 2}, reverse=True):
+            Q = [r for r in ALL if r["drive"] == dd and r.get("po") is not None and r.get("alc") is not None]
+            if len(Q) >= 2 and max(r["po"] for r in Q) >= max(po) - 0.5 / 15 and max(r["alc"] for r in Q) < amax - 0.5 / 15:
+                best = (dd, round(max(r["po"] for r in Q) * 15), round(max(r["alc"] for r in Q) * 15)); break
+        if best:
+            return dict(o, verdict="lower", suggest=best[0], why=f"{best[0]:g} dB gave the same power ({best[1]}/15) with ALC only {best[2]}/15 "
+                                                                  f"(here {o['alc']}/15): more drive only adds ALC")
+    if a80 is not None and a80 >= 4 / 15 - 0.01:
         return dict(o, verdict="lower", suggest=lv(-2), why=f"ALC up to {o['alc']}/15: the radio is compressing the signal")
     if p90 <= -6 and (amax is None or amax <= 1 / 15 + 0.01):
         up = float(min(3, int(-3 - p90)))
-        if up >= 1 and d < 0: return dict(o, verdict="raise", suggest=lv(up), why=f"peaks at {p90:.0f} dBFS" + (" and ALC idle" if al else "") + ": room for more power")
+        if up >= 1 and d < adv_max(L): return dict(o, verdict="raise", suggest=lv(up), why=f"peaks at {p90:.0f} dBFS" + (" and ALC idle" if al else "") + ": room for more power")
     return dict(o, verdict="ok", why=f"peaks at {p90:.0f} dBFS" + (f", ALC up to {o['alc']}/15" if al else "") + ": about right")
 def wl_op(ip, j):
     op = j.get("op")
@@ -4514,7 +4549,7 @@ def state_for(ip, role=""):
         cats = [{"ip": v["ip"], "name": host_name(v["ip"]), "since": int(now - v["since"])}
                 for v in st["cat_clients"].values() if v["ip"] != "127.0.0.1"]
         panels = [{"ip": k, "name": v["name"]} for k, v in st["panels"].items() if now - v["seen"] < 5]
-        return {"bridge": VERSION, "release": RELEASE, "radio": {"key": RADIO.key, "name": RADIO.name, "min": RADIO.min_hz, "max": RADIO.max_hz, "caps": RADIO.caps, "ticks": RADIO.ticks, "problem": radio.check()}, "you": ip, "rig_ok": st["rig_ok"] and not st["cat_dead"], "rig": {**st["rig"], "freq": hz, "mode": "DLSB" if st["lsb"] else "DCW", "dial": st["rig"].get("freq")} if st["lsb"] or st["cw"] else {**st["rig"], "mode": "DKB" if st["kb"] else "DSV" if st["sv"] else "DRX" if st["rx"] else "DFL", "dial": st["rig"].get("freq")} if (st["kb"] or st["sv"] or st["rx"] or st["fl"]) and st["rig"].get("mode") == "PKTUSB" else dict(st["rig"]), "lsb": st["lsb"], "cw": cw_state(), "kb": kb_state(), "sv": sv_state(), "rx": rx_state(), "fl": fl_state(), "packet": pk_state_all(), "sched": sched_state(), "winlink": wl_state(), "aprs": ap_summary(), "rpt": {**st["rpt"], "tx": tx_freq(hz, st["rig"].get("mode")) if hz else 0},
+        return {"bridge": VERSION, "release": RELEASE, "radio": {"key": RADIO.key, "name": RADIO.name, "min": RADIO.min_hz, "max": RADIO.max_hz, "caps": RADIO.caps, "ticks": RADIO.ticks, "problem": radio.check()}, "you": ip, "rig_ok": st["rig_ok"] and not st["cat_dead"], "rig": {**st["rig"], "freq": hz, "mode": "DLSB" if st["lsb"] else "DCW", "dial": st["rig"].get("freq")} if st["lsb"] or st["cw"] else {**st["rig"], "mode": "DKB" if st["kb"] else "DSV" if st["sv"] else "DRX" if st["rx"] else "DFL", "dial": st["rig"].get("freq")} if (st["kb"] or st["sv"] or st["rx"] or st["fl"]) and st["rig"].get("mode") == "PKTUSB" else dict(st["rig"]), "lsb": st["lsb"], "cw": cw_state(), "kb": kb_state(), "sv": sv_state(), "rx": rx_state(), "fl": fl_state(), "packet": pk_state_all(), "sched": sched_state(), "winlink": wl_state(), "drive_advice": {k: adv_for(k) for k in ADV_MODES}, "aprs": ap_summary(), "rpt": {**st["rpt"], "tx": tx_freq(hz, st["rig"].get("mode")) if hz else 0},
                 "rig_age": round(now - st["rig"].get("ts", 0), 1), "rit": st["rit"], "smeter_live": st.get("smeter_live", False),
                 "rep_v": rep["v"], "dcs_codes": DCS, "listening": st["audio"] is not None,
                 "client": st.get("client") if st["audio"] is not None and now - st.get("client_ts", 0) < 5 else None,

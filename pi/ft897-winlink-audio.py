@@ -14,16 +14,16 @@ p.add_argument("--port", type=int, default=4534, help="the bridge's audio port")
 p.add_argument("--to-modem", default="plughw:CARD=Loopback,DEV=0,SUBDEV=0", help="where receive audio goes (xara captures the other end)")
 p.add_argument("--from-modem", default="plughw:CARD=Loopback,DEV=1,SUBDEV=1", help="where xara's transmit audio comes from")
 p.add_argument("--name", default="Winlink on the Pi (xara)")
-p.add_argument("--gain-db", type=float, default=0.0, help="turn the modem's transmit audio down by this much (<= 0): Dire Wolf always plays at full scale")
+p.add_argument("--gain-db", type=float, default=0.0, help="turn the modem's transmit audio down by this much (Dire Wolf always plays at full scale), or up by at most 12 dB (fldigi plays some modes quietly); a boost is clipped at full scale")
 a = p.parse_args()
 RATE, FRAME = 48000, 48000 * 2 * 20 // 1000
-GAIN = 10 ** (min(0.0, max(-40.0, a.gain_db)) / 20)
+GAIN = 10 ** (min(12.0, max(-40.0, a.gain_db)) / 20)
 
 
 def scale(d):
-    if GAIN >= 0.999 or len(d) % 2: return d
+    if 0.999 <= GAIN <= 1.001 or len(d) % 2: return d
     x = array.array("h", d)
-    for i in range(len(x)): x[i] = int(x[i] * GAIN)
+    for i in range(len(x)): x[i] = max(-32767, min(32767, int(x[i] * GAIN)))
     return x.tobytes()
 
 

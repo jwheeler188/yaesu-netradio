@@ -26,6 +26,7 @@ def serve(c):
             if kind == "m": state["mon"] = not state["mon"]
             elif kind in "Cv":
                 vias = [data[1 + 10 * i:11 + 10 * i].split(b"\0")[0].decode() for i in range(data[0])] if kind == "v" and data else []
+                vias = state.setdefault("paths", {}).setdefault(to, vias)   # as Dire Wolf does: the first path to a station sticks
                 def go(frm=frm, to=to, vias=vias):
                     if state["mon"]: out("T", frm, to, f"1:Fm {frm} To {to}" + (f" Via {','.join(vias)}" if vias else "") + " <SABME P=1 >[00:00:00]\r\0")
                     time.sleep(0.5)
