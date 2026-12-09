@@ -35,6 +35,13 @@ c=http.client.HTTPConnection("127.0.0.1",W,timeout=5); c.request("GET",f"/tiles/
 t("a tile is served from the Pi",(rr.status==200 and d.startswith(f"TILE {z}/{x}/{y}".encode())) if inside else rr.status==404,(rr.status,d[:20],x,y))
 c=http.client.HTTPConnection("127.0.0.1",W,timeout=5); c.request("GET","/tiles/usgs-topo/12/100/100",headers={"Host":"127.0.0.1"}); rr=c.getresponse(); rr.read()
 t("outside the area: 404 (the map shows nothing there)",rr.status==404)
+TT=[(x+dx,y+dy) for dx in range(-3,4) for dy in range(-3,4) if (x+dx+y+dy)%17]; wrong=[]
+def get1(tx,ty):
+    for _ in range(4):
+        c=http.client.HTTPConnection("127.0.0.1",W,timeout=10); c.request("GET",f"/tiles/usgs-topo/{z}/{tx}/{ty}",headers={"Host":"127.0.0.1"}); rr=c.getresponse(); d=rr.read()
+        if rr.status==200 and not d.startswith(f"TILE {z}/{tx}/{ty}".encode()): wrong.append((tx,ty,d[:20]))
+th=[threading.Thread(target=get1,args=xy) for xy in TT]; [q.start() for q in th]; [q.join() for q in th]
+t(f"{len(TT)} tiles fetched 4 times each, all at once: every one is the right tile",not wrong,wrong[:5])
 c=http.client.HTTPConnection("127.0.0.1",W,timeout=5); c.request("GET",f"/tiles/usgs-imagery/{z}/{x}/{y}",headers={"Host":"127.0.0.1"}); rr=c.getresponse(); rr.read()
 t("another map source: not mixed in",rr.status==404)
 h0=hits[0]; r=mp(op="download",source="usgs-topo",lat=39.65,lon=-105.0,radius_km=8.05,maxz=12,detail_km=0,name="Test area"); waitfor(lambda: (info()["job"] or {}).get("state")=="done",60); j=info()["job"]

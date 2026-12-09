@@ -32,6 +32,7 @@ t("... our SABM and a beacon heard in the monitor",any("SABME" in l and "Via WID
 t("a second connect refused while connected",pk(op="connect",target="TSTBBS")[0]==409)
 t("settings that need a restart refused while connected",pk(op="set",freq=145030000)[0]==409)
 r=pk(op="send",text="L"); t("a line typed goes out and the BBS answers",r[0]==200 and waitfor(lambda: "you said: L" in P()["term"],3) is not None,P()["term"][-120:])
+r=pk(op="send",text="SP W5XYZ\nTest\nHello\nline two\n/EX"); t("a written message goes out as one frame, line by line with CR",r[0]==200 and waitfor(lambda: "you said: SP W5XYZ\nTest\nHello\nline two\n/EX" in P()["term"],3) is not None,P()["term"][-160:])
 pk(op="send",text="BYE"); t("BYE: the BBS disconnects",waitfor(lambda: P()["conn"] is None and "DISCONNECTED From Station TSTBBS" in P()["term"],3) is not None,P()["term"][-120:])
 t("send refused when not connected",pk(op="send",text="x")[0]==409)
 pk(op="connect",target="TSTNON",via="")

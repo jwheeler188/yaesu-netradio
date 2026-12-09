@@ -16,12 +16,19 @@ DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
 # "auto" for a fax station: the lower frequency at night, the higher by day (UTC hours of daylight on the US Gulf coast)
 FAX_AUTO = {"New Orleans NMG": (8503.9, 4317.9), "Point Reyes NMC": (12786.0, 8682.0), "Boston NMF": (9110.0, 6340.5),
-            "Kodiak NOJ": (8459.0, 4298.0), "Honolulu KVM70": (11090.0, 9982.5)}
+            "Kodiak NOJ": (8459.0, 4298.0), "Honolulu KVM70": (11090.0, 9982.5),
+            "Northwood GYA": (8040.0, 4610.0), "Hamburg DDK": (13882.5, 7880.0), "Tokyo JMH": (13988.5, 7795.0),
+            "Valparaiso CBV": (17146.4, 8677.0), "Punta Arenas CBM": (8696.0, 4322.0), "Seoul HLL2": (9165.0, 5857.5),
+            "Charleville VMC": (13920.0, 11030.0), "Wiluna VMW": (15615.0, 10555.0)}
 # frequencies a station uses only part of the day (UTC, from NOAA's schedules); the others are on at every broadcast
 FAX_ON = {("Boston NMF", 4235.0): ("02:30", "10:39"), ("Boston NMF", 12750.0): ("14:00", "22:39"),
           ("New Orleans NMG", 17146.4): ("12:00", "20:45"), ("Point Reyes NMC", 4346.0): ("01:40", "16:08"),
           ("Point Reyes NMC", 22527.0): ("18:40", "23:56"), ("Honolulu KVM70", 9982.5): ("05:19", "15:56"),
-          ("Honolulu KVM70", 16135.0): ("17:19", "03:56")}
+          ("Honolulu KVM70", 16135.0): ("17:19", "03:56"),
+          ("Northwood GYA", 2618.5): ("22:00", "05:00"), ("Northwood GYA", 11086.5): ("06:00", "20:00"),
+          ("Seoul HLL2", 3585.0): ("12:00", "23:59"), ("Seoul HLL2", 13570.0): ("00:00", "12:00"),
+          ("Charleville VMC", 2628.0): ("09:00", "19:00"), ("Charleville VMC", 20469.0): ("19:00", "09:00"),
+          ("Wiluna VMW", 5755.0): ("11:00", "21:00"), ("Wiluna VMW", 18060.0): ("21:00", "11:00")}
 def on_air(station, khz, now):
     w = FAX_ON.get((station, float(khz)))
     if not w: return True

@@ -272,6 +272,56 @@ def message_info(to, text, msgno=None):
 def ack_info(to, msgno): return f":{to.upper():<9}:ack{msgno}"
 
 
+# ---------------------------------------------------------------- bulletins and announcements (sent by this station)
+# APRS bulletins are messages to BLN0-BLN9 (bulletin lines), BLNA-BLNZ (announcements) or BLN<line><group> (group
+# bulletins, e.g. BLN1WX). They carry no message number and nobody acknowledges them, so they are repeated on a schedule.
+BLN_RE = re.compile(r"BLN(?:[0-9]|[A-Z]|[0-9][A-Z0-9]{1,5})")
+BLN_EVERY_MIN, BLN_EVERY_MAX = 5, 1440      # repeat interval, minutes (0 = send once per run)
+
+
+def bulletin_kind(addr):
+    """'bulletin', 'announcement', 'group' or '' (not a bulletin address)."""
+    a = str(addr or "").upper()
+    if not BLN_RE.fullmatch(a): return ""
+    return "announcement" if a[3].isalpha() else "group" if len(a) > 4 else "bulletin"
+
+
+def bulletin_info(addr, text):
+    """The information field of a bulletin: a message with no message number."""
+    return message_info(addr, text)
+
+
+def bulletin_runs(item):
+    """Start time of each run: the first send, then the same local clock time on each following day when daily."""
+    start = float(item["start"])
+    if not item.get("daily"):
+        yield start; return
+    lt = time.localtime(start)
+    for d in range(400):                                    # time.mktime handles month ends and daylight saving
+        yield time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday + d, lt.tm_hour, lt.tm_min, lt.tm_sec, 0, 0, -1))
+
+
+def bulletin_next(item, after):
+    """The first scheduled send strictly after `after` (epoch seconds), or None when the schedule is over.
+    item: start (epoch), every (minutes, 0 = once per run), for_h (hours each run keeps repeating; 0 = until end),
+    daily (bool), end (epoch, 0 = none)."""
+    step = int(item.get("every") or 0) * 60
+    end = float(item.get("end") or 0)
+    win = float(item.get("for_h") or 0) * 3600
+    for r in bulletin_runs(item):
+        if end and r > end: return None
+        stop = r + win if win else (end if end else r)      # last moment this run may send
+        if end: stop = min(stop, end)
+        if not step:
+            if r > after: return r
+            continue
+        if stop < after: continue
+        k = 0 if r > after else int((after - r) // step) + 1
+        t = r + k * step
+        if t <= stop + 0.5: return t
+    return None
+
+
 # ---------------------------------------------------------------- places
 def grid_to_latlon(g):
     g = g.strip()

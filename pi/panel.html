@@ -93,6 +93,17 @@ a.btn { color: var(--dim); font-size: 13px; text-decoration: none; padding: 4px 
 .rxtabs button.on, .rxbands button.on { background: var(--on); border-color: var(--accent); }
 #rxblist tr.cur td { background: var(--on); }
 #rxfgal img { height: 120px; object-fit: cover; object-position: top left; }
+#fxview { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,.88); display: flex; flex-direction: column; }
+#fxview[hidden] { display: none; }
+#fxview .fxbar { flex: 0 0 auto; position: relative; z-index: 1; display: flex; gap: 6px; flex-wrap: wrap; align-items: center;
+  padding: 8px; padding-top: max(8px, env(safe-area-inset-top)); color: #ddd; background: rgba(0,0,0,.6); }
+#fxview .fxbar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+#fxview .pic { flex: 1 1 auto; min-height: 0; overflow: auto; text-align: center; padding: 0 8px 8px; }
+#fxview canvas { max-width: 100%; max-height: 100%; height: auto; width: auto; object-fit: contain; background: #111; cursor: zoom-in; }
+#fxview canvas.full { max-height: none; }
+@media (max-width: 600px) { #fxview .fxbar span { flex-basis: 100%; } #fxview .fxbar button { flex: 1 1 auto; padding-left: 4px; padding-right: 4px; } }
+#fxview canvas.full { max-width: none; cursor: zoom-out; }
+#rxfcv { cursor: zoom-in; }
 #rxfax .live { display: block; margin: 0 auto; max-width: 100%; max-height: 85vh; background: #111; border-radius: 6px; min-height: 60px; image-rendering: auto; }
 .rxmsg { border-bottom: 1px solid var(--edge); padding: 4px 0; } .rxmsg pre { margin: 2px 0 0; white-space: pre-wrap; font: 12px/1.35 ui-monospace, Menlo, Consolas, monospace; }
 #rxclock .big { font: 600 44px/1.1 ui-monospace, Menlo, Consolas, monospace; letter-spacing: 1px; }
@@ -113,6 +124,8 @@ a.btn { color: var(--dim); font-size: 13px; text-decoration: none; padding: 4px 
 #kbsigs .hz { width: 56px; flex: none; text-align: right; color: var(--dim); } #kbsigs .cl { width: 76px; flex: none; font-weight: 600; } #kbsigs .q { width: 26px; flex: none; text-align: right; color: var(--dim); }
 #kbsigs .tx { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pkdir { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; } @media (max-width: 900px) { .pkdir { grid-template-columns: 1fr; } }
+.seg { display: inline-flex; } .seg button { border-radius: 0; } .seg button:first-child { border-radius: 6px 0 0 6px; } .seg button:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
+#pkcmds { display: contents; } #pkcmds b { font-family: ui-monospace, Menlo, Consolas, monospace; } .pkcmds .seg { margin-right: 6px; }
 .pkdir table { width: 100%; border-collapse: collapse; font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; }
 .pkdir td, .pkdir th { padding: 2px 5px; text-align: left; border-bottom: 1px solid var(--edge); white-space: nowrap; } .pkdir th { color: var(--dim); font-weight: 500; }
 .pkdir td.tx { white-space: normal; color: var(--dim); max-width: 220px; overflow: hidden; text-overflow: ellipsis; } .pkdir tr.cur td { background: rgba(95,179,255,.14); }
@@ -205,6 +218,7 @@ dialog label { display: grid; grid-template-columns: 110px 1fr; gap: 8px; align-
 .vcmode .vcwarn { color: var(--warn); font-size: 12px; }
 .vcrow button#stopall { border-color: var(--bad); color: var(--bad); font-weight: 600; margin-left: auto; }
 .vcrow select { padding: 2px 4px; font-size: 13px; width: auto; }
+.lirow { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; } #rxlctl { display: inline-flex; gap: 6px; align-items: center; } #rxlctl[hidden] { display: none; }
 .vcrow a.btn, .vcrow button { padding: 3px 10px; font-size: 13px; border: 1px solid var(--edge); border-radius: 6px; background: var(--btn); color: var(--text); }
 .vsep { width: 1px; align-self: stretch; background: var(--edge); }
 /* control deck: tune, band, mode and filter side by side */
@@ -417,15 +431,21 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
       </div>
       <div id="rxbox" hidden>
         <div class="row"><label class="t">Receive</label><span class="rxtabs"><button data-k="fax">Weather fax</button> <button data-k="navtex">NAVTEX</button> <button data-k="clock">Radio clock</button> <button data-k="wspr">WSPR</button> <button data-k="bcast">Broadcast</button></span>
+          <span class="lirow"><button id="rxlisten" class="li" title="Plays the radio in this browser: no voice client needed, and scheduled runs still work while you listen. Receive only: nothing can be sent from here.">▶ Listen here</button><span id="rxlctl" hidden><input type="range" id="rxlvol" class="li" min="0" max="100" step="1" style="width:90px" aria-label="Listening volume" title="Volume in this browser">
+            <select id="rxlq" class="li" style="width:auto" title="Auto: wide for FM broadcast, standard for the rest. Standard: 8 kHz, the CAT ticks removed. Wide: everything the radio's data jack gives (48 kHz), ticks and all."><option value="auto">Auto</option><option value="std">Standard</option><option value="wide">Wide</option></select></span><span class="small" id="rxheard"></span></span>
           <span class="small">Nothing is transmitted in this mode.</span></div>
         <div id="rxfax">
           <div class="drow"><select id="rxst"></select><select id="rxfk"></select><button id="rxtune" title="Put the radio there (the dial goes 1.9 kHz lower)">Tune</button>
-            <button id="rxfstart" title="Start a chart now (tuned in the middle of one: there was no start tone)">Start now</button><button id="rxfstop">Stop</button><button id="rxfrot" title="Turn this station's charts a quarter turn to the left on screen (some stations send them sideways). Remembered for each station on this device; the saved files are not changed.">Rotate</button>
+            <button id="rxfstart" title="Start a chart now (tuned in the middle of one: there was no start tone)">Start now</button><button id="rxfstop">Stop</button><button id="rxfrot" title="Turn this station's charts a quarter turn to the left, from the next chart on (and the one coming in now). NOAA's charts come sideways, so they are turned left already; the international stations' charts are kept as received until you turn them. The saved chart is turned; a copy as received is kept too.">Rotate</button>
             <span class="small">Clock correction</span><input id="rxppm" type="number" step="1" style="width:76px" title="The sound card's clock error in ppm: measured at each chart that starts with phasing; fix it here if a chart leans"><span class="small">ppm</span></div>
           <div class="small" id="rxfst"></div>
           <div class="small" id="rxprop" title="VOACAP prediction for this hour, from the Pi's position, this month's sunspot number, each station's power, an isotropic antenna there and a short whip here. Reliability is the chance the chart is readable."></div>
           <img id="rxflive" alt="" hidden><canvas class="live" id="rxfcv"></canvas>
           <div id="rxfgal" class="svgal"></div>
+          <div id="fxview" hidden role="dialog" aria-label="Chart"><div class="fxbar"><span id="fxvname"></span>
+            <button id="fxvl" title="A quarter turn to the left">⟲ Left</button><button id="fxvr" title="A quarter turn to the right">⟳ Right</button>
+            <button id="fxvz" title="Fit the screen, or full size">Full size</button><button id="fxvsave" title="This chart as you see it, turned">Save</button><button id="fxvx">✕ Close</button></div>
+            <div class="pic"><canvas id="fxvcv"></canvas></div></div>
           <details id="rxflog" style="margin-top:6px"><summary class="small">Reception log: which frequency works best, and when</summary>
             <div class="small" style="margin:4px 0">Every chart saved and every scheduled fax run, by station, frequency and hour (your local time).
               <b>Clean</b> is the share of a chart's lines that aren't noise: about 80 % for a good chart, under 10 % for one lost in the noise.
@@ -448,7 +468,8 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
         </div>
         <div id="rxbc" hidden>
           <div class="drow"><span class="rxbands"><button data-b="FM">FM</button> <button data-b="AM">AM</button> <button data-b="SW">Shortwave</button></span>
-            <span class="small" id="rxbst"></span></div>
+            <select id="rxbk" style="width:auto;flex:0 1 260px"></select><button id="rxbtune" title="Put the radio there, and play it in this browser">Tune</button><span class="small" id="rxbst"></span></div>
+          <div class="drow" id="rxbscanrow"><button id="rxbscan" title="Tune each channel of this band in turn and read the S-meter (about 40 s): marks the stations you can hear here, and adds strong channels that aren't in the list">Scan the band</button> <span class="small" id="rxbscanst"></span></div>
           <div class="drow"><span class="small">Near</span><b id="rxbloc">—</b>
             <span class="small">Call sign</span><input id="rxbcall" style="width:90px;text-transform:uppercase" autocomplete="off" spellcheck="false" title="Your location comes from this call sign's licence (callook.info, US calls)">
             <span class="small">or grid</span><input id="rxbgrid" style="width:80px" autocomplete="off" spellcheck="false" placeholder="e.g. FN31pr" title="A grid square here is used instead of the call sign's address">
@@ -456,8 +477,13 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
           <div class="drow" id="rxbswrow"><span class="small">Language</span><select id="rxblang" style="width:auto;flex:0 0 auto"><option value="">All</option><option value="E">English</option><option value="S">Spanish</option><option value="F">French</option><option value="P">Portuguese</option><option value="D">German</option><option value="M">Mandarin</option><option value="C">Chinese</option><option value="A">Arabic</option><option value="R">Russian</option><option value="J">Japanese</option><option value="K">Korean</option></select>
             <label class="chk"><input type="checkbox" id="rxbam"> Aimed at the Americas</label><span class="small">on the air now (EiBi schedule)</span></div>
           <div class="aptbl" style="max-height:360px;overflow:auto"><table id="rxblist"></table></div>
-          <div class="small">Click a station to tune it: FM in WFM, AM and shortwave in AM (listen with the voice client). Find stations sends the call sign to
-            callook.info and your position (to about 1 km) to the FCC; the shortwave schedule comes from eibispace.de. FM and AM lists are US stations only.</div>
+          <div class="small">Click a station (or choose it and press Tune) to tune it: FM in WFM, AM and shortwave in AM. It plays in this browser by itself
+            (<b>▶ Listen here</b>; FM wide, the rest standard). With the voice client instead, its audio is set for radio listening: the
+            <b>Broadcast: FM radio</b> or <b>AM radio</b> preset (Audio &amp; filters). Find stations sends the call sign to
+            callook.info and your position (to about 1 km) to Wikidata; frequencies, cities and power come from
+            <a href="https://www.wikidata.org" target="_blank" rel="noopener">Wikidata</a> and each station's
+            <a href="https://en.wikipedia.org" target="_blank" rel="noopener">Wikipedia</a> article (CC BY-SA), so small stations may be missing.
+            <b>Heard</b> is the S-meter in the last scan of the band. The shortwave schedule comes from eibispace.de.</div>
         </div>
         <div id="rxclock" hidden>
           <div class="drow"><select id="rxwk"></select><button id="rxwtune">Tune</button><span class="small" id="rxwst"></span></div>
@@ -582,6 +608,9 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
         <label class="chk" title="A connect that gets no answer is sent again, up to 4 attempts in all (Disconnect stops it). Paths through a digipeater are slow: the station often answers after this end has given up, and the next attempt picks it up."><input type="checkbox" id="pkretry"> Keep trying</label>
         <button id="pkconn" class="primary">Connect</button><button id="pkdisc">Disconnect</button><button id="pkclear">Clear</button></div>
       <pre id="pkterm" style="height:260px;overflow:auto;font:13px/1.35 ui-monospace,Menlo,Consolas,monospace;background:var(--lcd);color:var(--lcdtext);border-radius:6px;padding:6px 8px;margin:6px 0 0;white-space:pre-wrap;word-break:break-word"></pre>
+      <div class="drow pkcmds" style="margin-top:6px"><span class="seg" id="pkset" title="Which commands to show. It follows the prompt: a node's ends in }, a BBS's in >"><button data-set="bbs">BBS</button><button data-set="node">Node</button></span>
+        <span id="pkcmds"></span><button id="pkwrite" class="primary" title="Write a message and send it to the BBS in one go">✉ Write…</button></div>
+      <div class="small" id="pkhint" style="margin-top:4px">Pick a command: one with … puts it in the box below for you to finish (a number or a call sign) and press Enter.</div>
       <div class="drow" style="margin-top:6px"><input id="pkline" class="f" placeholder="Type a command (e.g. L to list messages, R 12 to read one, B to leave) and press Enter" autocomplete="off" spellcheck="false"></div>
       <div class="small" style="margin-top:6px">Connected-mode packet (AX.25, 1200 baud) through Dire Wolf on the Pi, for a BBS or a node. Start puts the radio on the frequency in FM (simplex) and the terminal has it to itself, like APRS. Nothing is sent but what you do here; your call is not offered to others, so nobody can connect to you. A connection with nothing typed for 30 minutes is closed.</div>
       <pre id="pkmonbox" style="max-height:150px;overflow:auto;font-size:12px;background:var(--lcd);color:var(--lcdtext);border-radius:6px;padding:6px 8px;margin:8px 0 0;white-space:pre-wrap"></pre>
@@ -607,6 +636,13 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
     </div>
   </div>
 </main>
+<dialog id="pkdlg"><form method="dialog"><h2>Write a BBS message</h2><p style="font-size:13px;margin:6px 0">Sent as you would type it: the send command, the subject, the text, then /EX to end it. The BBS files it; it goes out when it next forwards.</p>
+  <label>Kind <select id="pkwkind"><option value="SP">Personal (SP), to one station</option><option value="SB">Bulletin (SB), for everyone</option></select></label>
+  <label>To <input id="pkwto" autocomplete="off" spellcheck="false" style="text-transform:uppercase" placeholder="call, or call@BBS"></label>
+  <label>Subject <input id="pkwsubj" autocomplete="off" maxlength="60"></label>
+  <textarea id="pkwbody" rows="8" maxlength="800" style="width:100%;font-family:ui-monospace,Menlo,Consolas,monospace" placeholder="The message"></textarea>
+  <div class="small" id="pkwn"></div>
+  <div class="row"><button value="cancel">Cancel</button><span style="flex:1"></span><button id="pkwsend" value="ok" class="primary">Send to the BBS</button></div></form></dialog>
 <dialog id="kbdlg"><form method="dialog"><h2>Keyboard buttons (PSK/RTTY and fldigi)</h2><p style="font-size:13px;margin:6px 0">One button per line: <b>label = text</b>. {CALL} becomes your call sign, {THEIR} the call in "Their call", \n a new line, and &lt;RX&gt; at the end goes back to receive.</p>
   <label>My call sign <input id="kbcall" autocomplete="off" style="text-transform:uppercase"></label><textarea id="kbmtext" rows="7" style="width:100%;font-family:ui-monospace,Menlo,Consolas,monospace"></textarea>
   <div class="row"><button value="cancel">Cancel</button><button type="button" id="kbmdef">Defaults</button><span style="flex:1"></span><button id="kbmsave" value="ok" class="primary">Save</button></div></form></dialog>
@@ -1007,6 +1043,46 @@ for (const id of ["pktarget", "pkvia"]) {
 }
 $("pkconn").onclick = async () => { clearTimeout(PK.toT); if (await post("/api/packet", { op: "connect", ...pkTo() })) pkTyped(false); };
 $("pkdisc").onclick = () => post("/api/packet", { op: "disconnect" }); $("pkclear").onclick = () => post("/api/packet", { op: "clear" });
+// the command picker: the usual commands of a BBS (BPQ, FBB, JNOS, a TNC's mailbox) and of a node (BPQ, NET/ROM), so nobody has to know them by heart
+const PKC = {
+  bbs: [["L", "", "new", "List the messages new since you last looked"], ["LM", "", "mine", "List the messages to you"],
+        ["LL", "10", "last …", "List the last few messages: type how many"], ["LB", "", "bulletins", "List the bulletins"],
+        ["R", "", "read …", "Read a message: type its number (from a list)"], ["RM", "", "read mine", "Read all your unread messages"],
+        ["K", "", "delete …", "Delete a message: type its number (only yours)"], ["KM", "", "delete read", "Delete the messages to you that you have read"],
+        ["I", "", "info", "About this BBS"], ["N", "", "name …", "Tell the BBS your first name"], ["?", "", "help", "The BBS's own list of commands"], ["B", "", "bye", "Leave the BBS and disconnect"]],
+  node: [["?", "", "commands", "The node's list of commands"], ["N", "", "nodes", "The other nodes it can reach"], ["P", "", "ports", "Its radio ports"],
+         ["MH", "1", "heard …", "Who it has heard on a port: type the port number"], ["U", "", "users", "Who is connected to it now"],
+         ["R", "", "routes", "Its routes to neighbour nodes"], ["I", "", "info", "About this node"], ["BBS", "", "its BBS", "Go to the node's own BBS, if it has one"],
+         ["C", "", "connect …", "Connect onward through the node: type a call sign or node name (BPQ may want the port first: C 1 W5XYZ)"],
+         ["CHAT", "", "chat", "The node's chat server, if it has one"], ["B", "", "bye", "Leave the node and disconnect"]] };
+PK.set = store("ft897.pkset") || "bbs"; PK.prompt = "";
+function pkCmds() {
+  for (const b of $("pkset").children) b.classList.toggle("on", b.dataset.set === PK.set);
+  $("pkcmds").innerHTML = PKC[PK.set].map(([c, def, w, t], i) => `<button data-i="${i}" title="${esc(c + ": " + t)}"><b>${esc(c)}</b> ${esc(w)}</button>`).join("");
+  pkBtns();
+}
+const pkBtns = () => { const on = !!(S && S.packet && S.packet.conn); for (const b of $("pkcmds").children) b.disabled = !on; $("pkwrite").disabled = !on || PK.set !== "bbs"; };
+$("pkset").onclick = e => { const b = e.target.closest("[data-set]"); if (!b) return; PK.set = b.dataset.set; store("ft897.pkset", PK.set); pkCmds(); };
+$("pkcmds").onclick = e => {
+  const b = e.target.closest("[data-i]"); if (!b) return; const [c, def, w, t] = PKC[PK.set][+b.dataset.i];
+  if (w.endsWith("…")) { const l = $("pkline"); l.value = c + " " + def; l.focus(); l.setSelectionRange(c.length + 1, l.value.length); $("pkhint").textContent = c + ": " + t + ", then press Enter."; return; }
+  $("pkhint").textContent = c + ": " + t + "."; post("/api/packet", { op: "send", text: c });
+};
+function pkPrompt(term) {                                // follow the prompt: "...}" is a node, "...>" a BBS (a choice made by hand stays until the prompt changes)
+  const last = (term || "").replace(/\s+$/, "").split("\n").pop() || "", set = /\}$/.test(last) ? "node" : />$/.test(last) ? "bbs" : "";
+  if (!set || last === PK.prompt) return; PK.prompt = last;
+  if (set !== PK.set) { PK.set = set; store("ft897.pkset", set); pkCmds(); }
+}
+const pkwCount = () => { const n = pkwText().length; $("pkwn").textContent = `${n} of 1000 characters`; $("pkwsend").disabled = !$("pkwto").value.trim() || !$("pkwsubj").value.trim() || n > 1000; };
+const pkwText = () => `${$("pkwkind").value} ${$("pkwto").value.trim().toUpperCase()}\n${$("pkwsubj").value.trim()}\n${$("pkwbody").value.replace(/\s+$/, "")}\n/EX`;
+for (const id of ["pkwkind", "pkwto", "pkwsubj", "pkwbody"]) $(id).oninput = pkwCount;
+$("pkwkind").onchange = () => { if ($("pkwkind").value === "SB" && !$("pkwto").value.trim()) $("pkwto").value = "ALL"; pkwCount(); };
+$("pkwrite").onclick = () => { pkwCount(); $("pkdlg").showModal(); $("pkwto").focus(); };
+$("pkdlg").addEventListener("close", async () => {
+  if ($("pkdlg").returnValue !== "ok") return;
+  if (await post("/api/packet", { op: "send", text: pkwText() })) { $("pkhint").textContent = "Message sent to the BBS: it should answer with a message number."; for (const id of ["pkwto", "pkwsubj", "pkwbody"]) $(id).value = ""; }
+});
+setTimeout(pkCmds);                                     // (after the whole script: it uses esc)
 $("pkline").onkeydown = e => { if (e.key !== "Enter") return; e.preventDefault(); const t = $("pkline").value; $("pkline").value = ""; post("/api/packet", { op: "send", text: t }); };
 function pkRender() {
   const p = S && S.packet; if (!p) return;
@@ -1016,6 +1092,7 @@ function pkRender() {
   $("pkmon").checked = p.monitor; $("pkv20").checked = p.v20; if (act !== $("pkretry")) $("pkretry").checked = !!p.retry;
   $("pkgo").textContent = p.on ? "■ Stop" : "▶ Start"; $("pkgo").classList.toggle("running", p.on);
   $("pkconn").disabled = !p.on || !!p.conn || !!p.connecting; $("pkdisc").disabled = !p.on || !(p.conn || p.connecting); $("pkline").disabled = !p.conn;
+  pkBtns(); if (p.conn) pkPrompt(p.term);
   const ph = p.conn ? "Type a command (e.g. L to list messages, R 12 to read one, B to leave) and press Enter"
     : p.connecting ? "Connecting" + (p.try > 1 ? ` (try ${p.try} of 4)` : "") + "… you can type once " + p.connecting + " answers"
     : p.on ? "Connect to a BBS or node first: what you type here goes to the station you're connected to" : "Start the packet terminal, then connect to a BBS or node";
@@ -1224,9 +1301,8 @@ function svRender(on) {
 }
 // ---------- Receive only (mode DRX): weather fax, NAVTEX, WWV clock
 const RXV = { k: null, liveAt: 0, gal: "", msgs: "", opts: "", st: "", liveSt: "" };
-// Chart rotation: on screen only, a quarter turn at a time, remembered for each station (this browser)
-function faxRots() { try { return JSON.parse(store("fax_rot") || "{}") || {}; } catch (e) { return {}; } }
-function faxRot(st) { return faxRots()[st] || 0; }
+// Charts are turned the right way up on the Pi (NOAA's come sideways); the live picture is turned here like its station's charts
+function faxRot(st) { return (S.rx.fax_turns || {})[st] || 0; }
 function rotWords(d) { return { 0: "Rotate", 270: "Rotate (turned left)", 180: "Rotate (upside down)", 90: "Rotate (turned right)" }[d] || "Rotate"; }
 function rotDraw(img, deg, cv, maxW) {          // img drawn into cv turned deg (0/90/180/270), at most maxW wide
   const w = img.naturalWidth, h = img.naturalHeight; if (!w) return;
@@ -1234,16 +1310,28 @@ function rotDraw(img, deg, cv, maxW) {          // img drawn into cv turned deg 
   cv.width = Math.round(W * k); cv.height = Math.round(H * k);
   const c = cv.getContext("2d"); c.translate(cv.width / 2, cv.height / 2); c.rotate(deg * Math.PI / 180); c.scale(k, k); c.drawImage(img, -w / 2, -h / 2);
 }
-function faxLive() { rotDraw($("rxflive"), faxRot(RXV.liveSt), $("rxfcv")); }
-function faxThumb(img) {                         // a gallery picture turned like its station's charts
-  const d = faxRot(img.dataset.st); if (!d || img.dataset.turned) return;
-  const cv = document.createElement("canvas"); rotDraw(img, d, cv, 240); img.dataset.turned = "1"; img.src = cv.toDataURL();
+function faxLive() { rotDraw($("rxflive"), RXV.liveTurn || 0, $("rxfcv")); }
+// The chart viewer: a chart big, turned either way (this view only), full size, saved as seen
+const FV = { img: new Image(), deg: 0, name: "" };
+function fvDraw() { rotDraw(FV.img, FV.deg, $("fxvcv")); }
+function fvOpen(src, name, deg) {
+  FV.deg = deg || 0; FV.name = name; $("fxvname").textContent = name.replace(/\.png$/, "").replace(/-/g, " ");
+  if ($("fxview").parentNode !== document.body) document.body.appendChild($("fxview"));     // (out of the panel's layers: nothing sits over it)
+  $("fxvcv").classList.remove("full"); $("fxvz").textContent = "Full size"; FV.img.onload = fvDraw; FV.img.src = src; $("fxview").hidden = false;
 }
+$("fxvl").onclick = () => { FV.deg = (FV.deg + 270) % 360; fvDraw(); };
+$("fxvr").onclick = () => { FV.deg = (FV.deg + 90) % 360; fvDraw(); };
+$("fxvz").onclick = $("fxvcv").onclick = () => { const f = $("fxvcv").classList.toggle("full"); $("fxvz").textContent = f ? "Fit" : "Full size"; };
+$("fxvsave").onclick = () => $("fxvcv").toBlob(b => { const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = FV.name || "chart.png"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); });
+$("fxvx").onclick = () => $("fxview").hidden = true;
+$("fxview").onclick = e => { if (e.target === $("fxview") || e.target.classList.contains("pic")) $("fxview").hidden = true; };
+document.addEventListener("keydown", e => { if ($("fxview").hidden) return;
+  if (e.key === "Escape") $("fxview").hidden = true; else if (e.key === "ArrowLeft") $("fxvl").click(); else if (e.key === "ArrowRight") $("fxvr").click(); });
 const rxPost = o => post("/api/rx", o);
 // ---- broadcast radio (Receive > Broadcast): FM / AM stations near you, shortwave on the air now
 const BC = { view: null, list: [], key: "", at: 0, typed: {} };
 async function bcFetch(force) {
-  const key = BC.view + "|" + (S.rx.bc && S.rx.bc.at) + "|" + S.rx.bc_lang + "|" + S.rx.bc_americas;
+  const sc = (S.rx.bc && S.rx.bc.scan) || {}, key = BC.view + "|" + (S.rx.bc && S.rx.bc.at) + "|" + ((sc.at || {})[BC.view] || 0) + "|" + S.rx.bc_lang + "|" + S.rx.bc_americas;
   if (!force && key === BC.key && (BC.view !== "SW" || Date.now() - BC.at < 60e3)) return;
   BC.key = key; BC.at = Date.now();
   try { const j = await (await fetch("/api/bcast?band=" + BC.view, { headers: headers(), cache: "no-store" })).json(); BC.list = j.list || []; bcTable(); } catch (e) { }
@@ -1252,16 +1340,25 @@ function bcTable() {
   const x = S.rx, mi = typeof UNIT !== "undefined" && UNIT === "km" ? 1 : 0.621371, u = mi === 1 ? "km" : "mi", cur = x.on && x.kind === "bcast" ? x.bc_band + "|" + x.bc_khz : "";
   const f = r => r.band === "FM" ? (r.khz / 1000).toFixed(1) + " MHz" : r.khz + " kHz";
   const head = BC.view === "SW" ? "<tr><th>Frequency</th><th>Station</th><th>Language</th><th>Aimed at</th><th>Until (UTC)</th></tr>"
-    : `<tr><th>Frequency</th><th>Station</th><th>City</th><th>Distance</th><th>Power${BC.view === "AM" ? " (day / night)" : ""}</th></tr>`;
+    : `<tr><th>Frequency</th><th>Station</th><th>City</th><th>Distance</th><th>Power${BC.view === "AM" ? " (day / night)" : ""}</th><th>Heard</th></tr>`;
+  const sw = v => v == null ? "" : v <= 9 ? "S" + v : "S9+" + (v - 9) * 10;
   const rows = BC.list.map(r => `<tr data-b="${r.band}" data-k="${r.khz}" class="${cur === r.band + "|" + r.khz ? "cur" : ""}" style="cursor:pointer"><td><b>${f(r)}</b></td><td>${esc(r.call)}</td>` +
-    (r.band === "SW" ? `<td>${esc(r.lang)}</td><td>${esc(r.target)}</td><td>${esc(r.until)}</td>` : `<td>${esc(r.city)}</td><td>${Math.round(r.km * mi)} ${u}</td><td>${esc(r.power)}${r.band === "AM" ? " / " + esc(r.night || "off") : ""}</td>`) + "</tr>").join("");
-  const h = BC.list.length ? head + rows : `<tr><td class="small">${BC.view === "SW" ? "No shortwave schedule yet, or nothing on the air with these choices: press Find stations, or change the language." : "No stations yet: press Find stations."}</td></tr>`;
+    (r.band === "SW" ? `<td>${esc(r.lang)}</td><td>${esc(r.target)}</td><td>${esc(r.until)}</td>` : `<td>${esc(r.city)}</td><td>${r.km == null ? "" : Math.round(r.km * mi) + " " + u}</td><td>${esc(r.power)}${r.band === "AM" && r.call ? " / " + esc(r.night || "off") : ""}</td><td>${sw(r.heard)}</td>`) + "</tr>").join("");
+  const h = BC.list.length ? head + rows : `<tr><td class="small">${BC.view === "SW" ? "No shortwave schedule yet, or nothing on the air with these choices: press Find stations, or change the language." : "No stations yet: press Find stations, or Scan the band."}</td></tr>`;
   if ($("rxblist").innerHTML !== h) $("rxblist").innerHTML = h;
+  const cv = x.bc_band + "|" + x.bc_khz, have = BC.list.some(r => r.band + "|" + r.khz === cv);
+  const o = (have || !x.bc_khz || x.bc_band !== BC.view ? "" : `<option value="${cv}">${f({ band: x.bc_band, khz: x.bc_khz })}</option>`) +
+    BC.list.map(r => `<option value="${r.band}|${r.khz}">${f(r)}${r.call ? " · " + esc(r.call) : ""}</option>`).join("");
+  const s = $("rxbk"); if (s.dataset.h !== o) { s.innerHTML = o || '<option value="">no stations yet</option>'; s.dataset.h = o; }
+  if (document.activeElement !== s && (have || o)) s.value = BC.view === x.bc_band ? cv : s.value;
 }
 function bcRender(x) {
-  const b = x.bc || {}; if (!BC.view) BC.view = x.bc_band || "FM";
+  const b = x.bc || {}; if (!BC.view) BC.view = x.bc_band || "FM"; bcPre();
   document.querySelectorAll(".rxbands button").forEach(e => e.classList.toggle("on", e.dataset.b === BC.view));
-  $("rxbswrow").style.display = BC.view === "SW" ? "" : "none";
+  $("rxbswrow").style.display = BC.view === "SW" ? "" : "none"; $("rxbscanrow").style.display = BC.view === "SW" ? "none" : "";
+  const sc = b.scan || {}, at = (sc.at || {})[BC.view];
+  $("rxbscan").textContent = sc.band ? "Stop scan" : "Scan the band";
+  $("rxbscanst").textContent = sc.band ? `scanning ${sc.band}: ${sc.pos} of ${sc.of}` : at ? "last scan " + new Date(at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "not scanned yet";
   const loc = b.loc; $("rxbloc").textContent = loc ? loc.grid + (loc.where ? " · " + loc.where : "") + (loc.from === "grid" ? " (grid typed in)" : ` (from ${loc.from})`) : "—";
   $("rxbst").textContent = b.busy ? "looking up…" : b.err ? "⚠ " + b.err : x.on && x.bc_khz ? `tuned: ${x.bc_band === "FM" ? (x.bc_khz / 1000).toFixed(1) + " MHz WFM" : x.bc_khz + " kHz AM"}` : "pick a station";
   for (const [id, k, d] of [["rxbcall", "bc_call", b.call || ""], ["rxbgrid", "bc_grid", ""]])
@@ -1271,6 +1368,7 @@ function bcRender(x) {
   $("rxblook").disabled = !!b.busy;
   bcFetch(); bcTable();
 }
+$("rxbscan").onclick = () => rxPost(S.rx.bc && S.rx.bc.scan && S.rx.bc.scan.band ? { op: "bc_scan_stop" } : { op: "bc_scan", band: BC.view });
 document.querySelectorAll(".rxbands button").forEach(e => e.onclick = () => { BC.view = e.dataset.b; BC.list = []; bcRender(S.rx); bcFetch(true); });
 for (const id of ["rxbcall", "rxbgrid"]) { $(id).oninput = () => BC.typed[id] = true; }
 $("rxbcall").onchange = async () => { await rxPost({ op: "set", bc_call: $("rxbcall").value.trim() }); BC.typed.rxbcall = false; };
@@ -1278,8 +1376,77 @@ $("rxbgrid").onchange = async () => { if (await rxPost({ op: "set", bc_grid: $("
 $("rxblook").onclick = async () => { await rxPost({ op: "set", bc_call: $("rxbcall").value.trim(), bc_grid: $("rxbgrid").value.trim() }); BC.typed = {}; rxPost({ op: "bc_lookup" }); };
 $("rxblang").onchange = () => rxPost({ op: "set", bc_lang: $("rxblang").value });
 $("rxbam").onchange = () => rxPost({ op: "set", bc_americas: $("rxbam").checked });
-$("rxblist").onclick = e => { const r = e.target.closest("tr[data-k]"); if (r) rxPost({ op: "bc_tune", band: r.dataset.b, khz: +r.dataset.k }); };
-document.querySelectorAll(".rxtabs button").forEach(b => b.onclick = () => rxPost({ op: "set", kind: b.dataset.k }));
+// listening in this browser: the receive audio the Pi already streams for the waterfall (/api/audio), played here. It is
+// not the voice client's link, so the scheduler still runs while you listen, and nothing can be sent from it.
+// Standard: 8 kHz, CAT ticks removed on the Pi. Wide: the full 48 kHz, raw (for FM broadcast). A short buffer (0.3 s)
+// smooths the network; more than 1 s behind and it skips ahead
+const LI = { on: false, gen: 0, ctx: null, gain: null, hp: null, next: 0, rate: 0, wide: false, ctl: null, why: "" };
+const liWide = () => { const q = $("rxlq").value; return q === "wide" || q === "auto" && !!(S && S.rx && S.rx.kind === "bcast" && S.rx.bc_band === "FM" && S.rx.bc_khz); };
+const liVol = () => { const v = +$("rxlvol").value; return v ? Math.pow(10, (v - 75) * 0.8 / 20) : 0; };   // 75 = as sent, 100 = +20 dB (WFM comes in quiet)
+function liPlay(pcm, rate) {
+  const c = LI.ctx, n = pcm.length; if (!n) return;
+  const buf = c.createBuffer(1, n, rate), ch = buf.getChannelData(0); for (let i = 0; i < n; i++) ch[i] = pcm[i] / 32768;
+  const t = c.currentTime; if (LI.next < t + 0.05 || LI.next > t + 1.0) LI.next = t + 0.3;
+  const src = c.createBufferSource(); src.buffer = buf; src.connect(rate > 8000 ? LI.lp : LI.hp); src.start(LI.next); LI.next += n / rate;
+}
+async function liRun(gen) {
+  while (LI.on && gen === LI.gen) {
+    LI.wide = liWide();
+    try {
+      LI.ctl = new AbortController();
+      const r = await fetch("/api/audio" + (LI.wide ? "?full=1" : ""), { signal: LI.ctl.signal, cache: "no-store" });
+      if (r.status === 503) { LI.why = "too many listeners and waterfalls on the Pi: close one"; liPaint(); }
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const rate = +r.headers.get("X-Audio-Rate") || 8000; LI.why = ""; liPaint();
+      const rd = r.body.getReader(); let acc = new Uint8Array(0), pend = [], pn = 0;
+      for (;;) {
+        const { done, value } = await rd.read(); if (done || gen !== LI.gen || !LI.on) break;
+        const b = new Uint8Array(acc.length + value.length); b.set(acc); b.set(value, acc.length);
+        let i = 0;
+        while (b.length - i >= 3) { const len = b[i + 1] << 8 | b[i + 2]; if (b.length - i - 3 < len) break;
+          if (b[i] === 82 && len) { const x = new Int16Array(b.slice(i + 3, i + 3 + len).buffer); pend.push(x); pn += x.length; }   // "R": receive
+          i += 3 + len; }
+        acc = b.slice(i);
+        if (pn >= rate / 20) { const all = new Int16Array(pn); let o = 0; for (const x of pend) { all.set(x, o); o += x.length; } pend = []; pn = 0; liPlay(all, rate); }   // 50 ms pieces
+        if (LI.wide !== liWide()) break;                // FM broadcast picked or left (Auto): reconnect at the other rate
+      }
+      rd.cancel().catch(() => {});
+    } catch (e) { if (e.name !== "AbortError" && gen === LI.gen && !LI.why) { LI.why = "no audio from the Pi, retrying…"; liPaint(); } }
+    if (LI.on && gen === LI.gen) await new Promise(z => setTimeout(z, LI.why ? 2000 : 100));
+  }
+}
+function liStart() {
+  if (LI.on) return; LI.on = true; LI.gen++; LI.why = "";
+  if (!LI.ctx) { LI.ctx = new AudioContext(); LI.gain = LI.ctx.createGain(); LI.hp = LI.ctx.createBiquadFilter(); LI.hp.type = "highpass"; LI.hp.frequency.value = 40;
+    // Wide: the FT-897's data jack carries WFM programme audio to about 8-10 kHz; above that only hiss and the sharp edges of
+    // the CAT ticks (measured 2026-12-05 on a local FM station), so it is cut at 9 kHz
+    LI.lp = LI.ctx.createBiquadFilter(); LI.lp.type = "lowpass"; LI.lp.frequency.value = 9000; LI.lp.Q.value = 0.7071; LI.lp.connect(LI.hp);
+    LI.hp.connect(LI.gain).connect(LI.ctx.destination); LI.ctx.onstatechange = liPaint; }
+  LI.ctx.resume(); LI.gain.gain.value = liVol(); LI.next = 0; liPaint(); liRun(LI.gen);
+}
+function liStop() { LI.on = false; LI.gen++; if (LI.ctl) LI.ctl.abort(); if (LI.ctx) LI.ctx.suspend(); liPaint(); }
+function liPaint() {
+  $("rxlisten").textContent = LI.on ? "■ Stop listening" : "▶ Listen here"; $("rxlisten").classList.toggle("on", LI.on); $("rxlctl").hidden = !LI.on;
+  const vc = S && S.audio, mine = vc && vc.ip === S.you;
+  $("rxheard").textContent = LI.on ? (LI.why ? "⚠ " + LI.why : LI.ctx && LI.ctx.state !== "running" ? "⚠ the browser hasn't allowed sound yet: press Stop listening, then Listen here again" : `🔊 playing here · ${LI.wide ? "wide, 48 kHz" : "standard, 8 kHz"}`) + (mine ? " · the voice client plays it too" : "")
+    : vc ? "🔊 " + (mine ? "the voice client plays it here" : "heard on " + vc.name) : "";
+}
+$("rxlvol").value = store("ft897.livol") || 75; $("rxlq").value = store("ft897.liq") || "auto";
+$("rxlvol").oninput = () => { store("ft897.livol", $("rxlvol").value); if (LI.gain) LI.gain.gain.value = liVol(); };
+$("rxlq").onchange = () => { store("ft897.liq", $("rxlq").value); if (LI.on && LI.ctl) LI.ctl.abort(); };
+$("rxlisten").onclick = () => LI.on ? liStop() : liStart();
+// a broadcast station picked: listening starts by itself (a click, so the browser lets it play), unless a voice client
+// on this computer already plays it
+function rxListen() { if (!LI.on && !(S && S.audio && S.audio.ip === S.you)) liStart(); }
+const bcTune = (b, k) => { rxListen(); BC.pre = b === "FM" ? "Broadcast: FM radio" : "Broadcast: AM radio"; bcPre(); return rxPost({ op: "bc_tune", band: b, khz: k }); };
+function bcPre() {                                     // the broadcast audio preset, once the voice client on this computer is there
+  if (!BC.pre || !(S && S.audio && S.audio.ip === S.you && S.client && S.client.voice && A.set.volume !== undefined)) return;
+  preApply("rx", BC.pre); BC.pre = null;
+}
+$("rxblist").onclick = e => { const r = e.target.closest("tr[data-k]"); if (r) bcTune(r.dataset.b, +r.dataset.k); };
+$("rxbtune").onclick = () => { const [b, k] = $("rxbk").value.split("|"); if (k) bcTune(b, +k); };
+$("rxbk").onchange = $("rxbtune").onclick;
+document.querySelectorAll(".rxtabs button").forEach(b => b.onclick = () => { if (b.dataset.k === "bcast" && S.rx.bc_khz) { rxListen(); BC.pre = S.rx.bc_band === "FM" ? "Broadcast: FM radio" : "Broadcast: AM radio"; bcPre(); } rxPost({ op: "set", kind: b.dataset.k }); });
 function rxFreqOpts(sel, list, cur, fmt) { const h = list.map(v => `<option value="${v}">${fmt(v)}</option>`).join(""); if (sel.dataset.h !== h) { sel.innerHTML = h; sel.dataset.h = h; } if (document.activeElement !== sel) sel.value = String(cur); }
 function propBest(name) {                              // the best predicted frequency on the air now: [kHz, %] or null
   const p = S.rx.prop && S.rx.prop.ok && S.rx.prop.st[name]; if (!p) return null;
@@ -1289,7 +1456,9 @@ $("rxst").onchange = () => { const st = S.rx.stations.find(x => x[0] === $("rxst
 $("rxtune").onclick = () => rxPost({ op: "set", fax_khz: +$("rxfk").value, kind: "fax" });
 $("rxfk").onchange = () => rxPost({ op: "set", fax_khz: +$("rxfk").value });
 $("rxflive").onload = faxLive;
-$("rxfrot").onclick = () => { const r = faxRots(), st = RXV.st; r[st] = ((r[st] || 0) + 270) % 360; store("fax_rot", JSON.stringify(r)); RXV.liveSt = st; faxLive(); RXV.gal = ""; $("rxfrot").textContent = rotWords(r[st]); };
+$("rxfrot").onclick = () => { const st = RXV.st, d = (faxRot(st) + 270) % 360; rxPost({ op: "fax_turn", station: st, deg: d });
+  (S.rx.fax_turns = S.rx.fax_turns || {})[st] = d; $("rxfrot").textContent = rotWords(d); if (RXV.liveTurn != null && RXV.live) { RXV.liveTurn = d; faxLive(); } };
+$("rxfcv").onclick = () => { const s = $("rxflive").src; if (!s) return; fvOpen(s, RXV.live ? "chart coming in.png" : decodeURIComponent(s.split("/").pop()), RXV.live ? RXV.liveTurn : 0); };
 async function faxLog() {                         // the reception log, grouped (loaded when opened, and every 5 minutes while open)
   if (!$("rxflog").open) return;
   try {
@@ -1301,11 +1470,9 @@ async function faxLog() {                         // the reception log, grouped 
   } catch (e) { }
 }
 $("rxflog").ontoggle = faxLog; $("rxflogd").onchange = faxLog; setInterval(faxLog, 300e3);
-$("rxfgal").onclick = e => {                     // a turned station's chart opens turned, full size
-  const a = e.target.closest("a"); if (!a || !faxRot(a.dataset.st)) return;
-  e.preventDefault(); const w = window.open(""), im = new Image();
-  im.onload = () => { const cv = document.createElement("canvas"); rotDraw(im, faxRot(a.dataset.st), cv); cv.toBlob(b => { if (w) w.location = URL.createObjectURL(b); }); };
-  im.src = a.href;
+$("rxfgal").onclick = e => {                     // a chart opens in the viewer (Ctrl / Cmd-click: the file itself, in a new tab)
+  const a = e.target.closest("a"); if (!a || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  e.preventDefault(); fvOpen(a.href, decodeURIComponent(a.href.split("/").pop()), 0);
 };
 $("rxfstart").onclick = () => rxPost({ op: "fax_start" }); $("rxfstop").onclick = () => rxPost({ op: "fax_stop" });
 $("rxppm").onchange = () => rxPost({ op: "set", fax_ppm: +$("rxppm").value });
@@ -1315,8 +1482,9 @@ $("rxwk").onchange = $("rxwtune").onclick = () => rxPost({ op: "set", wwv_khz: +
 $("rxpk").onchange = $("rxptune").onclick = () => rxPost({ op: "set", wspr_khz: +$("rxpk").value, kind: "wspr" });
 $("rxpclear").onclick = () => { if (confirm("Forget the WSPR spots kept on the Pi?")) rxPost({ op: "wspr_clear" }); };
 function rxRender(on) {
-  $("rxbox").hidden = !on; if (!on) return;
+  $("rxbox").hidden = !on; if (!on) { if (LI.on) liStop(); return; }          // (listening stops with the receive mode)
   const x = S.rx, k = x.kind;
+  liPaint();
   document.querySelectorAll(".rxtabs button").forEach(b => b.classList.toggle("on", b.dataset.k === k));
   $("rxfax").hidden = k !== "fax"; $("rxnav").hidden = k !== "navtex"; $("rxclock").hidden = k !== "clock"; $("rxwspr").hidden = k !== "wspr"; $("rxbc").hidden = k !== "bcast";
   if (k === "bcast") bcRender(x);
@@ -1328,7 +1496,9 @@ function rxRender(on) {
     const h = w.spots.length ? "<tr><th>UTC</th><th>Call</th><th>Grid</th><th>Distance</th><th>SNR</th><th>Audio</th><th>Drift</th><th>Power</th><th>Band</th></tr>" + w.spots.map(p => `<tr><td>${esc(p.utc)}</td><td><b>${esc(p.call)}</b></td><td>${esc(p.grid)}</td><td>${p.km != null ? Math.round(p.km * mi) + (mi === 1 ? " km" : " mi") : ""}</td><td>${p.snr} dB</td><td>${Math.round((p.mhz * 1e6 - x.wspr_khz * 1e3))} Hz</td><td>${p.drift}</td><td>${p.dbm} dBm</td><td>${esc(p.band)}</td></tr>`).join("") : '<tr><td class="small">Nothing heard yet: a slot takes two minutes, decoding a few seconds more.</td></tr>';
     if ($("rxpspots").innerHTML !== h) $("rxpspots").innerHTML = h;
   }
-  const so = x.stations.map(s => { const b = propBest(s[0]); return `<option value="${esc(s[0])}">${esc(s[0])}${b ? ` · best ${b[0]} kHz, ${b[1]}%` : ""}</option>`; }).join("");
+  const sop = s => { const b = propBest(s[0]); return `<option value="${esc(s[0])}">${esc(s[0])}${b ? ` · best ${b[0]} kHz, ${b[1]}%` : ""}</option>`; }, us = x.noaa || [];
+  const so = `<optgroup label="United States (NOAA)">${x.stations.filter(s => us.includes(s[0])).map(sop).join("")}</optgroup>` +
+    `<optgroup label="International">${x.stations.filter(s => !us.includes(s[0])).map(sop).join("")}</optgroup>`;
   if (RXV.opts !== so) { RXV.opts = so; $("rxst").innerHTML = so; }
   if (k === "fax") {
     if (document.activeElement !== $("rxst")) $("rxst").value = x.fax_station;
@@ -1340,11 +1510,11 @@ function rxRender(on) {
     if ($("rxprop").innerHTML !== ph) $("rxprop").innerHTML = ph;
     if (document.activeElement !== $("rxppm")) $("rxppm").value = x.fax.ppm;
     const f = x.fax; $("rxfst").innerHTML = (x.sched_now ? "<b>Scheduled chart.</b> " : "") + (f.state === "wait" ? "Waiting for a chart's start tone (or press Start now)." : f.state === "phasing" ? "Start tone heard: lining up on the phasing signal…" : `Receiving: line ${f.lines}.`) + ` Dial ${(x.dial / 1e6).toFixed(4)} MHz, USB.`;
-    if (RXV.st !== x.fax_station) { RXV.st = x.fax_station; $("rxfrot").textContent = rotWords(faxRot(RXV.st)); }
-    if (f.state === "image" && Date.now() - RXV.liveAt > 3000) { RXV.liveAt = Date.now(); RXV.liveSt = x.fax_station; $("rxflive").src = "/wefax/live.png?" + RXV.liveAt; }
-    else if (f.state !== "image" && x.charts[0] && !$("rxflive").src.includes(x.charts[0].name)) { RXV.liveSt = x.charts[0].station; $("rxflive").src = "/wefax/" + x.charts[0].name; }
+    if (RXV.st !== x.fax_station || $("rxfrot").textContent !== rotWords(faxRot(x.fax_station))) { RXV.st = x.fax_station; $("rxfrot").textContent = rotWords(faxRot(RXV.st)); }
+    if (f.state === "image" && Date.now() - RXV.liveAt > 3000) { RXV.liveAt = Date.now(); RXV.live = true; RXV.liveTurn = faxRot(x.fax_station); $("rxflive").src = "/wefax/live.png?" + RXV.liveAt; }
+    else if (f.state !== "image" && x.charts[0] && !$("rxflive").src.includes(x.charts[0].name)) { RXV.live = false; RXV.liveTurn = 0; $("rxflive").src = "/wefax/" + x.charts[0].name; }
     const g = x.charts.slice(0, 24).map(c => c.name).join();
-    if (g !== RXV.gal) { RXV.gal = g; $("rxfgal").innerHTML = x.charts.slice(0, 24).map(c => `<a href="/wefax/${c.name}" target="_blank" data-st="${esc(c.station)}"><img src="/wefax/${c.name}" loading="lazy" alt="" data-st="${esc(c.station)}" onload="faxThumb(this)"><span>${new Date(c.t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })} ${esc(c.station)}${c.chart ? "<br>" + esc(c.chart) : ""}</span></a>`).join("") || '<span class="small">No charts yet.</span>'; }
+    if (g !== RXV.gal) { RXV.gal = g; $("rxfgal").innerHTML = x.charts.slice(0, 24).map(c => `<a href="/wefax/${c.name}" target="_blank" title="Click to see it big and turn it"><img src="/wefax/${c.name}" loading="lazy" alt=""><span>${new Date(c.t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })} ${esc(c.station)}${c.chart ? "<br>" + esc(c.chart) : ""}</span></a>`).join("") || '<span class="small">No charts yet.</span>'; }
   }
   if (k === "navtex" && x.nav) {
     rxFreqOpts($("rxnk"), x.navtex_freqs.map(n => n[1]), x.nav_khz, f => (x.navtex_freqs.find(n => n[1] === f) || [f + " kHz"])[0]);
@@ -1494,7 +1664,7 @@ function render() {
   $("ctl").textContent = S.owner ? (mine ? "You have control" : "Controlled by " + S.owner_name) : a.in_use ? "In use by " + a.in_use : a.need_control ? "Nobody in control" : "Shared";
   $("take").textContent = a.in_use ? "Ask for control" : "Take control"; $("take").disabled = !!(a.req && a.req.mine);
   $("take").style.display = mine ? "none" : ""; $("release").style.display = mine ? "" : "none";
-  document.querySelectorAll(".card button:not([data-tab]):not(#pane-mail *), .card select:not(#pane-mail *), .card input:not(#pname):not(#rq):not(#hidelk):not(#pane-mail *)").forEach(el => el.disabled = !S.allowed);
+  document.querySelectorAll(".card button:not([data-tab]):not(.li):not(#pane-mail *), .card select:not(.li):not(#pane-mail *), .card input:not(#pname):not(#rq):not(#hidelk):not(.li):not(#pane-mail *)").forEach(el => el.disabled = !S.allowed);
   p.disabled = !S.allowed || !!a.tx_why && !pttHeld;
   p.classList.toggle("live", pttHeld);
   p.classList.toggle("other", S.keyed && !S.mine && !pttHeld);
@@ -1821,7 +1991,7 @@ function renderAudio() {
 // presets. Volume, mute, mic gain and drive are levels that belong to your headset and radio: a preset never changes them
 const RXP = {
   // FM filters as in AllStar (usbradio audio filters): 250-3300 Hz is their suggestion, 300-3000 Hz their default
-  "FM: strong repeater": { nr: 0, low: 250, high: 3300, agc: "slow", fmsq: 8 },
+  "FM: strong repeater": { nr: 0, low: 250, high: 3400, agc: "slow", fmsq: 8 },      // (to the top of the link: the CAT ticks are removed now)
   "FM: AllStar standard": { nr: 0, low: 300, high: 3000, fmsq: 8 },
   "FM: noisy signal": { nr: 13, low: 300, high: 2700, agc: "slow", treble: -3, fmsq: 6 },
   "SSB: everyday": { nr: 8, low: 150, high: 2800, agc: "slow" },
@@ -1831,7 +2001,12 @@ const RXP = {
   "AM": { nr: 5, low: 100, high: 3400, agc: "slow", bass: 2 },
   "CW: wide": { nr: 5, low: 450, high: 950 },
   "CW: narrow": { nr: 5, low: 575, high: 825 },
-  "No processing": { nr: 0, low: 50, high: 3400 } };
+  "No processing": { nr: 0, low: 50, high: 3400 },
+  // broadcast radio (Receive > Broadcast), music and talk: the link carries audio up to 3.4 kHz, so full width, no noise
+  // reduction (it smears music), slow AGC to even out stations, bass and a little treble back. AM: the hiss and
+  // splatter above 3 kHz cut, light noise reduction for the static
+  "Broadcast: FM radio": { nr: 0, low: 50, high: 3400, agc: "slow", bass: 6, treble: 3 },
+  "Broadcast: AM radio": { nr: 6, low: 80, high: 3000, agc: "slow", bass: 4 } };
 const RXBASE = { nr: 0, low: 100, high: 2800, shift: 0, anotch: false, notch: false, notch2: false, agc: "off", bass: 0, treble: 0, squelch: false, fmsq: 0 };
 const TXP = {
   "SSB: everyday": { comp: 8, presence: 6, txlow: 300, txhigh: 2800 },
@@ -1840,7 +2015,7 @@ const TXP = {
   "FM: AllStar style": { comp: 2, presence: 0, txlow: 300, txhigh: 3000 },     // clean, flat; 300 Hz keeps voice off the CTCSS tone
   "FM: louder": { comp: 6, presence: 4, txlow: 300, txhigh: 3000 } };
 const TXBASE = { comp: 8, presence: 6, txlow: 300, txhigh: 2800 };
-const MODEPRE = { FM: "FM: strong repeater", WFM: "FM: strong repeater", USB: "SSB: everyday", LSB: "SSB: everyday", PKTUSB: "SSB: everyday", PKTLSB: "SSB: everyday", DLSB: "SSB: everyday", FMN: "FM: strong repeater", AM: "AM", CW: "CW: wide", CWR: "CW: wide", DCW: "CW: wide", DKB: "SSB: everyday", DSV: "SSB: everyday", DRX: "No processing", DFL: "SSB: everyday" };
+const MODEPRE = { FM: "FM: strong repeater", WFM: "Broadcast: FM radio", USB: "SSB: everyday", LSB: "SSB: everyday", PKTUSB: "SSB: everyday", PKTLSB: "SSB: everyday", DLSB: "SSB: everyday", FMN: "FM: strong repeater", AM: "AM", CW: "CW: wide", CWR: "CW: wide", DCW: "CW: wide", DKB: "SSB: everyday", DSV: "SSB: everyday", DRX: "No processing", DFL: "SSB: everyday" };
 const modeTX = m => isFM(m) ? "FM: AllStar style" : ["USB", "LSB", "PKTUSB", "PKTLSB", "DLSB"].includes(m) ? "SSB: everyday" : null;
 const own = k => { try { const o = JSON.parse(store("ft897.pre." + k) || "{}"); return o && typeof o === "object" ? o : {}; } catch (e) { return {}; } };
 const preAll = k => k === "rx" ? { ...RXP, ...own("rx") } : { ...TXP, ...own("tx") };
@@ -1874,7 +2049,7 @@ $("preauto").checked = store("ft897.preauto") === "1"; $("preauto").onchange = (
 let lastMode = null, preHold = 0;
 function preAuto() {                                     // only on a change of mode, so your own adjustments stay
   const m = S && S.rig.mode; if (!m || !S.client || !S.client.set) return;
-  if ($("preauto").checked && Date.now() > preHold && lastMode && m !== lastMode && S.allowed && !S.keyed) { if (MODEPRE[m]) preApply("rx", MODEPRE[m]); if (modeTX(m)) preApply("tx", modeTX(m)); }
+  if ($("preauto").checked && Date.now() > preHold && lastMode && m !== lastMode && S.allowed && !S.keyed) { const pm = m === "DRX" && S.rx && S.rx.kind === "bcast" && S.rx.bc_khz ? (S.rx.bc_band === "FM" ? "Broadcast: FM radio" : "Broadcast: AM radio") : MODEPRE[m]; if (pm) preApply("rx", pm); if (modeTX(m)) preApply("tx", modeTX(m)); }
   if (!S.keyed) lastMode = m;
 }
 // drag the passband edges and the notch in the waterfall; double-click puts the notch there

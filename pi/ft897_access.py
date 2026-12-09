@@ -21,7 +21,8 @@ DEFAULT = {"tx": True, "inside": True, "bands": [{"name": n, "lo": lo, "hi": hi,
            "tx_timeout": 300, "need_control": False, "answer_s": 30, "no_answer": "grant", "owner_timeout": 120,
            "max_drive": -1, "mic": None, "spk": None, "locks": {k: False for k in LOCKS}, "hosts": [],
            "modes": {}, "hide_locked": False,             # modes: mode -> reason, for the modes locked for transmitting
-           "aprs": {"digi": "fillin", "aliases": "", "igate": "off", "server": "noam.aprs2.net"}, "maps_max_mb": 2000}
+           "aprs": {"digi": "fillin", "aliases": "", "igate": "off", "server": "noam.aprs2.net"}, "maps_max_mb": 2000,
+           "onair": True}                                  # onair: the On Air sign service (pi/tools/onair-sign.py) may switch the sign
 
 def num(v, lo, hi, d):
     if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v: return d
@@ -33,7 +34,7 @@ def clean(j, old=None):
     """Valid settings only: anything missing or wrong keeps its old value."""
     c = json.loads(json.dumps(old or DEFAULT))
     if not isinstance(j, dict): return c
-    for k in ("tx", "inside", "need_control", "hide_locked"):
+    for k in ("tx", "inside", "need_control", "hide_locked", "onair"):
         if isinstance(j.get(k), bool): c[k] = j[k]
     c["tx_timeout"] = num(j.get("tx_timeout"), 10, 600, c["tx_timeout"])
     c["answer_s"] = num(j.get("answer_s"), 10, 300, c["answer_s"])

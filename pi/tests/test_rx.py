@@ -27,6 +27,14 @@ t("Receive mode on: weather fax, the dial 1.9 kHz below New Orleans 8503.9",r[0]
 r=req(A,"/api/ptt",{"on":True,"start":True}); time.sleep(.5)
 t("no transmitting in this mode",r[0]!=200 or not st(A)["keyed"],r); req(A,"/api/ptt",{"on":False})
 t("... and nothing keyed",not st(A)["keyed"])
+def cat(ip, c):
+    s=socket.create_connection(("127.0.0.1",14633),3,source_address=(ip,0)); s.sendall(c.encode()+b"\n"); time.sleep(.4); r=s.recv(999).decode(); s.close(); return r.strip()
+r=cat("127.0.0.1","F 8502000"); time.sleep(.5)
+t("a program on the Pi tuning (CAT) leaves receive mode on",R()["on"] and "RPRT 0" in r,(r,R()["on"]))
+r=cat("127.0.0.3","F 7074000"); time.sleep(.5)
+t("a program on another computer tuning (WSJT-X) takes the radio out of receive mode",not R()["on"] and raw("f")=="7074000",(r,R()["on"],raw("f")))
+r=cmd(a="mode",mode="DRX"); time.sleep(.8)
+t("... and receive mode back on: the dial back on New Orleans",R()["on"] and raw("f")=="8502000",(r,raw("f")))
 
 # weather fax: start tone, phasing, a chart, stop tone
 CHW=400; chart=[bytes(255 if (xx//40)%2 else 0 for xx in range(CHW)) if y<20 else bytes(xx*255//CHW for xx in range(CHW)) for y in range(40)]   # (W is the web port)
@@ -40,7 +48,22 @@ import struct as _st
 def pngwh(f): d=open(f,"rb").read(24); return _st.unpack(">II",d[16:24])
 if C:
     n=C[0]["name"]; lw,lh=pngwh("wefax/"+n); ow,oh=pngwh("wefax/original/"+n)
-    t("... kept labelled (a strip on top), and as received in original/",lw==ow==1809 and lh>oh>=20 and req(A,"/wefax/original/"+n)[0]==200,(n,lw,lh,ow,oh))
+    t("... kept turned a quarter left (NOAA sends them sideways) and labelled, and as received in original/",ow==1809 and lw==oh>=20 and lh>1809 and req(A,"/wefax/original/"+n)[0]==200,(n,lw,lh,ow,oh))
+    import zlib as _z
+    def pngrows(f):
+        d=open(f,"rb").read(); w,h=_st.unpack(">II",d[16:24]); i=8; idat=b""
+        while i<len(d):
+            L=_st.unpack(">I",d[i:i+4])[0]; tp=d[i+4:i+8]; idat+=d[i+8:i+8+L] if tp==b"IDAT" else b""; i+=12+L
+        raw=_z.decompress(idat); return [raw[y*(w+1)+1:(y+1)*(w+1)] for y in range(h)]
+    O=pngrows("wefax/original/"+n); T=pngrows("wefax/"+n)
+    t("... the turned chart is the one received, turned left (its last column on top)",T[-1]==bytes(r[0] for r in O) and T[-1809]==bytes(r[1808] for r in O))
+    x=R(); t("the turns are in the state: NOAA stations turned left",x.get("fax_turns",{}).get("Boston NMF")==270 and x["fax_turns"].get("New Orleans NMG")==270,x.get("fax_turns"))
+    r=req(A,"/api/rx",{"op":"fax_turn","station":"New Orleans NMG","deg":0}); nope=req(A,"/api/rx",{"op":"fax_turn","station":"Nowhere","deg":0})[0]
+    t("a station's turn changed from the panel (and a bad one refused)",r[0]==200 and R()["fax_turns"]["New Orleans NMG"]==0 and nope!=200,(r,nope))
+    n0=len(R()["charts"]); play(X.fax_encode(chart)); waitfor(lambda: len(R()["charts"])>n0,90); n2=R()["charts"][0]["name"]
+    t("... the next chart is saved as received (not turned)",n2!=n and pngwh("wefax/"+n2)[0]==1809,(n2,pngwh("wefax/"+n2)))
+    req(A,"/api/rx",{"op":"fax_turn","station":"New Orleans NMG","deg":270})
+    t("... back to the default: nothing kept for it",R()["fax_turns"]["New Orleans NMG"]==270 and "New Orleans NMG" not in R().get("fax_turn",{}),R().get("fax_turn"))
     t("... named by when it started and the station (a start tone: 'tone')",n.startswith(time.strftime("%Y%m%d",time.gmtime())) and "-New-Orleans-NMG" in n and "chart" in C[0],C[0])
 if C:
     L=[json.loads(l) for l in open("fax-log.jsonl")]; e=L[-1] if L else {}
@@ -192,6 +215,10 @@ n=X.refresh(lambda u: TT if "marsh" in u else "not a timetable")
 t("refresh: a good download is used, a bad one keeps the old timetable",n==1 and dict(X.t["Boston NMF"])==D and len(X.t["New Orleans NMG"])>20 and "New Orleans" in X.err,(n,X.err))
 Y=FT.FaxTimes("fax-times-test.json"); t("... and kept for next time",dict(Y.t["Boston NMF"])==D)
 os.remove("fax-times-test.json")
+import ft897_rx as _RX
+q=[bytes([y*10+x for x in range(3)]) for y in range(2)]
+t("fax_turn: a quarter left, right, upside down, and as it is",_RX.fax_turn(q,3,270)==([b"\x02\x0c",b"\x01\x0b",b"\x00\n"],2) and _RX.fax_turn(q,3,90)==([b"\n\x00",b"\x0b\x01",b"\x0c\x02"],2)
+  and _RX.fax_turn(q,3,180)==([b"\x0c\x0b\n",b"\x02\x01\x00"],3) and _RX.fax_turn(q,3,0)==(q,3))
 R2=FL.label([bytes(1809)]*10,["Boston NMF - Surface Analysis","2026-12-02 03:25 UTC"],1809)
 t("label strip: on top, full width, white text on black",len(R2)>10+40 and all(len(r)==1809 for r in R2) and 255 in R2[20] and R2[-1]==bytes(1809),len(R2))
 # a chart whose stop tone was lost runs on in noise: the noise (and the stop tone's black band) cut off the bottom

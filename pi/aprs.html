@@ -36,7 +36,7 @@ a { color: var(--accent); }
 #map { min-height: 300px; background: #1a1f26; }
 #side { display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--edge); background: var(--card); }
 @media (max-width: 860px) { #wrap { grid-template-columns: 1fr; grid-template-rows: 55vh auto; } #side { border-left: 0; border-top: 1px solid var(--edge); } }
-.tabs { display: flex; gap: 4px; padding: 6px 8px 0; border-bottom: 1px solid var(--edge); }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 8px 0; border-bottom: 1px solid var(--edge); }
 .tabs button { border-radius: 6px 6px 0 0; border-bottom: 0; }
 .tabs button.on { background: var(--on); border-color: var(--accent); }
 .pane { display: none; flex: 1; overflow: auto; padding: 8px 10px; min-height: 0; }
@@ -84,6 +84,12 @@ pre.pk .is { color: var(--is); } pre.pk .tx { color: var(--warn); } pre.pk .echo
 body.solo header, body.solo #side, body.solo #msg { display: none; }
 body.solo #solobar { display: flex; }
 body.solo #wrap { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+#p-bln .f input, #p-bln .f select { width: auto; } #p-bln .f { grid-template-columns: 70px 1fr; }
+.brow { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; } .brow input[type=checkbox] { width: auto; }
+.chkl { color: var(--text) !important; } .mono { font-family: ui-monospace, Menlo, Consolas, monospace; }
+.bpre { margin: 8px 0; } .bpre button { padding: 3px 8px; font-size: 12px; margin: 2px 4px 2px 0; }
+.bit { border: 1px solid var(--edge); border-radius: 8px; padding: 6px 8px; margin: 6px 0; } .bit.off { opacity: .6; }
+.bit button { padding: 2px 8px; font-size: 12px; margin: 4px 4px 0 0; }
 </style>
 </head>
 <body>
@@ -99,7 +105,7 @@ body.solo #wrap { grid-template-columns: 1fr; grid-template-rows: 1fr; }
 <div id="wrap">
   <div style="position:relative"><div id="map" style="position:absolute;inset:0"></div><div id="folbar" hidden>Following <b id="folcall"></b> <span class="small" id="foltxt"></span> · <a href="#" id="folstop">stop</a></div><div id="maphint">Click the map where your station is · <a href="#" id="poscancel">cancel</a></div></div>
   <div id="side">
-    <div class="tabs"><button data-t="st" class="on">Stations</button><button data-t="msgs">Messages<span id="ucount" class="ucount" hidden></span></button><button data-t="pk">Packets</button><button data-t="maps">Maps</button><button data-t="set">Settings</button></div>
+    <div class="tabs"><button data-t="st" class="on">Stations</button><button data-t="msgs">Messages<span id="ucount" class="ucount" hidden></span></button><button data-t="bln">Bulletins</button><button data-t="pk">Packets</button><button data-t="maps">Maps</button><button data-t="set">Settings</button></div>
     <div class="pane show" id="p-st">
       <div class="small legend">Outlined in <b style="color:var(--is)">blue</b>: from the internet, not heard on the radio. Click a station to see it on the map.</div>
       <div class="f" style="grid-template-columns:1fr auto"><input id="filter" placeholder="Find a station" autocomplete="off"><button id="clear" title="Empty the station list and packet log (messages stay)">Clear list</button></div>
@@ -110,6 +116,23 @@ body.solo #wrap { grid-template-columns: 1fr; grid-template-rows: 1fr; }
       <div id="thread"></div>
       <div class="compose"><input id="to" style="width:105px;text-transform:uppercase" placeholder="To" autocomplete="off" spellcheck="false"><input id="text" style="flex:1" maxlength="67" placeholder="Message, Enter sends" autocomplete="off"><button id="send">Send</button></div>
       <div class="small" id="bln" style="margin-top:8px"></div>
+    </div>
+    <div class="pane" id="p-bln">
+      <div class="small">Bulletins go to every station and nobody answers them, so they are repeated on a schedule.
+        <b>Bulletin</b>: news, on lines 0-9 · <b>Announcement</b>: a coming event, letters A-Z · <b>Group</b>: for one group (e.g. WX, ARES).</div>
+      <div class="small" id="b-off" style="color:var(--warn);margin-top:4px" hidden>APRS is off: bulletins go out only while it runs (a send missed while it's off is skipped, not sent late).</div>
+      <div class="bpre">Quick start: <button data-pre="b">Bulletin every 10 min for 2 h</button><button data-pre="a">Announcement hourly for 24 h</button><button data-pre="n">Daily net reminder</button></div>
+      <div class="f"><label>Type</label><span class="brow"><select id="b-kind"><option value="b">Bulletin</option><option value="a">Announcement</option><option value="g">Group bulletin</option></select>
+        <span class="small" id="b-linel">line</span><select id="b-line"></select><span class="small" id="b-grpl" hidden>group</span><input id="b-grp" maxlength="5" placeholder="WX" style="width:70px;text-transform:uppercase" autocomplete="off" spellcheck="false" hidden><span class="small">sent to</span> <b id="b-addr" class="mono"></b></span></div>
+      <div class="f"><label>Text</label><span class="brow"><input id="b-text" maxlength="67" style="flex:1" autocomplete="off"><span class="small" id="b-n">0/67</span></span></div>
+      <div class="f"><label>Start</label><span class="brow"><select id="b-when"><option value="now">Now</option><option value="at">At…</option></select><input id="b-start" type="datetime-local" hidden></span></div>
+      <div class="f"><label>Repeat</label><span class="brow"><select id="b-rep"><option value="0">Once</option><option value="1">Every…</option></select>
+        <span id="b-repx" hidden><input id="b-every" type="number" min="5" max="1440" value="10" style="width:70px"> min, for <input id="b-for" type="number" min="0" max="168" step="0.5" value="2" style="width:70px"> hours <span class="small">(0 = until the end time)</span></span></span></div>
+      <div class="f"><label>Daily</label><span class="brow"><label class="chkl"><input id="b-daily" type="checkbox"> repeat this each day at the start time</label></span></div>
+      <div class="f"><label>Until</label><span class="brow"><input id="b-end" type="datetime-local"><span class="small" id="b-endh"></span></span></div>
+      <div class="brow" style="margin:6px 0 10px"><button id="b-save" class="primary">Schedule</button><button id="b-cancel" hidden>Cancel edit</button><span class="small" id="b-sum"></span></div>
+      <div id="b-mine" style="border-top:1px solid var(--edge);padding-top:8px"></div>
+      <div id="b-heard" style="margin-top:12px"></div>
     </div>
     <div class="pane" id="p-pk"><div class="small">Heard on the radio · <span style="color:var(--is)">from the internet</span> · <span style="color:var(--warn)">sent by this station</span> · <span style="color:var(--good)">yours, heard back</span></div><pre class="pk" id="pk"></pre></div>
     <div class="pane" id="p-maps">
@@ -485,6 +508,94 @@ function drawHeader() {
   if (J.missing) msg("Not ready: " + J.missing); else if (J.err) msg(J.err);
   $("ucount").hidden = !J.unread; $("ucount").textContent = J.unread;
 }
+
+// ---------------------------------------------------------------- our bulletins and announcements
+let bEdit = null, bKeep = null;      // bKeep: the start of the bulletin being edited, sent unchanged if its time isn't touched
+const pad = n => String(n).padStart(2, "0");
+const toLocal = t => { const d = new Date(t * 1000); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const fromLocal = v => v ? new Date(v).getTime() / 1000 : 0;
+const when = t => { const d = new Date(t * 1000), same = d.toDateString() === new Date().toDateString();
+  return same ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : d.toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }); };
+function bLines() {
+  const k = $("b-kind").value, cur = $("b-line").value, L = k === "a" ? "ABCDEFGHIJKLMNOPQRSTUVWXYZ" : "0123456789";
+  $("b-line").innerHTML = [...L].map(c => `<option>${c}</option>`).join(""); if (L.includes(cur)) $("b-line").value = cur;
+  $("b-grp").hidden = $("b-grpl").hidden = k !== "g"; $("b-linel").textContent = k === "a" ? "letter" : "line"; bAddr();
+}
+function bAddr() {
+  const k = $("b-kind").value, a = "BLN" + $("b-line").value + (k === "g" ? $("b-grp").value.toUpperCase().replace(/[^A-Z0-9]/g, "") : "");
+  $("b-addr").textContent = a; return a;
+}
+function bForm() {
+  const rep = $("b-rep").value === "1";
+  $("b-repx").hidden = !rep; $("b-start").hidden = $("b-when").value !== "at"; $("b-n").textContent = $("b-text").value.length + "/67";
+  const a = bAddr(), s = [];
+  s.push($("b-when").value === "at" && $("b-start").value ? "from " + when(fromLocal($("b-start").value)) : "starting now");
+  if (rep) s.push(`every ${+$("b-every").value || "?"} min` + (+$("b-for").value ? ` for ${+$("b-for").value} h` : " until the end"));
+  else s.push("once");
+  if ($("b-daily").checked) s.push("every day");
+  if ($("b-end").value) s.push("until " + when(fromLocal($("b-end").value)));
+  const need = $("b-daily").checked || (rep && !+$("b-for").value);
+  $("b-endh").textContent = need ? "needed: when to stop (31 days at most)" : "optional";
+  $("b-sum").textContent = a + ": " + s.join(", ");
+}
+function bSet(o) {        // fill the form
+  if (o.addr) { const a = o.addr.slice(3); $("b-kind").value = /^[A-Z]$/.test(a) ? "a" : a.length > 1 ? "g" : "b"; bLines(); $("b-line").value = a[0]; $("b-grp").value = a.slice(1); }
+  if (o.text != null) $("b-text").value = o.text;
+  if (o.start != null) { $("b-when").value = o.start ? "at" : "now"; if (o.start) $("b-start").value = toLocal(o.start); }
+  bKeep = o.keep || null;
+  if (o.every != null) { $("b-rep").value = o.every ? "1" : "0"; if (o.every) $("b-every").value = o.every; }
+  if (o.for_h != null) $("b-for").value = o.for_h;
+  if (o.daily != null) $("b-daily").checked = o.daily;
+  if (o.end != null) $("b-end").value = o.end ? toLocal(o.end) : "";
+  bAddr(); bForm();
+}
+function bReset() { bEdit = bKeep = null; $("b-save").textContent = "Schedule"; $("b-cancel").hidden = true; }
+$("b-kind").onchange = () => { bLines(); bForm(); };
+for (const id of ["b-line", "b-grp", "b-text", "b-when", "b-start", "b-rep", "b-every", "b-for", "b-daily", "b-end"]) $(id).oninput = $(id).onchange = bForm;
+document.querySelector(".bpre").onclick = e => { const b = e.target.closest("button[data-pre]"); if (!b) return; const now = Date.now() / 1000;
+  if (b.dataset.pre === "b") bSet({ addr: "BLN" + ($("b-kind").value === "b" ? $("b-line").value : "1"), start: 0, every: 10, for_h: 2, daily: false, end: 0 });
+  if (b.dataset.pre === "a") bSet({ addr: "BLN" + ($("b-kind").value === "a" ? $("b-line").value : "A"), start: 0, every: 60, for_h: 24, daily: false, end: 0 });
+  if (b.dataset.pre === "n") { const d = new Date(); d.setHours(17, 0, 0, 0); if (d.getTime() / 1000 < now) d.setDate(d.getDate() + 1);
+    bSet({ addr: "BLN" + ($("b-kind").value === "a" ? $("b-line").value : "N"), start: d.getTime() / 1000, every: 30, for_h: 2, daily: true, end: d.getTime() / 1000 + 7 * 86400 + 7200 });
+    if (!$("b-text").value) $("b-text").placeholder = "e.g. Net tonight 19:00 on <frequency>, all welcome"; }
+  msg("Preset filled in: check the text and times, then press " + $("b-save").textContent);
+};
+$("b-save").onclick = async () => {
+  const k = $("b-kind").value; if (k === "g" && !$("b-grp").value.trim()) return msg("type the group name (up to 5 letters or digits)");
+  if (!$("b-text").value.trim()) return msg("type the text to send");
+  const rep = $("b-rep").value === "1", body = { op: "bln_save", addr: bAddr(), text: $("b-text").value.trim(),
+    start: $("b-when").value !== "at" ? 0 : bKeep && $("b-start").value === toLocal(bKeep) ? bKeep : fromLocal($("b-start").value), every: rep ? +$("b-every").value : 0, for_h: rep ? +$("b-for").value : 0,
+    daily: $("b-daily").checked, end: fromLocal($("b-end").value) };
+  if (bEdit) body.id = bEdit;
+  if (await post(body)) { if (!lastReply.note) msg(bEdit ? "Changed." : "Scheduled."); $("b-text").value = ""; bReset(); bForm(); poll(); }
+};
+$("b-cancel").onclick = () => { bReset(); $("b-text").value = ""; bForm(); };
+function bSched(b) {
+  const s = [b.every ? `every ${b.every} min` + (b.for_h ? ` for ${b.for_h} h` : "") : "once"];
+  if (b.daily) s.push("daily at " + new Date(b.start * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+  else s.push("from " + when(b.start));
+  if (b.end) s.push("until " + when(b.end));
+  return s.join(", ");
+}
+function drawBln() {
+  $("b-off").hidden = J.on;
+  const M = J.my_bulletins || [], st = { on: "scheduled", stopped: "stopped", done: "finished" };
+  $("b-mine").innerHTML = "<b>My bulletins</b>" + (M.length ? M.map(b => `<div class="bit ${b.state === "on" ? "" : "off"}" data-id="${esc(b.id)}">
+    <b class="mono">${esc(b.addr)}</b> <span class="small">${esc(b.kind)} · ${st[b.state] || esc(b.state)}</span><br>${esc(b.text)}
+    <div class="small">${bSched(b)} · sent ${b.sent || 0}×${b.last ? " (last " + when(b.last) + ")" : ""}${b.state === "on" && b.next ? " · next " + when(b.next) + "" : ""}</div>
+    <button data-a="bln_send" ${J.on ? "" : "disabled title='Start APRS first'"}>Send now</button><button data-a="edit">Edit</button>${b.state === "on" ? '<button data-a="bln_stop">Stop</button>' : '<button data-a="bln_resume">Resume</button>'}<button data-a="bln_delete">Delete</button></div>`).join("")
+    : "<p class=small>None yet.</p>");
+  const H = J.bulletins || [];
+  $("b-heard").innerHTML = H.length ? "<b>Heard from others</b><br>" + H.slice(0, 30).map(b => `<span class="small">${when(b.t)}</span> <span class="call ${b.src === "is" ? "is" : ""}">${esc(b.from)}</span> <span class="mono">${esc(b.id)}</span>: ${esc(b.text)}`).join("<br>") : "";
+}
+$("b-mine").onclick = async e => {
+  const btn = e.target.closest("button[data-a]"), it = btn && btn.closest("[data-id]"); if (!it) return;
+  const id = it.dataset.id, b = (J.my_bulletins || []).find(x => x.id === id), a = btn.dataset.a;
+  if (a === "edit") { if (!b) return; bEdit = id; bSet({ ...b, keep: b.start }); $("b-save").textContent = "Save changes"; $("b-cancel").hidden = false; $("p-bln").scrollTop = 0; return; }
+  if (a === "bln_delete" && !confirm(`Delete ${b ? b.addr : "this bulletin"}?`)) return;
+  if (await post({ op: a, id })) { if (a === "bln_send") msg("Sent " + (b ? b.addr : "") + "."); if (a === "bln_delete" && bEdit === id) bReset(); poll(); }
+};
+bLines(); bForm();
 let stAt = 0;
 async function poll() {
   try {
@@ -493,7 +604,7 @@ async function poll() {
       $("rname").textContent = S.radio ? S.radio.name : ""; $("dot").className = "dot " + (S.rig_ok ? "ok" : "stale");
     }
     J = await (await fetch("/api/aprs", { headers: headers(), cache: "no-store" })).json();
-    drawHeader(); drawMap(); drawStations(); drawMsgs(); drawPk(); drawSettings(); drawAdv(); pickBase();
+    drawHeader(); drawMap(); drawStations(); drawMsgs(); drawBln(); drawPk(); drawSettings(); drawAdv(); pickBase();
     if (J.unread && $("p-msgs").classList.contains("show")) post({ op: "read" });
   } catch (e) { $("dot").className = "dot down"; }
 }

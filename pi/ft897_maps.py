@@ -40,7 +40,7 @@ class Store:
     """The downloaded areas in one folder, and the one download that may run at a time."""
     def __init__(self, folder, user_agent, url_override=""):
         self.dir = folder; self.ua = user_agent; self.override = url_override
-        self.l = threading.Lock(); self.job = None; self.cancel = False; self.dbs = {}; self.idx = (0.0, [])
+        self.l = threading.Lock(); self.tl = threading.Lock(); self.job = None; self.cancel = False; self.dbs = {}; self.idx = (0.0, [])
         os.makedirs(folder, exist_ok=True)
 
     # ---- areas
@@ -63,8 +63,9 @@ class Store:
             if self.job and self.job["id"] == aid and self.job["state"] == "running": return "it is downloading: cancel it first"
             p = os.path.join(self.dir, aid + ".mbtiles")
             if not os.path.exists(p): return "no such area"
-            db = self.dbs.pop(aid, None)
-            if db: db.close()
+            with self.tl:
+                db = self.dbs.pop(aid, None)
+                if db: db.close()
             os.remove(p); self.idx = (0.0, [])
         return ""
 
@@ -89,12 +90,13 @@ class Store:
         """A tile from any downloaded area of this source, or None. (MBTiles rows count from the bottom: TMS.)"""
         for a in self.index():
             if a.get("source") != source or not (MIN_Z <= z <= a.get("maxz", 0)): continue
-            db = self.dbs.get(a["id"])
-            if db is None:
-                db = self.dbs[a["id"]] = sqlite3.connect(f"file:{os.path.join(self.dir, a['id'] + '.mbtiles')}?mode=ro", uri=True, check_same_thread=False)
-            try:
-                r = db.execute("SELECT tile_data FROM tiles WHERE zoom_level=? AND tile_column=? AND tile_row=?", (z, x, 2 ** z - 1 - y)).fetchone()
-            except sqlite3.Error: r = None
+            with self.tl:       # one connection per area, shared by the web threads: one query at a time, or a tile asked for
+                try:            # at the same moment can come back with a neighbour's data
+                    db = self.dbs.get(a["id"])
+                    if db is None:
+                        db = self.dbs[a["id"]] = sqlite3.connect(f"file:{os.path.join(self.dir, a['id'] + '.mbtiles')}?mode=ro", uri=True, check_same_thread=False)
+                    r = db.execute("SELECT tile_data FROM tiles WHERE zoom_level=? AND tile_column=? AND tile_row=?", (z, x, 2 ** z - 1 - y)).fetchone()
+                except sqlite3.Error: r = None
             if r: return r[0]
         return None
 

@@ -1055,7 +1055,7 @@ RX_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "receive.json
 FAX_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wefax")
 NAV_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "navtex.json")
 RXDEF = {"kind": "fax", "fax_station": "New Orleans NMG", "fax_khz": 8503.9, "fax_ppm": 0.0, "nav_khz": 518.0, "wwv_khz": 10000.0, "wspr_khz": 14095.6, "keep": 50, "sched": [],
-         "bc_band": "FM", "bc_khz": 0.0, "bc_call": "", "bc_grid": "", "bc_lang": "E", "bc_americas": True}
+         "bc_band": "FM", "bc_khz": 0.0, "bc_call": "", "bc_grid": "", "bc_lang": "E", "bc_americas": True, "fax_turn": {}}
 BC_RANGE = {"FM": (76000, 108000), "AM": (530, 1710), "SW": (2300, 26100)}     # kHz
 WSPR_BANDS = [("160 m", 1836.6), ("80 m", 3568.6), ("60 m", 5287.2), ("40 m", 7038.6), ("30 m", 10138.7), ("20 m", 14095.6), ("17 m", 18104.6),
               ("15 m", 21094.6), ("12 m", 24924.6), ("10 m", 28124.6), ("6 m", 50293.0)]      # dial frequencies (USB); WSPR is 1400-1600 Hz up
@@ -1096,6 +1096,8 @@ def rx_clean(j):
     if isinstance(j.get("bc_americas"), bool): rxset["bc_americas"] = j["bc_americas"]; ch.append("bc_americas")
     st_ = {n: f for n, f in rxm.FAX_STATIONS}
     if j.get("fax_station") in st_: rxset["fax_station"] = j["fax_station"]; ch.append("fax_station")
+    if isinstance(j.get("fax_turn"), dict):             # a station's charts turned (clockwise) other than the default
+        rxset["fax_turn"] = {k: v for k, v in j["fax_turn"].items() if k in st_ and v in (0, 90, 180, 270)}; ch.append("fax_turn")
     if num(j.get("fax_khz")) and 1600 <= j["fax_khz"] <= 30000: rxset["fax_khz"] = float(j["fax_khz"]); ch.append("fax_khz")
     if num(j.get("fax_ppm")) and -2000 <= j["fax_ppm"] <= 2000: rxset["fax_ppm"] = round(float(j["fax_ppm"]), 1); fax_rx.ppm = rxset["fax_ppm"]; ch.append("fax_ppm")
     if num(j.get("nav_khz")) and 100 <= j["nav_khz"] <= 30000: rxset["nav_khz"] = float(j["nav_khz"]); ch.append("nav_khz")
@@ -1140,6 +1142,7 @@ def fax_label(rx, end, n=None):
     tag = fax_slug(station, 30) or "fax"
     name = time.strftime("%Y%m%d-%H%M%S", time.gmtime(t0)) + f"-{tag}" + (f"--{fax_slug(chart.title(), 80)}" if chart else "") + ".png"
     return name, lines
+def fax_turn_of(station): return rxset["fax_turn"].get(station, rxm.FAX_TURN.get(station, 0))
 def fax_list(fresh=False):
     if not fresh and time.time() - fax_gal["at"] < 2: return fax_gal["list"]
     try: L = sorted((n for n in os.listdir(FAX_DIR) if re.fullmatch(FAX_NAME, n)), reverse=True)
@@ -1154,8 +1157,9 @@ def fax_done(rx):
         os.makedirs(FAX_ORIG, exist_ok=True)
         keep = rxm.fax_trim(rx.rows); chart = rx.rows[:keep]        # the noise at the bottom cut off (its stop tone lost)
         name, lines = fax_label(rx, time.time(), keep)
-        for d, rows in ((FAX_ORIG, chart), (FAX_DIR, fxl.label(chart, lines, rxm.FAX_W))):        # as received, then labelled
-            with open(os.path.join(d, name + ".tmp"), "wb") as f: f.write(rxm.png_grey(rows, rxm.FAX_W))
+        body, w = rxm.fax_turn(chart, rxm.FAX_W, fax_turn_of(rxset["fax_station"]))      # turned the right way up (NOAA's come sideways)
+        for d, rows, ww in ((FAX_ORIG, chart, rxm.FAX_W), (FAX_DIR, fxl.label(body, lines, w), w)):   # as received, then turned and labelled
+            with open(os.path.join(d, name + ".tmp"), "wb") as f: f.write(rxm.png_grey(rows, ww))
             os.replace(os.path.join(d, name + ".tmp"), os.path.join(d, name))
         for old in fax_list(True)[rxset["keep"]:]: os.remove(os.path.join(FAX_DIR, old["name"]))
         kept = {x["name"] for x in fax_list(True)}
@@ -1214,6 +1218,9 @@ def rx_set(on, why=""):
     log(f"receive mode ({rxset['kind']}) {'on' if on else 'off'}" + (f" ({why})" if why else ""))
 def rx_on(kind=None, tune=True):
     if not RADIO.caps["lsb"]: return 1, "this radio has no receive-only mode yet"
+    if bc["scanning"]:                                  # a broadcast band scan: stopped first (it would tune on over this)
+        bc["scan_stop"] = True; t0 = time.time()
+        while bc["scanning"] and time.time() - t0 < 5: time.sleep(0.1)
     if a.rate != 48000: return 1, "receiving needs the 48 kHz audio rate"
     if st["keyed"]: return 1, "transmitting"
     why = radio_mode_busy()
@@ -1224,11 +1231,19 @@ def rx_on(kind=None, tune=True):
     if st["cw"]: cw_leave(False, "receive mode chosen")
     if st["kb"]: kb_set(False, "receive mode chosen")
     if st["sv"]: sv_set(False, "receive mode chosen")
+    try: f = int(float(rig.cmd("f")[1].get("Frequency", 0))) / 1000          # the dial now (kHz)
+    except (ValueError, TypeError, AttributeError): f = 0
+    wfm_only = 76000 <= f <= 108000                                   # (the 897 does only WFM there: the dial must move first)
+    if rxset["kind"] == "bcast" and not rxset["bc_khz"]:       # Broadcast, no station picked: the dial's, if it is on a broadcast band
+        b = "FM" if bcm.FM_KHZ[0] <= f <= bcm.FM_KHZ[1] else "AM" if bcm.AM_KHZ[0] <= f <= bcm.AM_KHZ[1] else None
+        if b: rxset["bc_band"], rxset["bc_khz"] = b, float(round(f)); rx_save()
     md = rx_mode(); bcs = rxset["kind"] == "bcast"
     if bcs and not rxset["bc_khz"]: cmds = (f"M {md} 0",)              # (Broadcast, no station picked yet: DIG, the dial as it is)
-    elif bcs: cmds = ((f"F {rx_dial()}",) if tune else ()) + (f"M {md} 0",)       # (the dial first: the 897 takes WFM only on 76-108 MHz)
+    elif bcs: cmds = ((f"F {rx_dial()}",) if tune else ()) + (f"M {md} -1",)      # (the dial first: the 897 takes WFM only on 76-108 MHz;
+                                                                                  #  Hamlib refuses "M WFM 0" on the 897: -1 keeps the filter)
+    elif wfm_only: cmds = (f"F {rx_dial()}", f"M {md} 0")             # (from the FM broadcast band: the dial first, whatever tune says)
     else: cmds = (f"M {md} 0",) + ((f"F {rx_dial()}",) if tune else ())
-    tune = tune and (not bcs or bool(rxset["bc_khz"]))
+    tune = (tune or (wfm_only and not bcs)) and (not bcs or bool(rxset["bc_khz"]))
     for c in cmds:
         r = rig.cmd(c)[0]
         if r != 0: return r, f"the radio refused \"{c}\" (RPRT {r})"
@@ -1324,12 +1339,28 @@ def rx_op(ip, j, admin=False):
         return 0, ""
     if op == "on": return rx_on(j.get("kind") if j.get("kind") in RX_ALL else None)
     if op == "bc_tune":                                 # a broadcast station picked: its band and frequency, and on
+        if bc["scanning"]:                              # (a scan going: stopped first, then the station)
+            bc["scan_stop"] = True; t0 = time.time()
+            while bc["scanning"] and time.time() - t0 < 5: time.sleep(0.1)
         ch = rx_clean({"bc_band": j.get("band"), "bc_khz": j.get("khz")})
         if "bc_khz" not in ch and rxset["bc_khz"] != j.get("khz"): return 1, "that frequency is outside the band"
         rx_save(); return rx_on("bcast")
+    if op == "bc_scan":                                 # the band scan (Broadcast must be on: the radio is ours)
+        b = j.get("band")
+        if b not in bcm.SCAN: return 1, "choose FM or AM"
+        if not st["rx"] or rxset["kind"] != "bcast": return 1, "choose Broadcast first"
+        if bc["scanning"]: return 0, "already scanning"
+        threading.Thread(target=bc_scan_run, args=(b,), daemon=True).start(); return 0, ""
+    if op == "bc_scan_stop": bc["scan_stop"] = True; return 0, ""
     if op == "bc_lookup":
         if bc["busy"]: return 0, "already looking"
         threading.Thread(target=bc_lookup, daemon=True).start(); return 0, ""
+    if op == "fax_turn":                                # how a station's charts are turned: from the next chart on
+        stn, d = j.get("station"), j.get("deg")
+        if stn not in dict(rxm.FAX_STATIONS) or d not in (0, 90, 180, 270): return 1, "a station and 0, 90, 180 or 270"
+        t = dict(rxset["fax_turn"]); t[stn] = d
+        if d == rxm.FAX_TURN.get(stn, 0): del t[stn]
+        rxset["fax_turn"] = t; rx_save(); log(f"weather fax: {stn} charts turned {d} degrees from the next one on"); return 0, ""
     if op == "fax_start":
         if not st["rx"] or rxset["kind"] != "fax": return 1, "choose Weather fax first"
         if fax_rx.state == "wait": log(f"weather fax: started by hand; {fax_rx.tone_words()}")
@@ -1359,13 +1390,14 @@ def rx_op(ip, j, admin=False):
     return 1, "unknown receive command"
 def rx_state():
     k = rxset["kind"]; fs = fax_rx.state
-    out = {**rxset, "on": bool(st["rx"]), "dial": rx_dial(), "stations": rxm.FAX_STATIONS, "navtex_freqs": rxm.NAVTEX_FREQS, "wwv_freqs": rxm.WWV_FREQS,
+    out = {**rxset, "on": bool(st["rx"]), "dial": rx_dial(), "stations": rxm.FAX_STATIONS, "noaa": rxm.NOAA, "fax_turns": {n: fax_turn_of(n) for n, _ in rxm.FAX_STATIONS}, "navtex_freqs": rxm.NAVTEX_FREQS, "wwv_freqs": rxm.WWV_FREQS,
            "sched_now": (sched["run"] or {}).get("id") if (sched["run"] or {}).get("what") in RX_KINDS else None, "prop": prop_state(), "charts": fax_list()[:rxset["keep"]],
            "fax": {"state": fs, "lines": len(fax_rx.rows) if fs == "image" else 0, "ppm": round(fax_rx.ppm, 1)}}
     if k == "navtex" or not st["rx"]:
         with rx_lock: out["nav"] = {"q": nav_rx.quality(), "text": nav_rx.text[-1500:], "msgs": rx_nav["msgs"][:50]}
     if k == "clock": out["clock"] = wwv_rx.state()
     if k == "bcast": out["bc"] = {**{x: bc[x] for x in ("loc", "at", "err", "busy", "season")}, "n": {b: len(bc[b.lower()]) for b in ("FM", "AM", "SW")},
+                                  "scan": {"band": bc["scanning"], "pos": bc["scan_pos"], "of": bc["scan_of"], "at": bc["scan_at"]},
                                   "call": rxset["bc_call"] or my_call()}
     if k == "wspr":
         now = time.time(); nxt = (int(now) // 120 + 1) * 120
@@ -1374,11 +1406,14 @@ def rx_state():
                        "secs": round(len(wspr["rec"]) / rxm.RX_RATE) if wspr["rec"] is not None else 0, "decoding": wspr["busy"], "next": int(nxt - now),
                        "err": wspr["err"], "ready": bool(shutil.which("wsprd")), "me": bool(my_ll())}
     return out
-# ---- broadcast radio: FM / AM stations near you (FCC) and shortwave on the air now (EiBi); see ft897_bcast.py
+# ---- broadcast radio: FM / AM stations near you (Wikidata + Wikipedia), what the radio hears (a band scan), and shortwave on
+# the air now (EiBi); see ft897_bcast.py
 BC_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bcast.json")
-BC_BASE = os.environ.get("FT897_BC_BASE", "")                 # (tests: one local server stands in for all three)
+BC_BASE = os.environ.get("FT897_BC_BASE", "")                 # (tests: one local server stands in for all four)
 BC_KM = {"FM": 100, "AM": 160}
-bc = {"loc": None, "at": 0, "err": "", "busy": False, "season": "", "fm": [], "am": [], "sw": [], "sw_at": 0}
+bc = {"loc": None, "at": 0, "err": "", "busy": False, "season": "", "fm": [], "am": [], "sw": [], "sw_at": 0,
+      "scan": {"FM": {}, "AM": {}}, "scan_at": {"FM": 0, "AM": 0}, "scanning": None, "scan_pos": 0, "scan_of": 0, "scan_stop": False}
+BC_KEEP = ("loc", "at", "season", "fm", "am", "sw", "sw_at", "scan", "scan_at")
 def my_call():
     """The operator's call sign as this Pi knows it: APRS, else Winlink, else the packet terminal."""
     return next((c.split("-")[0] for c in (apset["call"], wlset["call"], pkset["call"]) if c), "")
@@ -1389,12 +1424,13 @@ def bc_get(url):
 def bc_load():
     try:
         with open(BC_FILE) as f: j = json.load(f)
-        for k in ("loc", "at", "season", "fm", "am", "sw", "sw_at"):
+        for k in BC_KEEP:
             if k in j: bc[k] = j[k]
+        bc["scan"] = {b: {int(k): int(v) for k, v in (bc["scan"].get(b) or {}).items()} for b in ("FM", "AM")}
     except (OSError, ValueError, TypeError): pass
 def bc_save():
     try:
-        with open(BC_FILE + ".tmp", "w") as f: json.dump({k: bc[k] for k in ("loc", "at", "season", "fm", "am", "sw", "sw_at")}, f)
+        with open(BC_FILE + ".tmp", "w") as f: json.dump({k: bc[k] for k in BC_KEEP}, f)
         os.replace(BC_FILE + ".tmp", BC_FILE)
     except OSError as e: log(f"bcast.json not saved: {e}")
 def bc_lookup():
@@ -1407,9 +1443,12 @@ def bc_lookup():
             la, lo = bcm.grid_latlon(g); loc = {"lat": la, "lon": lo, "grid": g, "where": "", "from": "grid"}
         else:
             loc = dict(bcm.lookup_call(call, bc_get, BC_BASE or bcm.CALLOOK), **{"from": call})
-        la, lo = round(loc["lat"], 2), round(loc["lon"], 2)          # (about 1 km: all the FCC needs)
-        for b in ("FM", "AM"):
-            bc[b.lower()] = bcm.fcc_parse(bc_get(bcm.fcc_url(b, la, lo, BC_KM[b], BC_BASE or bcm.FCC)).decode("latin-1"), b)
+        la, lo = round(loc["lat"], 2), round(loc["lon"], 2)          # (about 1 km: all Wikidata needs)
+        wd = bcm.wd_parse(json.loads(bc_get(bcm.wd_url(la, lo, max(BC_KM.values()), BC_BASE or bcm.WIKIDATA))))
+        titles = sorted({r["title"] for r in wd.values() if r["title"]}); wp = {}
+        for i in range(0, len(titles), 50):                            # (each station's article: frequency, city, power)
+            wp.update(bcm.wp_parse(json.loads(bc_get(bcm.wp_url(titles[i:i + 50], BC_BASE or bcm.WIKIPEDIA)))))
+        bc["fm"], bc["am"] = bcm.merge(wd, wp, BC_KM["FM"], BC_KM["AM"])
         sea = bcm.season(datetime.datetime.now(datetime.timezone.utc))
         if sea != bc["season"] or time.time() - bc["sw_at"] > 7 * 86400 or not bc["sw"]:
             bc["sw"] = bcm.eibi_parse(bc_get(f"{BC_BASE or bcm.EIBI}/dx/sked-{sea}.csv").decode("latin-1")); bc["season"] = sea; bc["sw_at"] = time.time()
@@ -1419,13 +1458,45 @@ def bc_lookup():
     except ValueError as e: bc["err"] = str(e)
     except OSError as e: bc["err"] = f"the lookup failed: {e}"
     finally: bc["busy"] = False
+def bc_scan_run(band):
+    """The band scan: each channel tuned in turn and the S-meter read; the readings mark the station list (what is heard
+    here), and strong channels not in the list are added. The station picked before is tuned again afterwards."""
+    old = (rxset["bc_band"], rxset["bc_khz"]); steps = bcm.scan_steps(band); lv = {}; md = "WFM" if band == "FM" else "AM"; done = False
+    bc.update(scanning=band, scan_pos=0, scan_of=len(steps), scan_stop=False, scan_why="")
+    log(f"broadcast: scanning the {band} band ({len(steps)} channels)")
+    try:
+        for i, k in enumerate(steps):
+            if not st["rx"] or rxset["kind"] != "bcast" or st["keyed"] or bc["scan_stop"]: break
+            rxset["bc_band"], rxset["bc_khz"] = band, float(k)        # (so the mode check sees the mode it expects)
+            r1 = rig.cmd(f"F {k * 1000}")[0]; r2 = rig.cmd(f"M {md} -1")[0] if i == 0 and r1 == 0 else 0
+            if r1 or r2: bc["scan_why"] = f"the radio refused {'the frequency' if r1 else md} (RPRT {r1 or r2})"; break
+            with lock: st["rig"]["freq"] = k * 1000; st["rig"]["mode"] = md; st["rx_at"] = time.time()
+            time.sleep(0.3 if i else 0.8)
+            c, v = rig.cmd("l RAWSTR")
+            if c == 0:
+                try: lv[k] = int(float(v.get("value", 0)))
+                except ValueError: pass
+            bc["scan_pos"] = i + 1
+        else: done = True
+        if done and lv:
+            bc["scan"][band] = lv; bc["scan_at"][band] = time.time(); bc_save()
+            L = bcm.scan_mark(bc[band.lower()], lv, band)
+            log(f"broadcast: {band} scan done: {sum(1 for r in L if r.get('heard') is not None)} channels above the noise "
+                f"({sum(1 for r in L if r.get('heard') is not None and r['call'])} of them in the station list)")
+        else: log(f"broadcast: {band} scan stopped at channel {bc['scan_pos']} of {len(steps)}" + (f" ({bc['scan_why']})" if bc.get("scan_why") else ""))
+    finally:
+        if old[1]: rxset["bc_band"], rxset["bc_khz"] = old          # the station picked before
+        elif rxset["bc_band"] == band and rxset["bc_khz"]:              # none picked: the strongest channel heard (the radio
+            rxset["bc_khz"] = float(max(lv, key=lv.get)) if lv else rxset["bc_khz"]; rx_save()   # can't go back to DIG at 88 MHz)
+        bc["scanning"] = None
+        if st["rx"] and rxset["kind"] == "bcast" and not st["keyed"]: rx_on("bcast")
 AMERICAS = ("NAm", "Am", "ENA", "WNA", "CNA", "USA", "LAm", "CAm", "Car", "SAm", "NAO", "Cub", "MEX")
 def bc_list(band):
     if band == "SW":
         L = bcm.on_air(bc["sw"], datetime.datetime.now(datetime.timezone.utc), rxset["bc_lang"])
         if rxset["bc_americas"]: L = [r for r in L if any(r["target"].startswith(a) or r["target"] == a for a in AMERICAS)]
         return L
-    return bc[band.lower()]
+    return bcm.scan_mark(bc[band.lower()], bc["scan"].get(band) or {}, band)
 def fax_live_png():
     with fax_rx.l:
         if fax_rx.state != "image" or not fax_rx.rows: return None
@@ -2076,6 +2147,8 @@ def cat_client(c, addr):
                 if st["kb"] and tok0(text) in ("M", "\\set_mode"): kb_set(False, f"{name} sets the mode")
                 if st["sv"] and tok0(text) in ("M", "\\set_mode"): sv_set(False, f"{name} sets the mode")
                 if st["rx"] and tok0(text) in ("M", "\\set_mode"): rx_set(False, f"{name} sets the mode")
+                elif st["rx"] and ip != "127.0.0.1" and tok0(text) in ("F", "\\set_freq"):      # a program on another computer (WSJT-X)
+                    rx_set(False, f"{name} tunes the radio")    # has taken over: in receive the mode reads DIG already, so it never sets one
                 if st["fl"] and ip != "127.0.0.1" and tok0(text) in ("M", "\\set_mode"): fl_set(False, f"{name} sets the mode")          # an app such as WSJT-X has taken over
                 if v is True and not (st["keyed"] and st["keyed_by"] == name):
                     why = f"already keyed by {st['keyed_by']}" if st["keyed"] else tx_block()
@@ -3648,6 +3721,7 @@ def wl_op(ip, j):
 APRS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aprs.json")
 APRS_MSGS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aprs-messages.json")
 APRS_STNS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aprs-stations.json")   # stations heard on the radio, kept across restarts
+APRS_BLN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aprs-bulletins.json")    # our own bulletins/announcements and their schedules
 KEEP_H = (0, 1, 3, 6, 12, 24, 72, 168, 720)       # forget stations not heard for this many hours (0 = never)
 APRS_RUN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aprs-run") if a.dummy else os.path.expanduser("~/.local/state/ft897-aprs")
 TOCALL = "APZYNR"                                  # experimental software id: yaesu-netradio
@@ -3655,7 +3729,7 @@ APDEF = {"call": "", "sym": "/-", "comment": "yaesu-netradio", "beacon": 30, "la
          "path": "WIDE1-1,WIDE2-1", "mode": "FM", "show_is": True, "is_km": 100, "keep_h": 24, "drive": -12}
 apset = dict(APDEF)
 ap = {"procs": {}, "by": None, "since": 0.0, "log": collections.deque(maxlen=80), "err": "", "stopping": False, "fd": None, "pty": None,
-      "net": None, "net_at": 0.0, "stations": {}, "pk": collections.deque(maxlen=300), "msgs": [], "seq": 1, "bln": {}, "is_on": False, "unread": 0,
+      "net": None, "net_at": 0.0, "stations": {}, "pk": collections.deque(maxlen=300), "msgs": [], "seq": 1, "bln": {}, "mybln": [], "bln_tx": 0.0, "is_on": False, "unread": 0,
       "echo": None, "dirty": False}                 # echo: our own packet heard back: {"t", "via", "src"}; dirty: stations to save
 def ap_echo(p, src):
     """Our own packet came back: repeated by a digipeater (rf), or gated to APRS-IS (is). Proof it got out; not a station."""
@@ -3729,6 +3803,10 @@ def ap_load():
     try:
         with open(APRS_MSGS) as f: j = json.load(f)
         ap["msgs"] = [m for m in j.get("msgs", []) if isinstance(m, dict)][-500:]; ap["seq"] = int(j.get("seq", 1))
+    except (OSError, ValueError, TypeError): pass
+    try:
+        with open(APRS_BLN) as f: j = json.load(f)
+        ap["mybln"] = [b for b in j.get("items", []) if isinstance(b, dict) and aprs.bulletin_kind(b.get("addr")) and b.get("id")][:BLN_MAX]
     except (OSError, ValueError, TypeError): pass
     try:
         with open(APRS_STNS) as f: j = json.load(f)
@@ -3876,7 +3954,7 @@ def ap_kiss_loop():
             for f in rd.feed(data):
                 p = aprs.ax25_decode(f)
                 if p: ap_handle(p, "rf")
-        if time.time() - last > 1: last = time.time(); ap_retry()
+        if time.time() - last > 1: last = time.time(); ap_retry(); ap_bln_tick()
 RETRY = (30, 60, 120, 240)                         # seconds before each resend of an unacknowledged message
 def ap_retry():
     now = time.time(); changed = False
@@ -3886,6 +3964,71 @@ def ap_retry():
         if m["tries"] > len(RETRY): m["state"] = "failed"; changed = True; continue
         if not ap_send(aprs.message_info(m["to"], m["text"], m["msgno"]), "message"): m["tries"] += 1; m["at"] = now; changed = True
     if changed: ap_save_msgs()
+BLN_MAX, BLN_GAP = 40, 20                          # bulletins kept; seconds between two of ours on the air
+BLN_LATE = 120                                     # a send missed by more than this (APRS was off) is skipped, not sent late
+def ap_save_bln():
+    try:
+        with ap_lock: j = {"items": [dict(b) for b in ap["mybln"]]}
+        with open(APRS_BLN + ".tmp", "w") as f: json.dump(j, f)
+        os.replace(APRS_BLN + ".tmp", APRS_BLN)
+    except OSError as e: log(f"aprs-bulletins.json not saved: {e}")
+def bln_due(b, now):
+    """When this bulletin goes out next (None = its schedule is over). Sends missed while APRS was off are skipped."""
+    after = max(b["last"] if b.get("last") else float(b["start"]) - 1, now - BLN_LATE)
+    return aprs.bulletin_next(b, after)
+def ap_bln_tick():
+    """Sends at most one of our bulletins per call, when due, and never two within BLN_GAP seconds."""
+    now = time.time(); changed = False
+    with ap_lock:
+        items = [b for b in ap["mybln"] if b.get("state") == "on"]
+    for b in items:
+        due = bln_due(b, now)
+        if due is None: b["state"] = "done"; changed = True; continue
+        if due > now or now - ap["bln_tx"] < BLN_GAP: continue
+        e = ap_send(aprs.bulletin_info(b["addr"], b["text"]), "bulletin")
+        if e: break
+        b["sent"] = int(b.get("sent") or 0) + 1; b["last"] = now; ap["bln_tx"] = now; changed = True
+        log(f"APRS: sent {b['addr']} ({b['sent']}): {b['text']}")
+        if bln_due(b, now) is None: b["state"] = "done"
+        break
+    if changed: ap_save_bln()
+def bln_clean(j, old=None):
+    """A bulletin from the panel -> (item, error)."""
+    addr = str(j.get("addr") or "").strip().upper(); text = re.sub(r"[|~{\r\n]", " ", str(j.get("text") or "")).strip()
+    if not aprs.bulletin_kind(addr): return None, "pick a bulletin line (BLN0-9), an announcement letter (BLNA-Z) or a group (e.g. BLN1WX)"
+    if not text: return None, "nothing to send"
+    if len(text) > 67: return None, "67 characters at most"
+    try:
+        start = float(j.get("start") or 0) or time.time(); every = int(j.get("every") or 0); for_h = float(j.get("for_h") or 0)
+        end = float(j.get("end") or 0); daily = j.get("daily") is True
+    except (TypeError, ValueError): return None, "check the schedule"
+    now = time.time()
+    same = bool(old) and start == float(old.get("start") or 0)                   # an edit that keeps its start time
+    if same: pass
+    elif start < now - 60 and daily:                         # daily: keep its clock time; move to the first day whose run isn't over
+        lt = time.localtime(start); d = 0
+        while start + max(for_h * 3600, 60) < now and d < 400:
+            d += 1; start = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday + d, lt.tm_hour, lt.tm_min, lt.tm_sec, 0, 0, -1))
+    elif start < now - 60: start = now                     # "now" or a time already past: start right away
+    if every and not aprs.BLN_EVERY_MIN <= every <= aprs.BLN_EVERY_MAX: return None, f"repeat every {aprs.BLN_EVERY_MIN} to {aprs.BLN_EVERY_MAX} minutes"
+    if not 0 <= for_h <= 168: return None, "repeat for at most 7 days"
+    if daily and not (for_h or not every): return None, "daily: say for how many hours each day it repeats"
+    if daily and for_h > 24: return None, "daily: at most 24 hours a day"
+    if (daily or (every and not for_h)) and not end: return None, "say until when"
+    if end and end < start: return None, "the end is before the start"
+    if end and end > now + 31 * 86400: return None, "schedules can run up to 31 days"
+    b = dict(old or {}); b.update(addr=addr, text=text, start=start, every=every, for_h=for_h, daily=daily, end=end, state="on")
+    if not old: b.update(id=os.urandom(4).hex(), made=now, sent=0, last=0.0)
+    if old and any(old.get(k) != b[k] for k in ("start", "every", "for_h", "daily", "end")): b["last"] = 0.0     # new schedule: count from its start
+    if aprs.bulletin_next(b, max(start - 1, now - BLN_LATE)) is None: return None, "that schedule never sends: check the times"
+    return b, ""
+def bln_view(now):
+    out = []
+    with ap_lock: items = [dict(b) for b in ap["mybln"]]
+    for b in items:
+        b["kind"] = aprs.bulletin_kind(b["addr"]); b["next"] = bln_due(b, now) if b.get("state") == "on" else None
+        out.append(b)
+    return out
 def ap_net_check():
     try: socket.create_connection(("rotate.aprs2.net", 14580), timeout=4).close(); ok = True
     except OSError: ok = False
@@ -4026,9 +4169,10 @@ def ap_full():
             x["rf"] = s["rf_last"] > 0                # heard on the radio (kept until "Forget stations" drops it), not only seen on the internet
             if me[0] is not None and "lat" in s: x["km"], x["brg"] = aprs.dist_bearing(me[0], me[1], s["lat"], s["lon"])
             S.append(x)
-        j = {"settings": dict(apset), "stations": S, "packets": list(ap["pk"])[-150:], "msgs": ap["msgs"][-300:], "bulletins": sorted(ap["bln"].values(), key=lambda b: -b["t"])[:50],
+        j = {"settings": dict(apset), "stations": S, "packets": list(ap["pk"])[-150:], "msgs": ap["msgs"][-300:], "bulletins": sorted(ap["bln"].values(), key=lambda b: -b["t"])[:50], "bln_limits": {"every_min": aprs.BLN_EVERY_MIN, "every_max": aprs.BLN_EVERY_MAX, "gap_s": BLN_GAP},
              "log": list(ap["log"])[-15:], "digi": cfg["aprs"]["digi"], "igate": cfg["aprs"]["igate"], "now": now,
              "echo": dict(ap["echo"], age=int(now - ap["echo"]["t"])) if ap["echo"] else None}
+    j["my_bulletins"] = bln_view(now)
     j.update(ap_summary()); return j
 def ap_op(ip, j):
     op = j.get("op")
@@ -4060,7 +4204,38 @@ def ap_op(ip, j):
     if op == "clear":                              # the station list and packet log (messages stay)
         with ap_lock: ap["stations"].clear(); ap["pk"].clear(); ap["bln"].clear(); ap["dirty"] = True
         ap_save_stns(); return 0, ""
+    if op == "bln_save":                           # add or change one of our bulletins / announcements (sent while APRS runs)
+        with ap_lock: old = next((b for b in ap["mybln"] if b["id"] == j.get("id")), None) if j.get("id") else None
+        if j.get("id") and not old: return 1, "that bulletin is gone"
+        with ap_lock: n = len([b for b in ap["mybln"] if b.get("state") == "on"])
+        if not old and n >= 20: return 1, "20 bulletins are scheduled already: stop some first"
+        b, e = bln_clean(j, old)
+        if e: return 1, e
+        b["by"] = label_of(ip)
+        with ap_lock:
+            if old: ap["mybln"][ap["mybln"].index(old)] = b
+            else: ap["mybln"].insert(0, b); del ap["mybln"][BLN_MAX:]
+        ap_save_bln(); log(f"APRS: {b['addr']} {'changed' if old else 'scheduled'} by {b['by']}")
+        return 0, "" if ap_running() else "saved: it goes out once APRS is running"
+    if op in ("bln_stop", "bln_resume", "bln_delete"):
+        with ap_lock:
+            b = next((b for b in ap["mybln"] if b["id"] == j.get("id")), None)
+            if not b: return 1, "that bulletin is gone"
+            if op == "bln_delete": ap["mybln"].remove(b)
+            elif op == "bln_stop": b["state"] = "stopped"
+            else: b["state"] = "on" if bln_due(b, time.time()) is not None else "done"
+        ap_save_bln()
+        return (1, "its schedule is over: change the times to send it again") if b["state"] == "done" else (0, "")
+    if op == "send" and aprs.bulletin_kind(str(j.get("to") or "").strip()):
+        return 1, f"{str(j['to']).strip().upper()} is a bulletin address: use the Bulletins tab (bulletins have no message number and nobody acknowledges them)"
     if not ap_running(): return 1, "start APRS first"
+    if op == "bln_send":                           # once, now (extra to the schedule)
+        with ap_lock: b = next((b for b in ap["mybln"] if b["id"] == j.get("id")), None)
+        if not b: return 1, "that bulletin is gone"
+        e = ap_send(aprs.bulletin_info(b["addr"], b["text"]), "bulletin")
+        if e: return 1, e
+        with ap_lock: b["sent"] = int(b.get("sent") or 0) + 1; ap["bln_tx"] = time.time()
+        ap_save_bln(); return 0, ""
     if op == "beacon":
         if apset["lat"] is None: return 1, "set your position first"
         e = ap_send(aprs.position_info(apset["lat"], apset["lon"], apset["sym"][0], apset["sym"][1], apset["comment"]), "position")
@@ -4699,7 +4874,8 @@ class Web(BaseHTTPRequestHandler):
             r = acc.role(self.token(), ip_of(self.client_address))
             j = {"role": r, "admin_set": acc.has("admin"), "oper_set": acc.has("oper"), "radio": {"key": RADIO.key, "name": RADIO.name, "max": RADIO.max_hz, "modes": MODES, "labels": acc.MODE_NAME}}
             if r == "admin":
-                with acc.lock: j.update(cfg=json.loads(json.dumps(cfg)), trips=dict(acc.trips), problem=acc.problem, version=VERSION, aprs_pass_set=bool(acc.aprs_pass()))
+                with acc.lock: j.update(cfg=json.loads(json.dumps(cfg)), trips=dict(acc.trips), problem=acc.problem, version=VERSION, aprs_pass_set=bool(acc.aprs_pass()),
+                                  onair_installed=os.path.exists(os.path.expanduser("~/.config/onair-sign.json")))
                 with lock: j["rig"] = dict(st["rig"])
             return self.reply(200, j)
         if self.path.split("?")[0] == "/aprs":
@@ -4834,7 +5010,7 @@ class Web(BaseHTTPRequestHandler):
                 if self.path == "/api/ptt" and not j.get("on"): return self.reply(200, {"ok": True})
                 return self.reply(403, {"error": why_not()})
             if self.path in ("/api/ptt", "/api/aprs", "/api/winlink", "/api/rx", "/api/sstv", "/api/kb", "/api/cw", "/api/fl", "/api/packet") \
-                    and not (self.path == "/api/rx" and j.get("op") in ("fax_start", "fax_delete")):    # (starting a chart by hand helps a scheduled run)
+                    and not (self.path == "/api/rx" and j.get("op") in ("fax_start", "fax_delete", "fax_turn")):    # (starting a chart by hand helps a scheduled run)
                 st["user_at"] = time.time()                  # someone is using the radio: the scheduler steps back
             if self.path == "/api/ptt":
                 c, err = web_ptt(ip, j.get("on") is True, j.get("start") is True)

@@ -10,10 +10,16 @@ import datetime, json, os, re, shutil, subprocess
 # transmitter sites (approximate) of the NOAA / US Coast Guard radiofax stations
 FAX_SITES = {"Boston NMF": (42.08, -70.71), "New Orleans NMG": (29.88, -89.95), "Point Reyes NMC": (37.92, -122.73),
              "Kodiak NOJ": (57.78, -152.54), "Honolulu KVM70": (21.43, -158.15)}
-FAX_KW = 4.0                 # every station's listed power
+FAX_SITES.update({                                   # the international stations (approximate)
+    "Northwood GYA": (51.63, -0.42), "Hamburg DDK": (53.67, 9.80), "Tokyo JMH": (35.75, 139.50),
+    "Valparaiso CBV": (-33.03, -71.64), "Punta Arenas CBM": (-53.16, -70.91), "Seoul HLL2": (37.45, 126.80),
+    "Charleville VMC": (-26.33, 146.26), "Wiluna VMW": (-26.59, 120.23)})
+FAX_KW = 4.0                 # the NOAA stations' listed power
+FAX_POWER = {"Northwood GYA": 10.0, "Hamburg DDK": 10.0, "Tokyo JMH": 5.0, "Valparaiso CBV": 1.0,
+             "Punta Arenas CBM": 1.0, "Seoul HLL2": 3.0, "Charleville VMC": 1.0, "Wiluna VMW": 1.0}
 REQ_SNR = 50.0               # dB in 1 Hz: a fax chart is readable at roughly 15 dB in 3 kHz
 
-def deck(tx, rx, year, month, ssn, mhz, label=("TX", "RX")):
+def deck(tx, rx, year, month, ssn, mhz, label=("TX", "RX"), kw=FAX_KW):
     """The VOACAP input for one circuit, every hour (method 30), up to 11 frequencies in MHz."""
     f = list(mhz)[:11] + [0.0] * (11 - len(mhz[:11]))
     circ = "CIRCUIT   " + f"{abs(tx[0]):5.2f}{'N' if tx[0] >= 0 else 'S'}{abs(tx[1]):9.2f}{'E' if tx[1] >= 0 else 'W'}" \
@@ -28,7 +34,7 @@ def deck(tx, rx, year, month, ssn, mhz, label=("TX", "RX")):
         circ,
         f"SYSTEM       1. 145. 3.00  90. {REQ_SNR:4.1f} 3.00 0.10",
         "FPROB      1.00 1.00 1.00 0.00",
-        f"ANTENNA       1    1    2   30     0.000[{'default/isotrope':<21}]  0.0{FAX_KW:10.4f}",
+        f"ANTENNA       1    1    2   30     0.000[{'default/isotrope':<21}]  0.0{kw:10.4f}",
         f"ANTENNA       2    2    2   30     0.000[{'default/swwhip.voa':<21}]  0.0    0.0000",
         "FREQUENCY " + "".join(f"{x:5.2f}" for x in f),
         "METHOD       30    0", "EXECUTE", "QUIT", ""])
@@ -64,9 +70,9 @@ class Prop:
         self.run_dir = run_dir; self.itshfbc = itshfbc; self.exe = exe; self.tab = {}; self.key = None; self.err = ""; self.ssn = None
     def voacapl(self): return self.exe or shutil.which("voacapl") or ("/usr/local/bin/voacapl" if os.path.exists("/usr/local/bin/voacapl") else None)
     def ready(self): return bool(self.voacapl()) and os.path.isdir(os.path.join(self.itshfbc, "coeffs"))
-    def run(self, tx, rx, now, ssn, khz, label=("TX", "RX")):
+    def run(self, tx, rx, now, ssn, khz, label=("TX", "RX"), kw=FAX_KW):
         os.makedirs(self.run_dir, exist_ok=True)
-        with open(os.path.join(self.run_dir, "in.dat"), "w") as f: f.write(deck(tx, rx, now.year, now.month, ssn, [k / 1000 for k in khz], label))
+        with open(os.path.join(self.run_dir, "in.dat"), "w") as f: f.write(deck(tx, rx, now.year, now.month, ssn, [k / 1000 for k in khz], label, kw))
         p = subprocess.run([self.voacapl(), "-s", f"--run-dir={self.run_dir}", self.itshfbc, "in.dat", "out.out"], cwd=self.run_dir,
                            capture_output=True, timeout=60)
         with open(os.path.join(self.run_dir, "out.out"), errors="replace") as f: return parse(f.read(), len(khz))
@@ -76,7 +82,7 @@ class Prop:
         if key == self.key and self.tab: return False
         tab = {}
         for name, khz in stations:
-            if name in FAX_SITES: tab[name] = {"khz": list(khz), "h": self.run(FAX_SITES[name], rx, now, ssn, list(khz), (name, "here"))}
+            if name in FAX_SITES: tab[name] = {"khz": list(khz), "h": self.run(FAX_SITES[name], rx, now, ssn, list(khz), (name, "here"), FAX_POWER.get(name, FAX_KW))}
         self.tab = tab; self.key = key; self.ssn = ssn; return True
     def at(self, name, hour):
         """{kHz: (rel 0..1, snr dB)} for a station at an hour UTC, or {}."""

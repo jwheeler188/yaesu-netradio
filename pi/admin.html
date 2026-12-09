@@ -107,6 +107,11 @@ form.pw label { display: grid; grid-template-columns: 210px 1fr; gap: 8px; align
       <span><input id="aprspass" type="password" inputmode="numeric" autocomplete="off" maxlength="6" style="width:110px"> <label style="font-size:13px"><input type="checkbox" id="aprsclr"> remove it</label></span></div>
   </div>
 
+  <div class="card" id="onaircard" hidden><h2>On Air sign</h2><p class="help">The On Air sign service on this Pi lights a sign when the radio transmits and turns it off after
+    30 minutes without transmitting (pi/tools/onair-sign.py).</p>
+    <div class="f"><span>Switch the sign<small>Off = the service sends no commands to the sign: it stays as it is, and you switch it yourself. Takes effect within a few seconds.</small></span><input type="checkbox" data-k="onair"></div>
+  </div>
+
   <div class="card"><h2>Passwords</h2><p class="help">The operator password is asked for when someone takes control. Without one, anyone on the network can. Changing a password signs everyone out.</p>
     <form class="pw" id="foper"><label><b id="operh"></b></label><label>New operator password <input type="password" id="o1" autocomplete="new-password"></label><label>Again <input type="password" id="o2" autocomplete="new-password"></label><label>Your administrator password <input type="password" id="oc" autocomplete="current-password" required></label><div class="row"><button class="primary">Set operator password</button><button type="button" id="odel">Remove it</button></div></form><div class="msg" id="moper"></div>
     <form class="pw" id="fadm" style="margin-top:14px"><label><b>Administrator</b></label><label>New administrator password <input type="password" id="a1" autocomplete="new-password" minlength="8" required></label><label>Again <input type="password" id="a2" autocomplete="new-password" required></label><label>Current one <input type="password" id="ac" autocomplete="current-password" required></label><button>Change</button></form><div class="msg" id="madm"></div>
@@ -143,6 +148,7 @@ function paint() {
   $("modes").innerHTML = ms.map(m => { const on = !(m in C.modes); return `<tr class="${on ? "" : "off"}" data-m="${esc(m)}"><td><b>${esc(ML[m] || m)}</b></td><td><label><input type="checkbox" data-b="tx" ${on ? "checked" : ""} aria-label="Transmit in ${esc(ML[m] || m)}"><span>${on ? "Allowed" : "Locked"}</span></label></td>` +
     `<td class="note"><input data-b="note" maxlength="80" value="${on ? "" : esc(C.modes[m])}" ${on ? "disabled" : ""} aria-label="${esc(ML[m] || m)} reason"></td></tr>`; }).join("");
   $("blocks").innerHTML = C.blocks.map((b, i) => `<tr data-i="${i}"><td><input class="mhz" data-b="lo" value="${b.lo ? mhz(b.lo) : ""}" inputmode="decimal" aria-label="from"></td><td><input class="mhz" data-b="hi" value="${b.hi ? mhz(b.hi) : ""}" inputmode="decimal" aria-label="to"></td><td class="note"><input data-b="note" maxlength="80" value="${esc(b.note)}" aria-label="reason"></td><td><button data-del="${i}">Remove</button></td></tr>`).join("") || `<tr><td colspan="4" style="color:var(--dim)">None</td></tr>`;
+  $("onaircard").hidden = !D.onair_installed;
   $("prob").hidden = !D.problem; $("prob").textContent = D.problem ? D.problem + ". Transmitting is off until you check this page and save it." : "";
   const t = Object.entries(D.trips || {}); $("trips").hidden = !t.length;
   $("trips").innerHTML = t.map(([b, x]) => `<div class="row" style="margin:0"><span><b>High SWR on ${esc(b)}</b>: ${esc(x.why)} at ${mhz(x.hz)} MHz, ${new Date(x.at * 1000).toLocaleString()}</span><span class="spacer"></span><button data-swr="${esc(b)}">Reset</button></div>`).join("");

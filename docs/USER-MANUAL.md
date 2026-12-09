@@ -130,6 +130,8 @@ The radio and Digirig stay at home, plugged into a Raspberry Pi. From any comput
   **Data/Pkt**. Audio: Mac **BlackHole 2ch** in and out; Windows Input **CABLE Output**, Output **CABLE Input**.
 - VARA (via xara or similar): `--ptt rigctld:<Pi address>:4533`. Pat: rig address `<Pi address>:4533`.
 - Only one audio client runs at a time: the data client (WSJT-X) or the voice client.
+- If the panel is in **Receive** (weather fax, NAVTEX, clock, WSPR, broadcast), the first time WSJT-X or another program on
+  another computer tunes the radio it takes it out of Receive, so its PTT works. (Programs on the Pi itself don't.)
 
 ### 3.6 Winlink on the Pi (optional)
 
@@ -154,6 +156,26 @@ licence, included in `third_party/xara`), ardopcf (the ARDOP modem, MIT licence,
 
 See [5.14](#514-winlink-email) for using it. The loopback sound card it adds is also what the fldigi mode
 ([5.18](#518-fldigi-olivia-contestia-mt63-mfsk-thor-feld-hell)) uses.
+
+### 3.7 "On Air" sign (optional)
+
+`pi/tools/onair-sign.py` switches an On Air sign (any lamp on a smart plug you can switch with a command) on as soon as
+the radio transmits, and off again after 30 minutes without transmitting. It reads the bridge's log, so it works for
+every way of transmitting (panel, WSJT-X, VARA, voice client, CW, schedule) and changes nothing in the bridge.
+
+- It turns the sign off only if it turned it on: a sign you switch on yourself stays on.
+- **Settings → On Air sign → Switch the sign** (administrator page; the card appears only when the service is set up)
+  turns its commands off and on. Off, it sends nothing at all and forgets that it lit the sign, so turning it back on
+  never switches off a sign you have been controlling; the next transmit lights it again.
+- APRS beacons and digipeating are transmits too, so while APRS runs the sign usually stays lit.
+- A failed command is retried every 30 s, and the 30-minute timer carries on after a restart.
+- Settings go in `~/.config/onair-sign.json`: `{"on": [...], "off": [...], "idle": 1800}`, where `on` and `off` are
+  the commands as argument lists (for example `ssh` to the box that controls the plug) and `idle` is in seconds.
+- Run it as a service with `pi/tools/onair-sign.service` (first change its `User=` and path to your Pi login)
+  (`sudo install -m 644 pi/tools/onair-sign.service /etc/systemd/system/ && sudo systemctl enable --now onair-sign`).
+  `journalctl -u onair-sign` shows each switch. The bridge must run with `-v` (the installer's default).
+- If the commands use ssh, give the Pi its own key and limit it on the other box to just those two commands
+  (`restrict,command="..."` in `authorized_keys`).
 
 ## 4. First-day setup and calibration
 
@@ -405,8 +427,23 @@ a picture from your camera or a file. Modes: **Scottie S1** (most used in the US
 The **Receive** mode button is for signals you only listen to. The radio goes to DIG on the dial each one needs, and the Pi
 decodes them. **Nothing is transmitted in this mode**: PTT and every sending feature are refused until you pick another mode.
 
+**Listen here** (next to the receive tabs) plays the radio in this browser, phone included, with no voice client. It uses
+the audio the Pi already streams for the waterfall, not the voice client's link, so scheduled runs still start while you
+listen (a connected voice client stops them), and nothing can be sent from it. It works without taking control. Next to
+it: the volume (in this browser only) and the quality: **Standard** is 8 kHz with the CAT ticks removed on the Pi;
+**Wide** is the 48 kHz stream, cut at 9 kHz: the FT-897's data jack gives FM broadcast audio up to about 8–10 kHz
+(above that there is only hiss and the edges of the CAT ticks), about three times what Standard or the voice client carry; **Auto** (the default) is Wide for FM
+broadcast and Standard for the rest. The sound is about 0.3 s behind the radio. Listening stops when you leave Receive.
+If it says the browser hasn't allowed sound yet, press Stop listening and then Listen here again.
+
 - **Weather fax:** the NOAA / US Coast Guard HF stations (Boston NMF, New Orleans NMG, Point Reyes NMC, Kodiak NOJ, Honolulu
-  KVM70) with their frequencies; **Tune** sets the dial 1.9 kHz below the assigned frequency, as fax needs. A chart starts by
+  KVM70) and, under **International** in the list, eight more from NOAA's *Worldwide Marine Radiofacsimile Broadcast
+  Schedules* (March 2025): Northwood GYA (UK, 10 kW), Hamburg DDK (Germany, 10 kW), Tokyo JMH (Japan, 5 kW), Seoul HLL2
+  (Korea, 3 kW), Valparaiso CBV and Punta Arenas CBM (Chile, 1 kW), and Charleville VMC and Wiluna VMW (Australia, 1 kW),
+  each with its frequencies (Canada's stations ended in 2019 and New Zealand's in 2023). They are far away and most send
+  with less power, so they depend on the band and the hour: the VOACAP prediction next to each station shows when one is
+  worth a try (Europe in the evening and at night on 4-8 MHz is the best bet from North America). Their charts get no
+  chart names (there are no timetables for them built in); **Tune** sets the dial 1.9 kHz below the assigned frequency, as fax needs. A chart starts by
   itself when its start tone is heard (a tone that fades in and out counts too, if it is strong when it is there), lines up on its phasing signal (that also measures your sound card's clock, the
   **Clock correction**, kept for the next chart), builds on the page line by line and is kept when its stop tone comes
   (`pi/wefax/`, newest 50). **Start now** begins at once if you tune in partway through (no start tone heard; the lines start
@@ -448,9 +485,13 @@ decodes them. **Nothing is transmitted in this mode**: PTT and every sending fea
     it listens to every frequency and stays on the one that is actually coming in.
   - **Clock correction:** each phasing measures the sound card's clock again, but one phasing can move the correction by at
     most 100 ppm, so a phasing spoiled by noise can't make the next charts lean.
-  - **Rotate:** some stations (Boston, for one) send their charts sideways. **Rotate** turns the station's charts a quarter
-    turn to the left on screen each time you press it: the chart coming in, the pictures below it and a picture opened
-    full size. It is remembered for each station on that browser; the saved files in `pi/wefax/` are not changed.
+  - **The right way up:** NOAA sends its charts sideways, so the Pi turns every chart from the five US stations a quarter
+    turn to the left before it saves it; the international stations' charts are kept as received (the copy as received, in `pi/wefax/original/`, isn't turned). **Rotate** changes
+    how the chosen station's charts are turned, a quarter turn left each time you press it: from the next chart on, and the
+    chart coming in now. It is kept on the Pi, so every browser sees the same.
+  - **Looking at a chart:** click a chart below, or the big picture, to see it over the page: **⟲ Left** and **⟳ Right**
+    turn it (that view only; the arrow keys work too), **Full size** shows it pixel for pixel, **Save** downloads it as you
+    see it, and Esc or a click beside it closes it. Ctrl- or Cmd-click opens the file itself in a new tab.
 - **Propagation:** with VOACAP installed (`pi/winlink-install.sh` offers it), the station menu shows each station's best
   frequency for this hour and its predicted reliability (the chance a chart is readable), and the frequency menu shows every
   frequency's %, marking those that are off the air at this hour. Picking a station tunes its best predicted frequency.
@@ -471,13 +512,27 @@ decodes them. **Nothing is transmitted in this mode**: PTT and every sending fea
   and shows UTC, the day of the year and UT1 − UTC, and whether it agrees with the Pi's own clock. It needs about two whole
   minutes of signal; it adds what it hears over several minutes, so a noisy signal still gets there.
 - **Broadcast:** FM and AM broadcast stations near you, and shortwave broadcasters on the air now. Click one to tune it:
-  FM in WFM (88–108 MHz), AM and shortwave in AM; listen with the voice client.
+  FM in WFM (88–108 MHz), AM and shortwave in AM. The same row as the other receive tabs works too: choose the station
+  in the list box and press **Tune**.
+  - **Hearing it:** picking a station plays it in this browser (see **Listen here** below), unless the voice client on
+    this computer is already playing it. With the voice client, its receive audio is set for radio listening when you
+    pick a station: the **Broadcast: FM radio** preset (full width, no noise reduction, slow levelling, bass and a little
+    treble back) or **Broadcast: AM radio** (hiss above 3 kHz cut, light noise reduction). Both are in the Preset list
+    under Audio & filters, and "Change the preset with the radio's mode" picks them too. The voice client's link carries
+    sound up to 3.4 kHz; **Listen here** in Wide gives FM everything the radio's data jack puts out.
   - **Where you are:** from the **call sign** (the APRS, Winlink or packet one this Pi knows, or one typed in): callook.info
     gives its licence's location (US calls). A **grid square** typed in (4 or 6 characters, e.g. FN31pr) is used instead.
     Nothing is looked up until you press **Find stations**: it sends the call sign to callook.info and the position (to
-    about 1 km) to the FCC.
-  - **FM and AM:** licensed US stations from the FCC's own databases, within 100 km (FM) and 160 km (AM), nearest
-    first, with their power (AM: day / night; some AM stations are off the air or very weak at night).
+    about 1 km) to Wikidata.
+  - **FM and AM:** stations within 100 km (FM) and 160 km (AM), nearest first, from Wikidata, with the frequency, city of
+    licence and power (AM: day / night; some AM stations are off the air or very weak at night) from each station's
+    Wikipedia article. It takes 10–20 seconds. Small stations (low-power FM, translators) may be missing, and a distance is
+    sometimes to the city rather than the transmitter. (The FCC's own station queries refuse programs since late 2026.)
+  - **Scan the band:** the radio tunes every FM channel (88.1–107.9 MHz, 200 kHz apart) or AM channel (530–1700 kHz, 10 kHz
+    apart) in turn and reads its S-meter: about 40 seconds. The **Heard** column then shows the S-meter for each listed
+    station you can receive here, and strong channels that aren't in the list are added ("not in the list"), strongest
+    first. The last scan of each band is kept. **Stop scan**, picking a station, or anything else that tunes the radio
+    (a scheduled run) stops it; afterwards the station you had picked is tuned again.
   - **Shortwave:** the EiBi schedule (eibispace.de, updated each season, fetched again at most once a week): what is on
     the air at this minute in the broadcast bands, by language, and by default only what is aimed at the Americas.
     Reception still depends on the band and time of day: in the evening the 31, 41 and 49 m bands (9.4–9.9, 7.2–7.6 and
@@ -608,7 +663,23 @@ APRS has **its own page**, `http://<Pi address>:8080/aprs`: the **APRS** part of
 - **Messages:** one button per station you've exchanged messages with. Messages to you are acknowledged automatically, every time a
   copy arrives, and shown once; yours are sent with a number and repeated after 30, 60, 120 and 240 s until acknowledged:
   "✓ delivered", or "✗ no answer" after 5 tries (about 11 minutes). "✗ refused by their radio" means the other station's radio sent
-  back a reject: usually its message memory is full, or it is set not to accept messages. Bulletins heard show below. The tab shows a red count of unread messages, and the panel's **APRS page** button the same number.
+  back a reject: usually its message memory is full, or it is set not to accept messages. Bulletins heard show below. The To box takes call signs only: a bulletin address (BLN…) is refused there, because a bulletin has no number and nobody acknowledges it. The tab shows a red count of unread messages, and the panel's **APRS page** button the same number.
+- **Bulletins:** send your own bulletins to every station, repeated on a schedule (nobody acknowledges a bulletin, so
+  repeating it is how it gets heard).
+  - **Type:** **Bulletin** (news, lines 0-9, sent to BLN0-BLN9), **Announcement** (a coming event, letters A-Z, BLNA-BLNZ)
+    or **Group** (a line plus a group name of up to 5 letters or digits, e.g. BLN1WX). "sent to" shows the address.
+  - **Text:** up to 67 characters.
+  - **Start:** now, or **At…** a date and time. **Repeat:** once, or **Every…** 5 to 1440 minutes **for** a number of
+    hours (0 = until the end time). **Daily:** the same again each day at the start time. **Until:** when to stop; needed
+    for daily and for repeats with no hours, 31 days ahead at most. The line under **Schedule** reads the schedule back.
+  - **Quick start** fills in common schedules: a bulletin every 10 minutes for 2 hours, an announcement hourly for 24
+    hours, or a daily net reminder (every 30 minutes for 2 hours from 5 pm, for a week). Check the text and times, then
+    press **Schedule**.
+  - **My bulletins** lists each one with its schedule, how many times it has been sent, and the next send. **Send now**
+    sends it once more at once; **Edit** fills the form (leave the start time alone and the schedule carries on; change
+    it and the schedule starts again); **Stop**, **Resume**, **Delete**. Up to 20 can be scheduled at once.
+  - They go out only while APRS is running. A send missed while APRS was off is skipped, not sent late, and two of
+    yours are always at least 20 s apart. **Heard from others** lists bulletins other stations sent.
 - **Packets:** everything heard, with what came from the internet in blue and what this station sent in amber.
 - **Maps, stations on the map:** live filters, kept in your browser, that change only the map: stations **heard on the radio** and
   **from the internet**; the kinds **moving**, **fixed**, **weather**, **digipeaters, iGates** and **objects**; **track lines** for
@@ -783,7 +854,16 @@ sending messages on a packet BBS, or using a node. It needs Dire Wolf and the lo
   client is asked to stop; APRS, Winlink, fldigi and the DIG modes are refused while it runs). **■ Stop** disconnects first.
 - **Connect to** a BBS or node, **via** up to 7 digipeaters or nodes in order. The terminal shows what it sends; type a
   command in the line below and press Enter (for example `L` to list messages, `R 12` to read number 12, `B` to leave).
-  **Disconnect** ends the connection, **Clear** empties the screen. The command line stays locked until you are
+  **Disconnect** ends the connection, **Clear** empties the screen.
+  - **Command buttons** under the terminal hold the usual commands, so you don't need to know them: pick **BBS** or
+    **Node** (it follows the prompt by itself: a node's prompt ends in `}`, a BBS's in `>`). A button without … sends
+    its command at once (`L` new messages, `LM` yours, `LB` bulletins, `RM` read yours, `I` info, `?` help, `B` bye;
+    on a node `N` nodes, `P` ports, `U` users, `BBS` its mailbox). A button with … puts the command in the line for you
+    to finish, for example `R ` then the message number, and press Enter. Hold the pointer on a button for what it does.
+    Most BBSs (BPQ, FBB, JNOS, a TNC's mailbox) know these; `?` lists the ones yours has.
+  - **✉ Write…** (BBS only) sends a message in one go: personal (`SP`, to a call, or `call@BBS`) or a bulletin
+    (`SB`, to ALL), a subject and the text, ended with `/EX`, as you would type them. The BBS answers with the
+    message's number and sends it on when it next forwards. Up to 1000 characters in all. The command line stays locked until you are
   connected (what you type goes to the station you are connected to); its hint says what it is waiting for.
   - **Through a digipeater** each packet goes out twice (you to the digipeater, the digipeater onward) and the answer
     comes back the same way, so everything takes longer. Dire Wolf allows for it: it waits 4 s for an answer, times
@@ -1041,7 +1121,10 @@ nothing is transmitting first: `sudo systemctl restart ft897-netbridge`.
 |---|---|
 | FT-897D CAT, PTT on RTS, meters, FM repeater shift and tone | On air, one radio |
 | Voice on FM (repeaters) and SSB (DIG and LSB voice) | On air; LSB voice confirmed on frequency on several web SDRs |
-| WSJT-X over the network | On air |
+| WSJT-X over the network | On air (FT8 contacts) |
+| Transmit locks (PTT refused on a locked band) | On air with WSJT-X |
+| APRS bulletins (sending) | Software tests; not yet on air |
+| On Air sign | Software tests (`tests/test_onair.py`); waiting for the first real transmit |
 | Tune in voice, scan | On air (a few tests) plus simulation |
 | High-SWR shutdown, dial-turn un-key, split lock, DCS | Simulation only |
 | FT-891 | Simulation only (a pretend radio built from Yaesu's CAT book) |

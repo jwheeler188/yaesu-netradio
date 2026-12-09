@@ -1,17 +1,20 @@
-"""Broadcast radio for the receive mode: FM and AM stations near you (the FCC's public station databases, US only) and the
-shortwave broadcasters on the air now (the EiBi schedule, worldwide, updated each season).
+"""Broadcast radio for the receive mode: FM and AM stations near you (Wikidata, with the frequency, city and power from each
+station's Wikipedia article) and the shortwave broadcasters on the air now (the EiBi schedule, worldwide, updated each season).
+A scan of the band with the radio's own S-meter adds what is actually heard here. (The FCC's own station queries refuse
+programs since late 2026.)
 
 Where "near you" is comes from a grid square typed in, or else from the operator's call sign: callook.info gives the
 licence's latitude and longitude (the FCC's address for it). Nothing is looked up until asked: a lookup sends the call
-sign to callook.info, and the position (rounded to about 1 km) to the FCC.
+sign to callook.info, and the position (rounded to about 1 km) to Wikidata.
 
 get(url) -> bytes is passed in (the bridge's own, or a test's); base URLs can be changed for tests."""
 import datetime, math, re, time
 
 CALLOOK = "https://callook.info"
-FCC = "https://transition.fcc.gov"
+WIKIDATA = "https://query.wikidata.org"
+WIKIPEDIA = "https://en.wikipedia.org"
 EIBI = "http://www.eibispace.de"
-UA = "yaesu-netradio"
+UA = "yaesu-netradio/1.0 (amateur radio receiver panel; https://github.com/jwheeler188/yaesu-netradio)"
 
 # shortwave broadcast bands (kHz): the EiBi list also has utility stations, time signals and the like outside them
 SW_BANDS = [(2300, 2495), (3200, 3400), (3900, 4000), (4750, 5060), (5730, 6295), (7200, 7600), (9250, 9990), (11500, 12160),
@@ -57,43 +60,159 @@ def lookup_call(call, get, base=CALLOOK):
     return {"lat": lat, "lon": lon, "grid": loc.get("gridsquare") or latlon_grid(lat, lon), "where": str(a.get("line2") or "").strip()[:60]}
 
 
-def _dms(v):
-    v = abs(v); d = int(v); m = int((v - d) * 60); s = round(((v - d) * 60 - m) * 60, 1)
-    return d, m, s
+FM_KHZ, AM_KHZ = (87500, 108000), (520, 1710)
+
+def band_of(amount, unit=""):
+    """A frequency as Wikidata or Wikipedia gives it -> ("FM", kHz) or ("AM", kHz), or None (not a broadcast band). The unit
+    is often wrong (AM stations "in MHz"), so the number decides where it is plain: 87.5-108 is FM MHz, 520-1710 AM kHz."""
+    try: v = float(amount)
+    except (TypeError, ValueError): return None
+    u = (unit or "").lower()
+    if 87.5 <= v <= 108: return "FM", round(v * 1000)
+    if 520 <= v <= 1710 and "giga" not in u: return "AM", round(v)
+    if 87500 <= v <= 108000 and "k" in u: return "FM", round(v)
+    if 0.52 <= v <= 1.71 and u.startswith("m"): return "AM", round(v * 1000)
+    return None
 
 
-def fcc_url(kind, lat, lon, km, base=FCC):
-    """The FCC FM or AM Query for licensed stations within km of a point, as pipe-separated text."""
-    (la, lm, ls), (oa, om, os_) = _dms(lat), _dms(lon)
-    where = (f"&dist={int(km)}&dlat2={la}&mlat2={lm}&slat2={ls:g}&NS={'N' if lat >= 0 else 'S'}"
-             f"&dlon2={oa}&mlon2={om}&slon2={os_:g}&EW={'W' if lon < 0 else 'E'}&size=9&list=4")
-    if kind == "FM": return f"{base}/fcc-bin/fmq?freq=0.0&fre2=107.9&serv=FM&status=LIC{where}"
-    return f"{base}/fcc-bin/amq?freq=530&fre2=1700&type=0{where}"
+def wd_url(lat, lon, km, base=WIKIDATA):
+    """A Wikidata query: radio stations within km of a point, with their call sign, frequency, place and English
+    Wikipedia article."""
+    import urllib.parse
+    q = f"""SELECT ?s ?sLabel ?call ?amt ?unit ?dist ?placeLabel ?title WHERE {{
+ SERVICE wikibase:around {{ ?s wdt:P625 ?loc . bd:serviceParam wikibase:center "Point({lon:.2f} {lat:.2f})"^^geo:wktLiteral .
+   bd:serviceParam wikibase:radius "{int(km)}" . bd:serviceParam wikibase:distance ?dist . }}
+ ?s wdt:P31/wdt:P279* wd:Q14350 .
+ OPTIONAL {{ ?s wdt:P2317 ?call }}
+ OPTIONAL {{ ?s p:P2144/psv:P2144 [ wikibase:quantityAmount ?amt ; wikibase:quantityUnit ?unit ] }}
+ OPTIONAL {{ ?s wdt:P131 ?place }}
+ OPTIONAL {{ ?art schema:about ?s ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title }}
+ SERVICE wikibase:label {{ bd:serviceParam wikibase:language "en" }} }}"""
+    return f"{base}/sparql?format=json&query=" + urllib.parse.quote(q)
 
 
-def fcc_parse(text, kind):
-    """The FCC's pipe-separated answer -> [{"band", "khz", "call", "city", "km", "power", "night"}], nearest first; an AM
-    station's day and night records become one ("night": its night power). Fields: 1 call, 2 frequency, 5 (AM) DAY / NIG,
-    9 status, 10 city, 11 state, 14 power; the distance is the "... km" field."""
+def _call_of(label):
+    m = re.match(r"\s*([KWC][A-Z0-9]{2,3}(?:-(?:FM|AM|LP|LD|HD\d))?)\b", label or "")
+    return m.group(1) if m else (label or "").strip()[:20]
+
+
+def wd_parse(j):
+    """Wikidata's answer -> {item: {"call", "title", "km", "place", "band", "khz"}}: one per station, its nearest point,
+    the first frequency in a broadcast band (khz None when Wikidata has none)."""
     out = {}
-    for ln in text.splitlines():
-        f = [x.strip() for x in ln.split("|")]
-        if len(f) < 16 or not f[1]: continue
-        m = re.search(r"\|\s*([\d.]+) km\s*\|", ln)
-        try: fr = float(f[2].split()[0])
-        except (ValueError, IndexError): continue
-        if not m or f[9] not in ("LIC", "STA"): continue
-        khz = round(fr * 1000) if kind == "FM" else fr
-        call = f[1]; pw = re.sub(r"\.?\s+", " ", f[14]).strip()
-        r = out.setdefault((call, khz), {"band": kind, "khz": khz, "call": call, "city": f"{f[10].title()}, {f[11]}",
-                                         "km": round(float(m.group(1))), "power": "", "night": None})
-        if kind == "AM" and f[5] == "NIG": r["night"] = pw
-        elif not r["power"]: r["power"] = pw
-    L = list(out.values())
+    for b in (j.get("results") or {}).get("bindings", []):
+        v = lambda k: (b.get(k) or {}).get("value")
+        s = v("s")
+        if not s: continue
+        try: km = float(v("dist"))
+        except (TypeError, ValueError): continue
+        r = out.setdefault(s, {"call": "", "title": "", "km": km, "place": "", "band": None, "khz": None})
+        r["km"] = min(r["km"], km)
+        r["call"] = r["call"] or (v("call") or "").strip() or _call_of(v("sLabel"))
+        r["title"] = r["title"] or v("title") or ""
+        pl = v("placeLabel") or ""
+        if pl and not re.fullmatch(r"Q\d+", pl) and not r["place"]: r["place"] = pl
+        if r["khz"] is None and v("amt"):
+            f = band_of(v("amt"), "kilo" if (v("unit") or "").endswith("Q3194304") else "mega" if (v("unit") or "").endswith("Q732707") else "")
+            if f: r["band"], r["khz"] = f
+    return out
+
+
+def wp_url(titles, base=WIKIPEDIA):
+    """Wikipedia: the top section (the infobox) of up to 50 articles."""
+    import urllib.parse
+    return f"{base}/w/api.php?" + urllib.parse.urlencode({"action": "query", "prop": "revisions", "rvprop": "content", "rvsection": 0,
+        "rvslots": "main", "format": "json", "formatversion": 2, "redirects": 1, "titles": "|".join(titles[:50])})
+
+
+def _plain(t):
+    """Wiki markup -> plain text: links, templates such as {{val|50000|u=watts}} and {{ubl|a|b}}, tags and references."""
+    t = re.sub(r"<ref[^>]*/>|<ref.*?</ref>|<!--.*?-->", "", t, flags=re.S)
+    t = re.sub(r"<br\s*/?>", "; ", t); t = re.sub(r"<[^>]+>", "", t)
+    for _ in range(3):
+        t = re.sub(r"\{\{\s*val\s*\|\s*([\d.,]+)[^{}]*?u\s*=\s*([a-zA-Z]+)[^{}]*\}\}", r"\1 \2", t, flags=re.I)
+        t = re.sub(r"\{\{\s*(?:ubl|unbulleted list|plainlist|hlist|nowrap)\s*\|([^{}]*)\}\}", lambda m: "; ".join(x.strip() for x in m.group(1).split("|") if "=" not in x), t, flags=re.I)
+        t = re.sub(r"\{\{\s*(?:frequency|convert)\s*\|([^{}|]*)\|([^{}|]*)[^{}]*\}\}", r"\1 \2", t, flags=re.I)
+        t = re.sub(r"\{\{[^{}]*\}\}", "", t)
+    t = re.sub(r"\[\[(?:[^\]|]*\|)?([^\]]*)\]\]", r"\1", t); t = re.sub(r"'{2,}", "", t)
+    return re.sub(r"\s+", " ", t).strip(" ;,")
+
+
+def _field(text, *names):
+    for n in names:
+        m = re.search(r"^\s*\|\s*" + n + r"\s*=(.*)$", text, re.M | re.I)
+        if m and m.group(1).strip(): return m.group(1)
+    return ""
+
+
+def _watts(t):
+    """'50,000 watts' -> '50 kW', '300 watts' -> '300 W' (the rest of the text dropped)."""
+    m = re.search(r"([\d.,]+)\s*(k?w(?:atts?)?)\b", t, re.I)
+    if not m: return t[:30]
+    try: w = float(m.group(1).replace(",", "")) * (1000 if m.group(2).lower().startswith("k") else 1)
+    except ValueError: return t[:30]
+    return f"{w / 1000:g} kW" if w >= 1000 else f"{w:g} W"
+
+
+def wp_parse(j):
+    """Wikipedia's answer -> {title asked for: {"band", "khz", "city", "power", "night"}} from each article's infobox."""
+    q = j.get("query") or {}; back = {}
+    for k in ("normalized", "redirects"):
+        for x in q.get(k, []): back[x["to"]] = back.get(x["from"], x["from"])
+    out = {}
+    for p in q.get("pages", []):
+        rv = (p.get("revisions") or [{}])[0]; t = ((rv.get("slots") or {}).get("main") or {}).get("content") or rv.get("content") or ""
+        if not t: continue
+        fq = _plain(_field(t, "frequency"))
+        m = re.search(r"([\d.]+)\s*(khz|mhz|kilohertz|megahertz)?", fq, re.I)
+        f = band_of(m.group(1), (m.group(2) or "").lower().replace("kilohertz", "khz").replace("megahertz", "mhz").replace("khz", "kilo").replace("mhz", "mega")) if m else None
+        city = _plain(_field(t, "city", "city_of_license", "licensing_authority_city", "area"))[:40]
+        pw = _plain(_field(t, "erp", "power"))
+        day = re.search(r"([\d.,]+\s*k?w\w*)\s*\(?\s*(?:day|daytime)", pw, re.I); night = re.search(r"([\d.,]+\s*k?w\w*)\s*\(?\s*(?:night|nighttime)", pw, re.I)
+        title = p.get("title", "")
+        out[back.get(title, title)] = {"band": f[0] if f else None, "khz": f[1] if f else None, "city": city,
+                                       "power": _watts(day.group(1) if day else pw) if pw else "", "night": _watts(night.group(1)) if night else None}
+    return out
+
+
+def merge(wd, wp, km_fm=100, km_am=160):
+    """Wikidata's stations with what their articles add -> the FM and AM lists as before: [{"band", "khz", "call", "city",
+    "km", "power", "night"}], nearest first; stations with no frequency in either are left out."""
+    fm, am = [], []; seen = set()
+    for r in wd.values():
+        a = wp.get(r["title"]) or {}
+        band, khz = (r["band"], r["khz"]) if r["khz"] else (a.get("band"), a.get("khz"))
+        if not khz or (band, khz, r["call"]) in seen or r["km"] > (km_fm if band == "FM" else km_am): continue
+        seen.add((band, khz, r["call"]))
+        x = {"band": band, "khz": khz, "call": r["call"], "city": a.get("city") or r["place"], "km": round(r["km"]),
+             "power": a.get("power") or "", "night": a.get("night") if band == "AM" else None}
+        if band == "AM" and x["night"] is None: x["night"] = x["power"]
+        (fm if band == "FM" else am).append(x)
+    for L in (fm, am): L.sort(key=lambda x: (x["km"], x["khz"]))
+    return fm, am
+
+
+# ---- the band scan: the radio's S-meter at each channel
+SCAN = {"FM": (88100, 107900, 200), "AM": (530, 1700, 10)}        # kHz: first, last, step (US channels)
+
+def scan_steps(band):
+    a, b, s = SCAN[band]; return list(range(a, b + 1, s))
+
+
+def scan_mark(L, levels, band):
+    """The S-meter readings of a scan (kHz -> raw 0-15) on a station list: each listed station gets "heard" (the reading,
+    or None if it was not above the band's noise), and strong channels that aren't listed are added with no call sign."""
+    if not levels: return L
+    vals = sorted(levels.values()); floor = vals[len(vals) // 2]; need = floor + 2
+    out = []
     for r in L:
-        if r["band"] == "AM" and r["night"] is None: r["night"] = r["power"]       # (no separate night record: the same)
-    L.sort(key=lambda r: (r["km"], r["khz"]))
-    return L
+        v = levels.get(int(r["khz"])); out.append(dict(r, heard=v if v is not None and v >= need else None))
+    listed = {int(r["khz"]) for r in L}
+    for k, v in levels.items():
+        if v >= need and k not in listed:
+            out.append({"band": band, "khz": k, "call": "", "city": "not in the list", "km": None, "power": "", "night": None, "heard": v})
+    out.sort(key=lambda r: (r["heard"] is None, -(r["heard"] or 0), r["km"] if r["km"] is not None else 9e9))
+    return out
 
 
 def season(now):

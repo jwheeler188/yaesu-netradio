@@ -59,13 +59,34 @@ def fax_trim(rows, rough=36, least=40, keep=100):
 
 # ---------------------------------------------------------------- weather fax
 FAX_LPM, FAX_W = 120, 1809                 # IOC 576: 576 x pi pixels a line
-FAX_STATIONS = [                           # NOAA / US Coast Guard HF radiofax: assigned frequencies, kHz (the dial goes 1.9 kHz lower)
-    ("Boston NMF", [4235.0, 6340.5, 9110.0, 12750.0]),
+FAX_STATIONS = [                           # HF radiofax, assigned frequencies, kHz (the dial goes 1.9 kHz lower)
+    ("Boston NMF", [4235.0, 6340.5, 9110.0, 12750.0]),           # NOAA / US Coast Guard
     ("New Orleans NMG", [4317.9, 8503.9, 12789.9, 17146.4]),
     ("Point Reyes NMC", [4346.0, 8682.0, 12786.0, 17151.2, 22527.0]),
     ("Kodiak NOJ", [2054.0, 4298.0, 8459.0, 12412.5]),
     ("Honolulu KVM70", [9982.5, 11090.0, 16135.0]),
+    # international, from NOAA's "Worldwide Marine Radiofacsimile Broadcast Schedules" (7 March 2025). Not here: Canada
+    # (ended 2019), New Zealand ZKLF (ended July 2023), and stations listed without full frequencies or on LF
+    ("Northwood GYA", [2618.5, 4610.0, 8040.0, 11086.5]),
+    ("Hamburg DDK", [3855.0, 7880.0, 13882.5]),
+    ("Tokyo JMH", [3622.5, 7795.0, 13988.5]),
+    ("Valparaiso CBV", [4228.0, 8677.0, 17146.4]),
+    ("Punta Arenas CBM", [4322.0, 8696.0]),
+    ("Seoul HLL2", [3585.0, 5857.5, 7433.5, 9165.0, 13570.0]),
+    ("Charleville VMC", [2628.0, 5100.0, 11030.0, 13920.0, 20469.0]),
+    ("Wiluna VMW", [5755.0, 7535.0, 10555.0, 15615.0, 18060.0]),
 ]
+NOAA = ("Boston NMF", "New Orleans NMG", "Point Reyes NMC", "Kodiak NOJ", "Honolulu KVM70")
+FAX_TURN = {n: 270 for n in NOAA}          # NOAA sends its charts sideways: a quarter turn left (270 clockwise) reads the right way up;
+                                           # the others as received until turned (Rotate keeps it per station)
+
+def fax_turn(rows, w, deg):
+    """rows (bytes, w long) turned deg clockwise (0, 90, 180 or 270) -> (rows, width)."""
+    rows = [bytes(r[:w]).ljust(w, b"\x80") for r in rows]
+    if deg == 90: return [bytes(c[::-1]) for c in zip(*rows)], len(rows)
+    if deg == 180: return [r[::-1] for r in rows[::-1]], w
+    if deg == 270: return [bytes(c) for c in zip(*rows)][::-1], len(rows)
+    return rows, w
 
 class Fm:
     """FM discriminator for audio tones: mixed down around f0, low-passed, the phase step per sample is the frequency."""

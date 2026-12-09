@@ -1,0 +1,14 @@
+# Change User= and the path to your Pi login and where the bridge lives before installing.
+[Unit]
+Description=On Air sign: on while transmitting, off after 30 min without (follows the ft897-netbridge log)
+After=ft897-netbridge.service
+
+[Service]
+User=pi
+ExecStart=/usr/bin/python3 -u /home/pi/W5PL-FT897-NetRadio/pi/tools/onair-sign.py
+Restart=always
+RestartSec=10
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

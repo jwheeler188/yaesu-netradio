@@ -22,6 +22,7 @@ pi/aprs.json
 pi/aprs-messages.json
 pi/aprs-stations.json
 pi/aprs-secret.json
+pi/aprs-bulletins.json
 pi/aprs-run/
 pi/maps/
 pi/*.tmp
