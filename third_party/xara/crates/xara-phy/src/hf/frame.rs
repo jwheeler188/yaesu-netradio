@@ -63,13 +63,16 @@ pub struct Header {
     pub valid: bool,
     pub registered: bool,
     pub comp: u8,
+    /// Encryption mode, flag bits 4-5. VARA only sets it for non-amateur (e.g. SHARES) calls;
+    /// xara never encrypts, so it always sends 0.
+    pub enc: u8,
     pub reply: u8,
     pub offer: u8,
 }
 
 impl Header {
     fn flags(&self) -> u8 {
-        u8::from(self.valid) << 7 | (self.comp & 3) << 1 | u8::from(self.registered)
+        u8::from(self.valid) << 7 | (self.enc & 3) << 4 | (self.comp & 3) << 1 | u8::from(self.registered)
     }
 
     pub fn to_frame(&self, frame_len: usize, hint: u8, marker: u8) -> Vec<u8> {
@@ -91,6 +94,7 @@ impl Header {
             valid: flags & 0x80 != 0,
             registered: flags & 1 != 0,
             comp: flags >> 1 & 3,
+            enc: flags >> 4 & 3,
             reply: ctrl.reply,
             offer: b[b.len() - 4],
         })

@@ -2,7 +2,7 @@
 
 xara is a VARA-compatible HF/FM modem by **x0rro**, released under the MIT licence (see `LICENSE`). Its original
 repository, github.com/x0rro/xara, was discontinued and emptied by its author on 2026-11-08. This is a copy
-of release **v0.1.3** (commit 09a9201381b00499ada9d9c816bd05bb8f175705) with three changes, released here as
+of release **v0.1.3** (commit 09a9201381b00499ada9d9c816bd05bb8f175705) with four changes, the first three released here as
 **0.1.4a** (see `CHANGELOG.md`), kept here so yaesu-netradio's Winlink on the Pi
 can be built. Thanks to x0rro for writing it.
 
@@ -33,6 +33,13 @@ Differences from that release:
   for the radio to settle (a band change mutes its audio for a moment) and then relearns the hiss. Cargo only takes
   x.y.z, so `Cargo.toml` says 0.1.4; `--version` says 0.1.4a (`crates/xara/src/lib.rs`). As a patch for 0.1.4:
   `third_party/xara-0.1.4a-fm-retune.patch`.
+
+- **Change 4, by yaesu-netradio (2026-12-08), not released yet: HF header flags logged, encrypted links refused**
+  (`crates/xara-phy/src/hf/frame.rs` `Header::enc`, `crates/xara-arq/src/hf/session.rs` `on_header`,
+  `crates/xara/src/station/hf.rs`; tests `answerer_logs_the_callers_raw_header_flags`,
+  `answerer_refuses_a_caller_asking_for_encryption`, `header_encryption_bits_round_trip`). When xara answers, it logs
+  the caller's full header flags byte, and it refuses (REJECT) a caller whose flag bits 4-5 ask for encryption, which
+  xara can't do. What xara sends is unchanged.
 
 `pi/winlink-install.sh` builds it (`cargo build --release --offline -p xara --no-default-features --features alsa`).
 Problems with this copy belong to yaesu-netradio, not to xara's author.

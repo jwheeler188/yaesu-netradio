@@ -3,7 +3,9 @@
 Every AGWPE frame is a 36-byte header (radio port, kind, PID, from call, to call, data length) and the data. Kinds used:
   sent      X register a call (needed only to accept connections: the terminal doesn't), m monitor on/off,
             C connect, v connect via digipeaters, D connected data, d disconnect, y frames still queued
-  received  C connected, D data, d disconnected, U I S T monitored frames (text, as Dire Wolf prints them), y queue length
+  sent      k raw frames on/off
+  received  C connected, D data, d disconnected, U I S T monitored frames (text, as Dire Wolf prints them), y queue length,
+            K a raw frame heard (a port byte, then the AX.25 frame): its digipeaters' "has been repeated" bits
 """
 import socket, struct, threading
 
@@ -29,6 +31,19 @@ def good_call(c):
     import re
     m = re.fullmatch(r"([A-Z0-9]{1,6})(?:-(\d{1,2}))?", (c or "").upper())
     return bool(m) and (m.group(2) is None or int(m.group(2)) <= 15)
+
+
+def addrs(frame):
+    """(from, to, [(digipeater, repeated), ...]) of a raw AX.25 frame (no flags or FCS), or None if it is too short.
+    'repeated' is the H bit: that digipeater has already passed the frame on."""
+    def one(b):
+        call = "".join(chr(x >> 1) for x in b[:6]).strip(); ssid = (b[6] >> 1) & 15
+        return call + (f"-{ssid}" if ssid else ""), bool(b[6] & 0x80), bool(b[6] & 1)
+    if len(frame) < 14: return None
+    to = one(frame[0:7])[0]; frm, _, last = one(frame[7:14]); digis = []; i = 14
+    while not last and i + 7 <= len(frame) and len(digis) < 8:
+        c, h, last = one(frame[i:i + 7]); digis.append((c, h)); i += 7
+    return frm, to, digis
 
 
 class Client:

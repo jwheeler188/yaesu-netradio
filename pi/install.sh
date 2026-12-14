@@ -17,9 +17,11 @@ if [[ "${1:-}" == "--remove" ]]; then
 fi
 [[ -f "$HERE/ft897-netbridge.py" && -f "$HERE/ft897_access.py" && -f "$HERE/ft897_lsb.py" && -f "$HERE/ft897_tap.py" && -f "$HERE/ft897_radio.py" ]] || { echo "ft897-netbridge.py not found next to this script"; exit 1; }
 
-say "Installing Hamlib (rigctld), ALSA tools and pyserial"
+say "Installing Hamlib (rigctld), ALSA tools, pyserial and Codec 2 (FreeDV)"
 sudo apt-get update -q
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q libhamlib-utils alsa-utils python3-serial
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q codec2 || echo "Codec 2 not installed: the panel's FreeDV mode won't be there (the rest works)"
+[ -f "$(dirname "$0")/rade/lib/libft897rade.so" ] || echo "FreeDV RADE (the mode most FreeDV stations use) is not built yet: sudo apt-get install -y cmake libtool autoconf automake g++, then pi/rade/build-rade.sh (about 330 MB of downloads, 5-30 minutes)"
 rigctld --version
 
 # Winlink on the Pi (optional): always when something was put in ../winlink/, otherwise asked once xara isn't installed yet

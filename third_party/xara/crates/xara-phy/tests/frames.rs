@@ -110,3 +110,14 @@ fn control_byte() {
         assert_eq!(c.byte(last, full), b);
     }
 }
+
+#[test]
+fn header_encryption_bits_round_trip() {
+    use xara_phy::hf::frame::Header;
+    for enc in 0..4u8 {
+        let h = Header { call: "N0CALL".into(), valid: true, registered: true, comp: 1, enc, reply: 2, offer: 5 };
+        let f = h.to_frame(Bandwidth::Hz2300.level(Record::new(4).unwrap()).frame_bytes() as usize, 0, term_marker(b"N0CALL"));
+        assert_eq!(f[7], 0x80 | enc << 4 | 1 << 1 | 1);
+        assert_eq!(Header::parse(&f), Some(h));
+    }
+}

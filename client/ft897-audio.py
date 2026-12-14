@@ -2,9 +2,10 @@
 """W5PL FT-897D network radio - laptop audio client (macOS, Windows, Linux).
 
 Connects to ft897-netbridge.py on the Pi and
-  - plays the radio's receive audio into a virtual audio cable (macOS: BlackHole 2ch, Windows: CABLE Input), and
-  - while the radio is keyed, records the app's transmit audio from it (macOS: BlackHole 2ch, Windows: CABLE Output)
-    and sends it to the radio.
+  - plays the radio's receive audio into a virtual audio cable (macOS: BlackHole 2ch, Windows: CABLE Input,
+    Linux: the FT-897-RX null sink made by linux/ft897.sh), and
+  - while the radio is keyed, records the app's transmit audio from it (macOS: BlackHole 2ch, Windows: CABLE Output,
+    Linux: FT-897-TX's monitor) and sends it to the radio.
 CAT/PTT does not go through this program: point WSJT-X / VARA / Pat at Hamlib NET rigctl PI-ADDRESS:4533.
 
 While the radio is keyed, receive audio is muted (so the cable carries only the app's transmit audio).
@@ -101,7 +102,8 @@ def find_dev(name, want_input):
         d = pa.get_device_info_by_index(i)
         if name.lower() in d["name"].lower() and d[key] > 0: return i
     hint = {"darwin": "install BlackHole 2ch (brew install --cask blackhole-2ch) and restart the Mac",
-            "win32": "install VB-Audio Virtual Cable (vb-audio.com/Cable) and restart Windows"}.get(sys.platform, "")
+            "win32": "install VB-Audio Virtual Cable (vb-audio.com/Cable) and restart Windows"}.get(
+        sys.platform, "start it with linux/ft897.sh, which makes the FT-897-RX/TX devices (needs libasound2-plugins for 'pulse')")
     sys.exit(f"audio device '{name}' not found ({'input' if want_input else 'output'}). {hint}\n"
              f"See the list with --list, choose with --rx-audio / --tx-audio.")
 

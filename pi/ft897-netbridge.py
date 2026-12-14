@@ -39,6 +39,9 @@ import ft897_faxlog as fxlog
 import ft897_sched as sch
 import ft897_prop
 import ft897_fldigi as flm
+import ft897_freedv as fdv
+import ft897_reporter as repm
+import ft897_wfid as wfm
 import ft897_agw as agw
 import ft897_pkdir as pkd
 import ft897_mail as mailm
@@ -52,7 +55,7 @@ from ft897_radio import parse_raw
 cfg = acc.cfg
 
 VERSION = "2026.11.28"                     # bridge build (logs, client checks)
-RELEASE = "1.0.0-beta.6"                    # yaesu-netradio release, shown on the panel
+RELEASE = "1.0.0-beta.7"                    # yaesu-netradio release, shown on the panel
 p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], formatter_class=argparse.ArgumentDefaultsHelpFormatter)
 p.add_argument("--cat-port", type=int, default=4533, help="TCP port for CAT (Hamlib NET rigctl)")
 p.add_argument("--audio-port", type=int, default=4534, help="TCP port for ft897-audio.py")
@@ -111,7 +114,7 @@ st = {"keyed": False, "keyed_by": None, "key_ts": 0.0, "audio": None, "audio_add
       "draining": False, "last_sound": 0.0, "tx_sq": 0, "tx_n": 0, "tx_peak": 0, "tx_meter": [], "prebuf": PREBUF,
       "smeter_live": not RADIO.ticks, "owner": None, "owner_name": None, "owner_seen": 0.0, "cat_clients": {}, "audio_ip": None, "audio_since": 0.0,
       "req": None, "answers": {}, "swr_n": 0, "tx_hz": 0, "vfo_freq": {}, "meter_ok": True, "web_ptt_seen": 0.0, "panel_seen": 0.0, "panels": {}, "rig": {}, "rit": 0,
-      "lsb": False, "lsb_at": 0.0, "cw": 0, "cw_at": 0.0, "kb": False, "kb_at": 0.0, "sv": False, "sv_at": 0.0, "rx": False, "rx_at": 0.0, "fl": False, "fl_at": 0.0, "user_at": 0.0, "rx_sched": None, "cat_fail": 0, "cat_dead": False, "alive_at": 0.0, "stuck": None, "unkeys": 0,
+      "lsb": False, "lsb_at": 0.0, "cw": 0, "cw_at": 0.0, "kb": False, "kb_at": 0.0, "sv": False, "sv_at": 0.0, "rx": False, "rx_at": 0.0, "fl": False, "fl_at": 0.0, "dv": False, "dv_at": 0.0, "user_at": 0.0, "rx_sched": None, "cat_fail": 0, "cat_dead": False, "alive_at": 0.0, "stuck": None, "unkeys": 0,
       "rpt": {"shift": None, "offset": None, "tone": None, "mode": None, "dcs": None, "hz": 0}, "last_tx": 0, "unkey_at": 0.0}      # last set over CAT: the radio can't report it                     # software LSB on: the radio is in DIG, its dial PIVOT Hz below the LSB carrier
 
 def db_num(v):
@@ -272,7 +275,7 @@ def rig_ready():
                 if not a.dummy and not radio.alive(): log("the radio does not answer a status request")
                 if radio.check(): log("NOT the right radio: " + radio.check())
             except Exception as e: log(f"start check: {e!r}")
-            try: lsb_resume(); cw_resume()
+            try: lsb_resume(); cw_resume(); svl_resume()
             except Exception as e: log(f"software LSB / CW not resumed: {e!r}")
             return
         except (OSError, ValueError): pass
@@ -364,12 +367,13 @@ def tx_freq(hz, mode):
     # while it transmits (and for a moment after) the FT-897 reports the transmit frequency itself
     if st["keyed"] or (st["last_tx"] and abs(hz - st["last_tx"]) < 5 and (time.time() - st["unkey_at"] < 3 or st["rig"].get("freq_at", 0) < st["unkey_at"] + 1)): return hz
     return hz + (r["offset"] if r["shift"] == "+" else -r["offset"]) if mode in ("FM", "FMN") and r["shift"] in ("+", "-") and r["offset"] else hz
-def soft_off(): return PIVOT if st["lsb"] else st["cw"]              # software LSB / CW: how far the dial is below the carrier
+def soft_lsb(): return bool(st["lsb"] or st.get("svl"))             # the dial is PIVOT below the carrier and the audio turned over: LSB voice, or SSTV in LSB
+def soft_off(): return PIVOT if soft_lsb() else st["cw"]              # software LSB / CW: how far the dial is below the carrier
 def vhz(hz): return hz + soft_off() if hz else hz                     # the frequency to show and to check: the carrier
 def raw_hz(hz): return hz - soft_off()                                # what the dial has to be
 def tx_reason(v):
     """Locks for a carrier frequency as shown; with software LSB the signal is the 2.8 kHz below it."""
-    return acc.reason(v) or (acc.reason(v - 2800) if st["lsb"] and v else "")
+    return acc.reason(v) or (acc.reason(v - 2800) if soft_lsb() and v else "")
 def lsb_set(on, why=""):
     with lock:
         if st["lsb"] == on: return
@@ -412,6 +416,7 @@ def lsb_on(hz=None):
         if hz is None: hz = vhz(st["rig"].get("freq") or 0) or None
         cw_set(0, "LSB voice chosen")
     if st["kb"]: kb_set(False, "LSB voice chosen")
+    if st["dv"]: dv_set(False, "LSB voice chosen")
     if st["sv"]: sv_set(False, "LSB voice chosen")
     if st["rx"]: rx_set(False, "LSB voice chosen")
     if hz is None:
@@ -515,6 +520,7 @@ def cw_on(hz=None):
     if not 1_000_000 <= hz <= RADIO.max_hz: return 1, "frequency out of range"
     if st["lsb"]: lsb_set(False, "CW keyer chosen")
     if st["kb"]: kb_set(False, "CW keyer chosen")
+    if st["dv"]: dv_set(False, "CW keyer chosen")
     if st["sv"]: sv_set(False, "CW keyer chosen")
     if st["rx"]: rx_set(False, "CW keyer chosen")
     p = cwset["pitch"]
@@ -729,6 +735,7 @@ def kb_on():
     if rig.cmd("s")[1].get("Split") == "1": return 1, "switch split off first"
     if st["lsb"]: lsb_leave(True, "PSK31 / RTTY chosen")
     if st["cw"]: cw_leave(True, "PSK31 / RTTY chosen")
+    if st["dv"]: dv_set(False, "PSK31 / RTTY chosen")
     if st["sv"]: sv_set(False, "PSK31 / RTTY chosen")
     if st["rx"]: rx_set(False, "PSK31 / RTTY chosen")
     r = rig.cmd("M PKTUSB 0")[0]
@@ -869,12 +876,185 @@ def kb_state():
                 "sigs": kb_all.state() if kbset["browse"] and st["kb"] else [],
                 "err": kbq["err"] if now - kbq["err_at"] < 8 else ""}
 
+# ---------------------------------------------------------------- FreeDV digital voice through DIG (mode "DDV" to the panel; ft897_freedv.py)
+# The radio stays in DIG (USB) on its dial. rx_loop's audio goes through the FreeDV receiver, and the decoded speech to the voice
+# client (the waterfall and recordings still get the radio's own audio); while keyed, the client's voice goes through the FreeDV
+# transmitter in tx_loop. PTT, the transmit locks and the safeties are the voice ones: nothing else changes.
+DV_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dv.json")
+DVDEF = {"mode": "RADEV1", "level": -6.0, "analog": False, "report": False, "grid": "", "msg": ""}   # report: on FreeDV Reporter (qso.freedv.org)
+dvset = dict(DVDEF)
+dv_lock = threading.Lock()
+dvq = {"rx": None, "tx": None, "err": "", "heard": collections.deque(maxlen=20), "last": None}
+def dv_load():
+    try:
+        with open(DV_FILE) as f: dv_clean(json.load(f))
+    except (OSError, ValueError, TypeError): pass
+def dv_clean(j):
+    ch = []
+    if not isinstance(j, dict): return ch
+    if j.get("mode") in fdv.MODES and j["mode"] != dvset["mode"]: dvset["mode"] = j["mode"]; ch.append("mode")
+    v = j.get("level")
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        v = float(max(-30.0, min(0.0, v)))
+        if v != dvset["level"]: dvset["level"] = v; ch.append("level")
+    if isinstance(j.get("analog"), bool) and j["analog"] != dvset["analog"]: dvset["analog"] = j["analog"]; ch.append("analog")
+    if isinstance(j.get("report"), bool) and j["report"] != dvset["report"]: dvset["report"] = j["report"]; ch.append("report")
+    g = j.get("grid")
+    if isinstance(g, str) and (g.strip() == "" or bcm.grid_ok(g.strip())):
+        g = g.strip(); g = g[:2].upper() + g[2:4] + g[4:6].lower()
+        if g != dvset["grid"]: dvset["grid"] = g; ch.append("grid")
+    m = j.get("msg")
+    if isinstance(m, str):
+        m = " ".join(m.split())[:80]
+        if m != dvset["msg"]: dvset["msg"] = m; ch.append("msg")
+    return ch
+def dv_save():
+    try:
+        with open(DV_FILE + ".tmp", "w") as f: json.dump(dvset, f)
+        os.replace(DV_FILE + ".tmp", DV_FILE)
+    except OSError as e: log(f"dv.json not saved: {e}")
+# ---- FreeDV Reporter (qso.freedv.org): the list of FreeDV stations while FreeDV mode is on; with "report" on, we are on it too
+REP = repm.Reporter(base=os.environ.get("FT897_REPORTER_URL") or None, log=lambda m: log(m))
+def rep_grid():
+    """The grid square we report: the one set in FreeDV, else this station's position (APRS, else Winlink's locator)."""
+    if dvset["grid"]: return dvset["grid"]
+    try:
+        ll = my_ll()
+        return aprs.latlon_to_grid(*ll) if ll and ll[0] is not None else ""
+    except (TypeError, ValueError, IndexError): return ""
+def rep_loop():
+    """Keeps the reporter up to date: on while FreeDV mode is on; our frequency, mode and transmitting; while in sync, a
+    receive report every 15 s (with the call sign once it has come in this time), as the FreeDV app sends them."""
+    lk_since = None; last_rx = 0.0
+    while True:
+        time.sleep(0.5)
+        try:
+            on = bool(st["dv"])
+            REP.want(on=on, report=bool(dvset["report"]), call=my_call(), grid=rep_grid(), version=f"yaesu-netradio {RELEASE}",
+                     freq=int(st["rig"].get("freq") or 0), mode=dvset["mode"], tx=bool(on and st["keyed"]), msg=dvset["msg"])
+            with dv_lock: r = dvq["rx"]; lk = bool(on and r and r.locked); snr = r.snr if lk else None; h = r.heard if r else None
+            if not lk: lk_since = None; continue
+            if lk_since is None: lk_since = time.time(); last_rx = 0.0
+            if time.time() - last_rx >= 15:
+                last_rx = time.time(); REP.rx(h[0] if h and h[1] >= lk_since else "", dvset["mode"], snr)
+        except Exception as e: log(f"FreeDV Reporter: {e}")
+def dv_amp(): return 10 ** (min(dvset["level"], cfg["max_drive"]) / 20)
+def dv_close():
+    with dv_lock:
+        for k in ("rx", "tx"):
+            if dvq[k]: dvq[k].close(); dvq[k] = None
+def dv_open(rx_only=False):
+    """A fresh receiver and transmitter (rx_only: receiver) for the settings now. -> "" or why not"""
+    try: r, t = fdv.make_rx(dvset["mode"], dvset["analog"]), None if rx_only else fdv.make_tx(dvset["mode"], my_call())
+    except (RuntimeError, OSError, KeyError) as e:
+        with dv_lock: dvq["err"] = str(e)
+        return str(e)
+    with dv_lock:
+        old = [dvq["rx"]] + ([] if rx_only else [dvq["tx"]])
+        dvq.update(rx=r, err="", **({} if rx_only else {"tx": t}))
+        for o in old:
+            if o: o.close()
+    return ""
+def dv_set(on, why=""):
+    with lock:
+        if st["dv"] == on: return
+        st["dv"] = on; st["dv_at"] = time.time()
+    if not on: dv_close()
+    log(f"FreeDV mode {'on' if on else 'off'}" + (f" ({why})" if why else ""))
+def dv_on():
+    """Into FreeDV on the dial frequency shown now. -> (code, message)"""
+    if not RADIO.caps["lsb"]: return 1, "this radio has no FreeDV mode yet"
+    if a.rate != 48000: return 1, "FreeDV needs the 48 kHz audio rate"
+    if fdv.why(dvset["mode"]): return 1, fdv.why(dvset["mode"])
+    if st["keyed"]: return 1, "transmitting"
+    why = radio_mode_busy()
+    if why: return 1, why
+    c = st.get("client") if st["audio"] is not None else None
+    if c and c.get("voice") is False: return 1, "FreeDV needs the voice client: an FT8 / data audio client is connected"
+    if st["fl"]: fl_set(False, "another mode chosen")
+    if st["dv"] and rig.cmd("m")[1].get("Mode") == "PKTUSB": return 0, ""
+    d = dig_upper()
+    if d == 4: return 1, "the radio's DIG is USER-L (menu 038): set it to USER-U for FreeDV"
+    if d is None and KNOWN: return 1, "the radio's DIG menu could not be read: is the radio on?"
+    if d is not None and d != 5: return 1, "set the radio's menu 038 DIG MODE to USER-U first"
+    if rig.cmd("s")[1].get("Split") == "1": return 1, "switch split off first"
+    if st["lsb"]: lsb_leave(True, "FreeDV chosen")
+    if st["cw"]: cw_leave(True, "FreeDV chosen")
+    if st["kb"]: kb_set(False, "FreeDV chosen")
+    if st["sv"]: sv_set(False, "FreeDV chosen")
+    if st["rx"]: rx_set(False, "FreeDV chosen")
+    r = rig.cmd("M PKTUSB 0")[0]
+    if r != 0: return r, f"the radio refused \"M PKTUSB 0\" (RPRT {r})"
+    simplex("FreeDV")
+    with lock: st["rig"]["mode"] = "PKTUSB"
+    e = dv_open()
+    if e: return 1, e
+    dv_set(True); return 0, ""
+def dv_rx(d):
+    """The radio's audio -> decoded speech (silence while not in sync, unless "hear the signal" is on)."""
+    with dv_lock:
+        r = dvq["rx"]
+        if r is None: return bytes(len(d))
+        out = r.process(d); h = r.heard
+        if h is not None and h is not dvq["last"]:
+            dvq["last"] = h; call, at, snr = h; hl = dvq["heard"]
+            if hl and hl[-1]["call"] == call and at - hl[-1]["at"] < 120: hl[-1].update(at=at, snr=snr)
+            else: hl.append({"call": call, "at": at, "snr": snr}); log(f"FreeDV: heard {call}" + (f", SNR {snr:.0f} dB" if snr is not None else ""))
+            REP.rx(call, dvset["mode"], snr)                 # (FreeDV Reporter: who we heard)
+        return out
+def dv_tx(d, new):
+    """The client's voice -> the FreeDV signal. new: the first frame of an over."""
+    with dv_lock:
+        t = dvq["tx"]
+        if t is None: return bytes(len(d))
+        if new: t.reset(); t.set_call(my_call())
+        return t.process(d, dv_amp())
+def dv_end(limit=1.0):
+    """On PTT off in RADE: send the end-of-over frame (V1: our call sign) before the radio un-keys. Waits until it has
+    gone into the sound card (tx_loop sends it), then for the card's buffer."""
+    with dv_lock: t = dvq["tx"]
+    if not (st["dv"] and st["keyed"] and t is not None and hasattr(t, "end")): return
+    with dv_lock: t.end()
+    t0 = time.time()
+    while time.time() - t0 < limit and t.pending() > 0: time.sleep(0.01)
+    time.sleep(0.15)
+def dv_state():
+    with dv_lock:
+        r = dvq["rx"]
+        return {**dvset, "on": bool(st["dv"]), "sync": bool(r and r.locked), "snr": r.snr if r and r.locked else None, "heard": list(dvq["heard"])[::-1],
+                "call": my_call(), "err": dvq["err"], "max_drive": cfg["max_drive"],
+                "foff": getattr(r, "foff", None) if r and r.locked else None, "rade": fdv.why("RADEV1"),
+                "grid_used": rep_grid(), "rep": REP.state()}
+def dv_op(ip, j):
+    op = j.get("op")
+    if op == "set":
+        if st["keyed"] and j.get("mode") in fdv.MODES and j["mode"] != dvset["mode"]: return 1, "not while transmitting"
+        ch = dv_clean(j)
+        if ch:
+            dv_save(); log(f"FreeDV settings by {label_of(ip)}: " + ", ".join(f"{k} {dvset[k]}" for k in ch))
+            if st["dv"] and ("mode" in ch or "analog" in ch):
+                e = dv_open(rx_only="mode" not in ch)      # (the analog setting is the receiver's: a transmission goes on)
+                if e: dv_set(False, e); return 1, e
+        return 0, {"dv": dv_state()}
+    if op == "clear":
+        with dv_lock: dvq["heard"].clear()
+        return 0, {"dv": dv_state()}
+    return 1, "unknown FreeDV request"
+
 # ---------------------------------------------------------------- SSTV through DIG (mode "DSV" to the panel; ft897_sstv.py)
 # The radio stays in DIG on its dial. Pictures heard are decoded and kept (SV_DIR, newest SV_KEEP); a picture from the page
 # (its webcam or a file, with the call sign on it, already at the mode's size) is sent at the chosen level.
 SV_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sstv.json")
 SV_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sstv")
-SVDEF = {"mode": "scottie1", "level": -6.0, "keep": 50}
+SV_CARDS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sstv-cards")       # your saved pictures to send (PNG), by name
+CARD_NAME = r"[A-Za-z0-9][A-Za-z0-9 _.-]{0,39}"
+sv_cards = {"list": None}
+def card_list(fresh=False):
+    if fresh or sv_cards["list"] is None:
+        try: sv_cards["list"] = sorted((n[:-4] for n in os.listdir(SV_CARDS) if n.endswith(".png") and re.fullmatch(CARD_NAME, n[:-4])), key=str.lower)
+        except OSError: sv_cards["list"] = []
+    return sv_cards["list"]
+SVDEF = {"mode": "scottie1", "level": -6.0, "keep": 50, "side": "auto", "card": ""}     # card: the saved picture shown when SSTV opens     # side: auto (LSB below 10 MHz, the custom on 160 / 80 / 40 m), USB, LSB
 svset = dict(SVDEF)
 sv_lock = threading.Lock()
 SV_MODES = {k: [v[1], v[2], v[3], round(svm.Sstv(k).seconds())] for k, v in svm.MODES.items()}     # worked out once: size, name, seconds
@@ -893,6 +1073,10 @@ def sv_clean(j):
     if isinstance(v, (int, float)) and not isinstance(v, bool): v = float(max(-30, min(0, v))); ch += ["level"] if v != svset["level"] else []; svset["level"] = v
     v = j.get("keep")
     if v in (10, 25, 50, 100, 200): ch += ["keep"] if v != svset["keep"] else []; svset["keep"] = v
+    v = j.get("side")
+    if v in ("auto", "USB", "LSB"): ch += ["side"] if v != svset["side"] else []; svset["side"] = v
+    v = j.get("card")
+    if isinstance(v, str) and (v == "" or re.fullmatch(CARD_NAME, v)): ch += ["card"] if v != svset["card"] else []; svset["card"] = v
     return ch
 def sv_save():
     try:
@@ -923,12 +1107,51 @@ def sv_heard(rx):
     if lines >= 16:
         n = sv_store(rx.rows, rx.mode); log(f"SSTV: {svm.MODES[rx.mode][3]} picture received ({lines} of {rx.hgt} lines)" + (f": {n}" if n else ""))
 sv_rx = svm.SstvRx(on_done=sv_heard)
+SVL_FILE = "/dev/shm/ft897-svl.json" if RADIO.caps["lsb"] and os.path.isdir("/dev/shm") and not a.dummy else ""   # SSTV in LSB: the dial is 3 kHz low
+def svl_mark(on):
+    with lock: st["svl"] = on; inv_rx.reset(); inv_tx.reset()
+    try:
+        if SVL_FILE and on:
+            with open(SVL_FILE, "w") as f: json.dump({"on": True}, f)
+        elif SVL_FILE and os.path.exists(SVL_FILE): os.remove(SVL_FILE)
+    except OSError: pass
+def sv_lsb_wanted(carrier): return svset["side"] == "LSB" or svset["side"] == "auto" and 0 < carrier < 10_000_000
+sv_side_lock = threading.Lock()
+def sv_side():
+    """SSTV: the radio on the sideband wanted for the frequency shown (LSB: the dial PIVOT below it, the audio turned over both
+    ways). Not while transmitting. Called when SSTV starts, when the setting changes, and from sv_loop (a new frequency): one at
+    a time, or two could each move the dial 3 kHz."""
+    with sv_side_lock: _sv_side()
+def _sv_side():
+    if not st["sv"] or st["keyed"] or st["lsb"] or st["cw"]: return
+    car = vhz(st["rig"].get("freq") or 0)
+    if not car: return
+    want = sv_lsb_wanted(car)
+    if want == bool(st.get("svl")): return
+    dial = car - PIVOT if want else car
+    if rig.cmd(f"F {dial}")[0] != 0: return
+    with lock: st["rig"]["freq"] = dial; st["cmd_at"] = time.time()      # (the poller reads again at once: a read from before is not shown for 10 s)
+    svl_mark(want); sv_rx.abandon()
+    log(f"SSTV: {'LSB' if want else 'USB'} on {car / 1e6:.4f} MHz" + (" (the dial 3 kHz below)" if want else ""))
+def svl_leave():
+    """Out of SSTV's LSB: the dial back on the frequency shown."""
+    if not st.get("svl"): return
+    try: hz = int(float(rig.cmd("f")[1].get("Frequency", 0)))
+    except ValueError: hz = 0
+    if hz and rig.cmd(f"F {hz + PIVOT}")[0] == 0:
+        with lock: st["rig"]["freq"] = hz + PIVOT; st["cmd_at"] = time.time()
+    svl_mark(False)
+def svl_resume():
+    """After a restart of the bridge SSTV is off: if it was in LSB, the dial goes back up 3 kHz."""
+    if not SVL_FILE or not os.path.exists(SVL_FILE): return
+    with lock: st["svl"] = True
+    svl_leave(); log("SSTV was in LSB before the restart: the dial is back on the frequency shown")
 def sv_set(on, why=""):
     with lock:
         if st["sv"] == on: return
         st["sv"] = on; st["sv_at"] = time.time()
     with sv_lock: svq.update(tx=None, want=False)
-    if not on: sv_rx.abandon()
+    if not on: svl_leave(); sv_rx.abandon()
     log(f"SSTV mode {'on' if on else 'off'}" + (f" ({why})" if why else ""))
 def sv_on():
     if not RADIO.caps["lsb"]: return 1, "this radio has no SSTV mode yet"
@@ -946,19 +1169,25 @@ def sv_on():
     if st["lsb"]: lsb_leave(True, "SSTV chosen")
     if st["cw"]: cw_leave(True, "SSTV chosen")
     if st["kb"]: kb_set(False, "SSTV chosen")
+    if st["dv"]: dv_set(False, "SSTV chosen")
     if st["rx"]: rx_set(False, "SSTV chosen")
     r = rig.cmd("M PKTUSB 0")[0]
     if r != 0: return r, f"the radio refused \"M PKTUSB 0\" (RPRT {r})"
     simplex("SSTV")
     with lock: st["rig"]["mode"] = "PKTUSB"
-    sv_set(True); return 0, ""
+    sv_set(True); sv_side(); return 0, ""
 def sv_err(why):
     with sv_lock: svq.update(err=why, err_at=time.time(), tx=None, want=False)
 def sv_amp(): return 10 ** (min(svset["level"], cfg["max_drive"]) / 20)
 def sv_mine(): return (st["keyed_by"] or "").startswith("sv:")
 def sv_loop():
+    side_at = 0.0
     while True:
         time.sleep(0.02); now = time.time()
+        if st["sv"] and not st["keyed"] and now - side_at > 0.5:                # a new frequency: the sideband for it
+            side_at = now
+            try: sv_side()
+            except Exception as e: log(f"SSTV sideband: {e}")
         if not st["sv"]:
             if sv_mine(): rig.cmd("T 0"); set_keyed(False, None, "SSTV mode left")
             continue
@@ -998,16 +1227,146 @@ def sv_rx_feed(d):
     if st["sv"] and not st["keyed"]:
         try: sv_rxq.put_nowait(d)
         except queue.Full: st["sv_drop"] = st.get("sv_drop", 0) + 1
+# ---- waterfall ID: text drawn on the other station's waterfall, then always the call sign in CW (ft897_wfid)
+WF_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wfid.json")
+WFDEF = {"text": "{CALL}", "height": "normal", "level": -10.0,
+         "presets": ["{CALL}", "CQ\n{CALL}", "{CALL}\nRADE", "73\n{CALL}"]}           # {CALL}: your call sign
+wfset = {**WFDEF, "presets": list(WFDEF["presets"])}
+wf_lock = threading.Lock()
+wfq = {"tx": None, "ip": "", "err": "", "err_at": 0.0, "done_at": 0.0, "stop": False}
+def wf_load():
+    try:
+        with open(WF_FILE) as f: wf_clean(json.load(f))
+    except (OSError, ValueError, TypeError): pass
+def wf_clean(j):
+    ch = []
+    if not isinstance(j, dict): return ch
+    if isinstance(j.get("text"), str) and len(j["text"]) <= 200 and j["text"] != wfset["text"]: wfset["text"] = j["text"]; ch.append("text")
+    if j.get("height") in wfm.HEIGHTS and j["height"] != wfset["height"]: wfset["height"] = j["height"]; ch.append("height")
+    v = j.get("level")
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        v = float(max(-30, min(0, v)))
+        if v != wfset["level"]: wfset["level"] = v; ch.append("level")
+    p = j.get("presets")
+    if isinstance(p, list) and all(isinstance(x, str) and len(x) <= 200 for x in p) and len(p) <= 30 and p != wfset["presets"]:
+        wfset["presets"] = list(p); ch.append("presets")
+    return ch
+def wf_save():
+    try:
+        with open(WF_FILE + ".tmp", "w") as f: json.dump(wfset, f)
+        os.replace(WF_FILE + ".tmp", WF_FILE)
+    except OSError as e: log(f"wfid.json not saved: {e}")
+def wf_mine(): return (st["keyed_by"] or "").startswith("wf:")
+def wf_amp(): return 10 ** (min(wfset["level"], cfg["max_drive"]) / 20)
+def wf_why_not():
+    """Why a waterfall ID can't go out in the mode now ("" = it can): it needs the radio in DIG, where the Pi's audio goes to
+    the air (voice in DIG, LSB voice, FreeDV, SSTV); the CW keyer, PSK31 / RTTY, fldigi and receive make their own audio."""
+    if not RADIO.caps["lsb"]: return "this radio has no waterfall ID yet"
+    if a.rate != 48000: return "the waterfall ID needs the 48 kHz audio rate"
+    if st["cw"] or st["kb"] or st["fl"] or st["rx"]: return "not in this mode: use voice in DIG, LSB voice, FreeDV or SSTV"
+    if ap_running() or wl_radio() or pk_running(): return "not while APRS, Winlink or the packet terminal has the radio"
+    if st["rig"].get("mode") != "PKTUSB": return "the radio must be in DIG (voice in DIG, LSB voice, FreeDV or SSTV)"
+    if not my_call(): return "set your call sign first (APRS, Winlink or Packet): the waterfall ID always ends with it in CW"
+    return ""
+def wf_send(ip, text):
+    if st["keyed"]: return 1, f"already keyed by {st['keyed_by']}"
+    why = wf_why_not()
+    if why: return 1, why
+    lines, why = wfm.lines_of(text, my_call())
+    if why: return 1, why
+    try: tx = wfm.WfidTx(lines, my_call(), wfset["height"], a.rate)
+    except ValueError as e: return 1, str(e)
+    why = tx_block()
+    if why: log(f"waterfall ID refused: {why}"); return 1, why
+    with lock:
+        if st["keyed"]: return 1, f"already keyed by {st['keyed_by']}"
+        set_keyed(True, "wf:" + ip)
+    with wf_lock: wfq.update(tx=tx, ip=ip, err="", done_at=0.0, stop=False)
+    c, _ = rig.cmd("T 1")
+    if c != 0:
+        set_keyed(False, None)
+        with wf_lock: wfq["tx"] = None
+        return 1, f"radio refused PTT (RPRT {c})"
+    if sv_rx: sv_rx.abandon()
+    log(f"radio KEYED for a waterfall ID: {' / '.join(lines)}, then CW ID DE {my_call()} ({tx.seconds():.1f} s, {label_of(ip)})")
+    return 0, {"seconds": round(tx.seconds(), 1)}
+def wf_loop():
+    """Lets go once the waterfall ID and its CW ID have gone out (and the sound card has played them)."""
+    while True:
+        time.sleep(0.02)
+        with wf_lock: tx = wfq["tx"]
+        if tx is None: continue
+        if not wf_mine():                                  # let go elsewhere (a safety lock, Stop all, another computer)
+            with wf_lock: wfq["tx"] = None
+            continue
+        if tx.done:
+            with wf_lock:
+                if not wfq["done_at"]: wfq["done_at"] = time.time()
+                late = time.time() - wfq["done_at"] > 0.25
+            if late:
+                rig.cmd("T 0"); set_keyed(False, None)
+                with wf_lock: wfq["tx"] = None
+                log(f"waterfall ID sent, CW ID DE {tx.call} included")
+def wf_state():
+    with wf_lock: tx = wfq["tx"]; e = wfq["err"] if time.time() - wfq["err_at"] < 10 else ""
+    return {**wfset, "call": my_call(), "why": wf_why_not(), "sending": bool(tx and wf_mine()), "progress": round(tx.progress(), 3) if tx else 0,
+            "part": tx.part if tx else "", "err": e, "heights": list(wfm.HEIGHTS), "max_drive": cfg["max_drive"]}
+def wf_op(ip, j, admin=False):
+    op = j.get("op")
+    if op == "set":
+        if cfg["locks"].get("txaudio") and not admin and "level" in j: return 1, "the transmit audio settings are locked by the administrator"
+        if wf_clean({k: v for k, v in j.items() if k in ("text", "height", "level")}): wf_save()
+        return 0, {"wf": wf_state()}
+    if op == "preset_save":
+        t = str(j.get("text") or "").strip("\n")
+        L, why = wfm.lines_of(t, my_call() or "N0CALL")
+        if why: return 1, why
+        if t in wfset["presets"]: return 0, {"wf": wf_state()}
+        if len(wfset["presets"]) >= 30: return 1, "30 presets at most: delete one first"
+        wfset["presets"].append(t); wf_save(); return 0, {"wf": wf_state()}
+    if op == "preset_delete":
+        t = str(j.get("text") or "")
+        if t not in wfset["presets"]: return 1, "no such preset"
+        wfset["presets"].remove(t); wf_save(); return 0, {"wf": wf_state()}
+    if op == "send": return wf_send(ip, str(j.get("text") if j.get("text") is not None else wfset["text"]))
+    if op == "stop":                                       # the rest of the picture skipped; the CW ID still goes out
+        with wf_lock: tx = wfq["tx"]
+        if tx and wf_mine(): tx.skip(); log("waterfall ID: picture stopped, sending the CW ID")
+        return 0, ""
+    return 1, "unknown op"
 def sv_op(ip, j, admin=False):
     op = j.get("op")
     if op == "set":
         if cfg["locks"].get("txaudio") and not admin and "level" in j: return 1, "the transmit audio settings are locked by the administrator"
-        if sv_clean(j): sv_save()
+        ch = sv_clean(j)
+        if ch: sv_save()
+        if "side" in ch: sv_side()                     # (not while transmitting: sv_loop does it after)
         return 0, ""
     if op == "stop":
         with sv_lock: svq["stop"] = True
         return 0, ""
     if op == "abandon": sv_rx.abandon(); return 0, ""
+    if op == "card_save":                              # a picture kept to send again: PNG, base64, up to 3 MB
+        n = str(j.get("name") or "").strip()
+        if not re.fullmatch(CARD_NAME, n): return 1, "the name: letters, digits, space, - _ . (up to 40)"
+        import base64, binascii
+        try: png = base64.b64decode(str(j.get("png") or ""), validate=True)
+        except (binascii.Error, ValueError): return 1, "bad picture data"
+        if not png.startswith(b"\x89PNG\r\n\x1a\n") or len(png) > 3_000_000: return 1, "not a PNG picture (or over 3 MB)"
+        try:
+            os.makedirs(SV_CARDS, exist_ok=True); fn = os.path.join(SV_CARDS, n + ".png")
+            with open(fn + ".tmp", "wb") as f: f.write(png)
+            os.replace(fn + ".tmp", fn)
+        except OSError as e: return 1, str(e)
+        card_list(True); log(f"SSTV: card \"{n}\" saved by {label_of(ip)}"); return 0, ""
+    if op == "card_delete":
+        n = str(j.get("name") or "")
+        if n not in card_list(): return 1, "no such card"
+        try: os.remove(os.path.join(SV_CARDS, n + ".png"))
+        except OSError as e: return 1, str(e)
+        card_list(True)
+        if svset["card"] == n: svset["card"] = ""; sv_save()
+        log(f"SSTV: card \"{n}\" deleted by {label_of(ip)}"); return 0, ""
     if op == "delete":
         n = str(j.get("name") or "")
         if not any(x["name"] == n for x in sv_list()): return 1, "no such picture"
@@ -1036,10 +1395,10 @@ def sv_state():
     now = time.time(); r = sv_rx
     with sv_lock: tx = svq["tx"]; e = svq["err"] if now - svq["err_at"] < 10 else ""
     img = r.state == "img"
-    return {**svset, "on": bool(st["sv"]), "keyed": sv_mine(), "sending": bool(tx), "progress": round(tx.progress(), 3) if tx else 0,
+    return {**svset, "on": bool(st["sv"]), "lsb": bool(st.get("svl")), "keyed": sv_mine(), "sending": bool(tx), "progress": round(tx.progress(), 3) if tx else 0,
             "tx_mode": tx.label if tx else "", "err": e,
             "rx": {"mode": svm.MODES[r.mode][3] if r.mode and img else "", "lines": len(r.rows) if img else 0, "of": r.hgt if img else 0, "drops": st.get("sv_drop", 0), "backlog": sv_rxq.qsize()},
-            "pictures": sv_list()[:svset["keep"]], "tls_port": a.tls_port if a.web_port else 0, "modes": SV_MODES}
+            "pictures": sv_list()[:svset["keep"]], "tls_port": a.tls_port if a.web_port else 0, "modes": SV_MODES, "cards": card_list()}
 def sv_live_png():
     r = sv_rx
     with r.l:
@@ -1230,6 +1589,7 @@ def rx_on(kind=None, tune=True):
     if st["lsb"]: lsb_leave(False, "receive mode chosen")
     if st["cw"]: cw_leave(False, "receive mode chosen")
     if st["kb"]: kb_set(False, "receive mode chosen")
+    if st["dv"]: dv_set(False, "receive mode chosen")
     if st["sv"]: sv_set(False, "receive mode chosen")
     try: f = int(float(rig.cmd("f")[1].get("Frequency", 0))) / 1000          # the dial now (kHz)
     except (ValueError, TypeError, AttributeError): f = 0
@@ -1605,7 +1965,7 @@ def sched_busy(warned=False):
     h = sched_hard()
     if h or warned: return h
     if st["owner"] and not (run and run.get("owner") == st["owner"]): return f"{label_of(st['owner'])} has control"
-    if st["lsb"] or st["cw"] or st["kb"] or st["sv"] or st["fl"]: return "a data mode is on"
+    if st["lsb"] or st["cw"] or st["kb"] or st["sv"] or st["fl"] or st["dv"]: return "a data mode is on"
     if st["rx"] and ours not in RX_KINDS and not rx_idle(): return "a weather fax chart is coming in"
     if ap_running() and ours != "aprs": return "APRS is running"
     u = st["user_at"]
@@ -1616,14 +1976,14 @@ def sched_in_use():
     L = []
     if st["rx"]: L.append(RX_WORDS.get(rxset["kind"], "receive mode") + (" (a chart is coming in)" if not rx_idle() else ""))
     if ap_running(): L.append("APRS")
-    for k, w in (("fl", "fldigi"), ("kb", "PSK31 / RTTY"), ("cw", "the CW keyer"), ("sv", "SSTV"), ("lsb", "LSB voice")):
+    for k, w in (("fl", "fldigi"), ("dv", "FreeDV"), ("kb", "PSK31 / RTTY"), ("cw", "the CW keyer"), ("sv", "SSTV"), ("lsb", "LSB voice")):
         if st[k]: L.append(w)
     return L
 def sched_modes():
     """The panel's mode now, to put back after the scheduled runs."""
     carrier = vhz(st["rig"].get("freq") or 0) if st["lsb"] or st["cw"] else 0
     return {"rx": rxset["kind"] if st["rx"] else None, "aprs": ap_running(), "fl": bool(st["fl"]), "kb": bool(st["kb"]),
-            "sv": bool(st["sv"]), "cw": bool(st["cw"]), "lsb": bool(st["lsb"]), "carrier": carrier,
+            "sv": bool(st["sv"]), "cw": bool(st["cw"]), "lsb": bool(st["lsb"]), "dv": bool(st["dv"]), "carrier": carrier,
             "rxset": {k: rxset[k] for k in ("fax_station", "fax_khz", "nav_khz", "wwv_khz", "wspr_khz")}}
 def sched_clear(what):
     """Stop what the operator had on, for a scheduled run of `what` (only after sched_busy said yes)."""
@@ -1632,6 +1992,7 @@ def sched_clear(what):
     if st["lsb"]: lsb_leave(False, "schedule")
     if st["cw"]: cw_leave(False, "schedule")
     if st["kb"]: kb_set(False, "schedule")
+    if st["dv"]: dv_set(False, "schedule")
     if st["sv"]: sv_set(False, "schedule")
     if st["rx"]:
         fax_rx.stop("schedule")
@@ -1756,6 +2117,7 @@ def sched_restore():
     elif m.get("rx"): c, err = rx_on(m["rx"]); rx_save(); w = RX_WORDS.get(m["rx"], "receive mode")
     elif m.get("fl"): c, err = fl_on(); w = "fldigi"
     elif m.get("kb"): c, err = kb_on(); w = "PSK31 / RTTY"
+    elif m.get("dv"): c, err = dv_on(); w = "FreeDV"
     elif m.get("sv"): c, err = sv_on(); w = "SSTV"
     elif m.get("cw"): c, err = cw_on(m.get("carrier") or None); w = "the CW keyer"
     elif m.get("lsb"): c, err = lsb_on(m.get("carrier") or None); w = "LSB voice"
@@ -1979,11 +2341,15 @@ def tx_block():
         if m != "PKTUSB":
             fl_set(False, f"the radio is in {m}"); return "the radio's mode was changed: fldigi is off now, press its button again"
         m = "DFL"
+    elif st["dv"]:
+        if m != "PKTUSB":
+            dv_set(False, f"the radio is in {m}"); return "the radio's mode was changed: FreeDV is off now, press its button again"
+        m = "DDV"
     if acc.mode_reason(m): return acc.mode_reason(m)
     with lock: st["tx_mode_why"] = ""
     c, v = rig.cmd("s")
     if c == 0 and v.get("Split") == "1":
-        if st["lsb"] or st["cw"] or st["kb"] or st["sv"] or st["fl"]: return "switch split off: LSB voice, the CW keyer, PSK31 / RTTY, SSTV and fldigi can't use it"
+        if st["lsb"] or st["cw"] or st["kb"] or st["sv"] or st["fl"] or st["dv"]: return "switch split off: LSB voice, the CW keyer, PSK31 / RTTY, SSTV, fldigi and FreeDV can't use it"
         tx = v.get("TX VFO"); cur = rig.cmd("v")[1].get("VFO")
         if hz and cur: st["vfo_freq"][cur] = hz
         if cur == tx: pass
@@ -2012,7 +2378,7 @@ def watchdog():
                     why = f"keyed for more than {cfg['tx_timeout']} s"
                 elif st["tx_hz"] and tx_reason(st["tx_hz"]): why = tx_reason(st["tx_hz"])      # locked meanwhile
                 elif st.get("tx_mode_why"): why = st["tx_mode_why"]                              # mode changed on the radio itself
-                elif not a.no_audio_check and not cw_mine() and not kb_mine() and not sv_mine():   # (the CW keyer, PSK31 / RTTY and SSTV make their own audio)
+                elif not a.no_audio_check and not cw_mine() and not kb_mine() and not sv_mine() and not wf_mine():   # (the CW keyer, PSK31 / RTTY, SSTV and the waterfall ID make their own audio)
                     if st["audio"] is None and keyed_for > a.stall:
                         why = "no laptop audio link (start ft897-audio.py on the laptop)"
                     elif st["audio"] is not None and now - max(st["last_audio"], st["key_ts"]) > a.stall:
@@ -2141,10 +2507,14 @@ def cat_client(c, addr):
                         c.sendall((b"set_ptt: 0\n" if text.strip()[:1] in "+;|," else b"") + b"RPRT 0\n"); continue   # un-key another app
                     m_ = re.fullmatch(r"([+;|,]?)(T|\\set_ptt)((?: \w+)?) ([23])", text.strip())
                     if m_: text = f"{m_.group(1)}{m_.group(2)}{m_.group(3)} 1"; line = text.encode()      # PTT on mic / data -> plain PTT
+                if st.get("svl") and tok0(text) in ("F", "\\set_freq"):
+                    if st["keyed"]: c.sendall(b"RPRT -9\n"); continue
+                    sv_set(False, f"{name} tunes the radio")
                 if (st["lsb"] or st["cw"]) and tok0(text) in ("F", "M", "V", "S", "I", "X", "G", "\\set_freq", "\\set_mode", "\\set_vfo", "\\set_split_vfo", "\\set_split_freq", "\\set_split_mode", "\\vfo_op"):
                     if st["keyed"]: c.sendall(b"RPRT -9\n"); continue
                     lsb_set(False, f"{name} sets the radio"); cw_set(0, f"{name} sets the radio")
                 if st["kb"] and tok0(text) in ("M", "\\set_mode"): kb_set(False, f"{name} sets the mode")
+                if st["dv"] and tok0(text) in ("M", "\\set_mode"): dv_set(False, f"{name} sets the mode")
                 if st["sv"] and tok0(text) in ("M", "\\set_mode"): sv_set(False, f"{name} sets the mode")
                 if st["rx"] and tok0(text) in ("M", "\\set_mode"): rx_set(False, f"{name} sets the mode")
                 elif st["rx"] and ip != "127.0.0.1" and tok0(text) in ("F", "\\set_freq"):      # a program on another computer (WSJT-X)
@@ -2161,6 +2531,7 @@ def cat_client(c, addr):
                     pending.append(1)
                 elif v is False and st["keyed"]:
                     drain_tx()                                  # let the last TX audio reach the radio first
+                    dv_end()                                    # RADE: its end-of-over frame
                 tok = text.strip().lstrip("+;|,").split()
                 if tok and tok[0] in ("F", "\\set_freq") and tok[-1].split(".")[0].isdigit(): st["tuned"] = int(tok[-1].split(".")[0])
                 if a.verbose and tok and tok[0] in ("F", "\\set_freq") and tok[-1].split(".")[0].isdigit():
@@ -2251,8 +2622,9 @@ def rx_loop():
                     if m != rxm: rxm = m; rxd = open(RXF, "rb").read(); rxp = 0
                 except OSError: rxd = b""
                 d = rxd[rxp:rxp + FRAME].ljust(FRAME, b"\0"); rxp += FRAME
-            d = inv_rx.process(d) if st["lsb"] else d
-            if st["audio"] is not None: audio_send(b"A", d)
+            d = inv_rx.process(d) if soft_lsb() else d
+            sp = dv_rx(d) if st["dv"] else None
+            if st["audio"] is not None: audio_send(b"A", d if sp is None else sp)
             if taps and not st["keyed"]: tap_feed(b"R", d)
             cw_rx_feed(d); kb_rx_feed(d); sv_rx_feed(d); rx_feed(d)
     while True:
@@ -2265,8 +2637,9 @@ def rx_loop():
             d = pr.stdout.read(FRAME)
             if not d: break
             with lock: c = st["audio"]
-            if st["lsb"] and (c is not None or taps): d = inv_rx.process(d)
-            if c is not None: audio_send(b"A", d)
+            if st["lsb"] and (c is not None or taps) or st.get("svl"): d = inv_rx.process(d)     # (SSTV in LSB: always, the decoder needs it)
+            sp = dv_rx(d) if st["dv"] else None             # FreeDV: decoded speech to the client, the signal itself to the waterfall
+            if c is not None: audio_send(b"A", d if sp is None else sp)
             if taps and not st["keyed"]: tap_feed(b"R", d)     # (during transmit: the transmit audio, from tx_loop)
             cw_rx_feed(d); kb_rx_feed(d); sv_rx_feed(d); rx_feed(d)
         err = pr.stderr.read().decode(errors="replace").strip()
@@ -2275,7 +2648,7 @@ def rx_loop():
 def tx_loop():
     """laptop -> Digirig sound card. Writes one 20 ms frame at a time into a 4 kB pipe, so audio reaches the radio
     within ~0.15 s (a full 64 kB pipe would add 0.7 s and cut off the end of every transmission)."""
-    silence = bytes(FRAME); tone = cwm.Tone(a.rate); gen_t = None; LAT = 0.14
+    silence = bytes(FRAME); tone = cwm.Tone(a.rate); gen_t = None; LAT = 0.14; dv_was = False
     while True:
         dev = wait_card()
         log(f"TX audio to {dev}")
@@ -2310,8 +2683,11 @@ def tx_loop():
                     if taps: tap_feed(b"T", chunk)
                     pr.stdin.write(chunk); pr.stdin.flush(); continue
                 gen_t = None
-                if st["keyed"] and (kb_mine() and st["kb"] or sv_mine() and st["sv"]):   # PSK31 / RTTY / SSTV: the modulator, made here
-                    if sv_mine():
+                if st["keyed"] and (kb_mine() and st["kb"] or sv_mine() and st["sv"] or wf_mine()):   # PSK31 / RTTY / SSTV / waterfall ID: the modulator, made here
+                    if wf_mine():
+                        with wf_lock: tx = wfq["tx"]
+                        amp = wf_amp()
+                    elif sv_mine():
                         with sv_lock: tx = svq["tx"]
                         amp = sv_amp()
                     else:
@@ -2323,6 +2699,7 @@ def tx_loop():
                         st["tx_played"] += FRAME; st["tx_sound"] += FRAME if pk else 0; st["tx_peak"] = max(st["tx_peak"], pk)
                         st["tx_sq"] += sum(x * x for x in smp); st["tx_n"] += len(smp)
                     if taps: tap_feed(b"T", chunk)
+                    if st.get("svl") and sv_mine() or soft_lsb() and wf_mine(): chunk = inv_tx.process(chunk)      # SSTV in LSB / LSB voice (the waterfall shows the tones the right way up)
                     pr.stdin.write(chunk); pr.stdin.flush(); continue
                 with lock:
                     q = st["txq"]
@@ -2344,6 +2721,9 @@ def tx_loop():
                         chunk = silence
                 if taps and st["keyed"]: tap_feed(b"T", chunk)
                 if st["lsb"] and st["keyed"]: chunk = inv_tx.process(chunk)
+                dvk = bool(st["dv"] and st["keyed"])
+                if dvk: chunk = dv_tx(chunk, not dv_was)     # FreeDV: the voice becomes the FreeDV signal (silence goes in too, so it runs on)
+                dv_was = dvk
                 pr.stdin.write(chunk); pr.stdin.flush()     # blocks at the sound card's pace
         except (BrokenPipeError, OSError): pass
         err = pr.stderr.read().decode(errors="replace").strip()
@@ -2413,6 +2793,8 @@ def audio_client(c, addr):
                         if len(q) > pb + TXMAX_EXTRA: del q[:len(q) - pb]      # catch up after a burst
             if limit_drive and st["lsb"] and not st["keyed"] and isinstance(st["client"], dict) and st["client"].get("voice") is False:
                 lsb_leave(True, "a data audio client connected")
+            if limit_drive and st["dv"] and not st["keyed"] and isinstance(st["client"], dict) and st["client"].get("voice") is False:
+                dv_set(False, "a data audio client connected")
             if limit_drive and isinstance(st["client"], dict) and st["client"].get("voice"):
                 dr = (st["client"].get("set") or {}).get("drive")
                 if isinstance(dr, (int, float)) and dr > cfg["max_drive"]:
@@ -2447,7 +2829,7 @@ wlset = dict(WLDEF, drives={}, pat_show=list(PAT_SHOW))
 def wl_drive(L=None):
     """The Drive for a link: its own once set, else the one shared setting (from before links had their own)."""
     return float(wlset["drives"].get(L or wlset["link"], wlset["drive"]))
-wl = {"procs": {}, "by": None, "since": 0.0, "log": collections.deque(maxlen=60), "err": "", "stopping": False}
+wl = {"procs": {}, "calls": 0, "by": None, "since": 0.0, "log": collections.deque(maxlen=60), "err": "", "stopping": False}
 wl_lock = threading.Lock()
 LOOP_IN, LOOP_OUT = "plughw:CARD=Loopback,DEV=1,SUBDEV=0", "plughw:CARD=Loopback,DEV=0,SUBDEV=1"     # xara's capture / playback
 def wl_load():
@@ -2479,6 +2861,7 @@ def wl_save():
 def pat_bin(): return a.pat or shutil.which("pat") or shutil.which("pat-winlink") or "pat"      # (looked up each time: Pat may be upgraded meanwhile)
 def wl_xara(): return os.path.expanduser(a.xara)
 XARA_STATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "xara-state") if a.dummy else os.path.expanduser("~/.local/state/xara")
+XARA_UI = 8090                                      # xara's read-only web page while Winlink runs over xara: http://<pi>:8090/
 WL_LOG = os.path.join(XARA_STATE, "winlink.log"); WL_LOG_MAX = 2_000_000; wl_log_lock = threading.Lock()
 def wl_note(line):
     """A Winlink log line: kept for the panel (last 60) and in WL_LOG on the Pi (the whole run: xara's busy reports,
@@ -2638,6 +3021,7 @@ def wl_take_radio(stop_voice):
     if st["lsb"]: lsb_leave(True, "Winlink started")
     if st["cw"]: cw_leave(True, "Winlink started")
     if st["kb"]: kb_set(False, "Winlink started")
+    if st["dv"]: dv_set(False, "Winlink started")
     if st["sv"]: sv_set(False, "Winlink started")
     if st["rx"]: rx_set(False, "Winlink started")
     return ""
@@ -2672,7 +3056,8 @@ def wl_modem_start(L):
     else:
         name, cmd = "xara", [wl_xara(), "--call", wlset["call"].split("-")[0], *(["--hf", str(wlset["bw"])] if L == "hf" else ["--fm", wlset["fm"]]), "--audio", "alsa",
                              "--capture", LOOP_IN, "--playback", LOOP_OUT, "--radio", "--ptt", f"rigctld:127.0.0.1:{a.cat_port}", "--drive-db", f"{wl_drive(L):g}",
-                             "--addr", "127.0.0.1", "--kiss-port", "off", "--tx-buffer-ms", "120", "--state-dir", XARA_STATE]
+                             "--addr", "127.0.0.1", "--kiss-port", "off", "--tx-buffer-ms", "120", "--state-dir", XARA_STATE,
+                             "--ui-port", str(XARA_UI), "--ui-addr", "0.0.0.0"]     # xara's own page, read-only (never --ui-control: that could key the radio)
         if fk: cmd = fk + ["xara"]
     with wl_lock:
         e = "" if "audio" in wl["procs"] else wl_spawn("audio", audio)
@@ -2747,7 +3132,10 @@ def pat_hook(path):
     u = urllib.parse.urlsplit(path); q = urllib.parse.parse_qs(u.query)
     if u.path == "/api/rmslist":
         L = PAT_LIST.get((q.get("mode") or [""])[0])
-        if L: threading.Thread(target=wl_switch, args=(L, None, "picked in Pat"), daemon=True).start()
+        if L and wl.get("calls"):                   # a call is under way: Pat's page also asks for a list when its Connect window
+            if L != wlset["link"]:                  # opens or its Transport box changes, and switching would stop the modem mid-call
+                wl_note(f"{time.strftime('%H:%M:%S')} bridge: not changing to {WL_LINKS[L]} during a call (the gateway list still shows)")
+        elif L: threading.Thread(target=wl_switch, args=(L, None, "picked in Pat"), daemon=True).start()
     elif u.path == "/api/connect":
         url = (q.get("url") or [""])[0]; sch = url.split(":", 1)[0].lower(); L = PAT_SCHEME.get(sch)
         if L is None and sch: return 400, f"{sch} is not available on this Pi: use VARA HF, VARA FM, AX.25, ARDOP or Telnet"
@@ -2805,7 +3193,7 @@ def pat_pipe(src, dst):
         try: s.shutdown(socket.SHUT_RDWR)
         except OSError: pass
 def pat_client(c):
-    up = None
+    up = None; call = False
     try:
         c.settimeout(30); buf = b""
         while b"\r\n\r\n" not in buf:
@@ -2816,6 +3204,9 @@ def pat_client(c):
         try: method, path, ver = lines[0].split(" ", 2)
         except ValueError: return
         ws = any(l.lower().startswith("upgrade:") and "websocket" in l.lower() for l in lines[1:])
+        if method == "GET" and path.split("?")[0] == "/api/connect":   # Pat answers a Connect only when the call is over
+            with wl_lock: wl["calls"] = wl.get("calls", 0) + 1
+            call = True
         r = pat_hook(path) if method == "GET" else None
         if r:
             body = json.dumps({"error": r[1]}).encode()
@@ -2827,6 +3218,8 @@ def pat_client(c):
         t = threading.Thread(target=pat_pipe, args=(c, up), daemon=True); t.start(); pat_pipe(up, c)
     except OSError: pass
     finally:
+        if call:
+            with wl_lock: wl["calls"] = max(0, wl.get("calls", 0) - 1)
         for s in (c, up):
             try: s and s.close()
             except OSError: pass
@@ -2870,7 +3263,7 @@ def wl_state():
     with wl_lock:
         on = bool(wl["procs"]); alive = {k: v.poll() is None for k, v in wl["procs"].items()}
         return {**wlset, "drive": wl_drive(), "shared_drive": wlset["drive"], "advice": advice, "on": on, "alive": alive, "by": label_of(wl["by"]) if wl["by"] else None, "since": int(time.time() - wl["since"]) if on else 0,
-                "err": wl["err"], "log": list(wl["log"])[-12:], "pat_port": a.pat_port, "missing": wl_missing(), "link_name": wl_link_name()}
+                "err": wl["err"], "log": list(wl["log"])[-12:], "pat_port": a.pat_port, "xara_port": XARA_UI, "missing": wl_missing(), "link_name": wl_link_name()}
 # ---------------------------------------------------------------- the Mail tab (ft897_mail.py): Pat's mailbox through Pat's own API
 # Pat keeps the mailbox and does the Winlink side. While Winlink runs, the Mail tab uses that Pat. Otherwise the bridge starts
 # a "mail Pat" when the tab opens: Pat with no radio, no modems and no listeners (it can't transmit, and the bridge never asks
@@ -3121,6 +3514,7 @@ def fl_on(ip=None, stop_voice=False):
     if st["lsb"]: lsb_leave(True, "fldigi chosen")
     if st["cw"]: cw_leave(True, "fldigi chosen")
     if st["kb"]: kb_set(False, "fldigi chosen")
+    if st["dv"]: dv_set(False, "fldigi chosen")
     if st["sv"]: sv_set(False, "fldigi chosen")
     if st["rx"]: rx_set(False, "fldigi chosen")
     r = rig.cmd("M PKTUSB 0")[0]
@@ -3385,8 +3779,28 @@ def pk_term(t):
     t = t.replace("\r\n", "\n").replace("\r", "\n")
     t = "".join(ch for ch in t if ch in "\n\t" or " " <= ch <= "~" or ch >= "\xa0")
     with pk_lock: pk["term"] = (pk["term"] + t)[-20000:]
+pk_raw = collections.deque(maxlen=16)                 # [time, "Via A,B <", "Via A*,B <"] from raw frames not yet matched to a monitor line
+
+def pk_mark(line):
+    """(pk_lock held) A received monitor line with a * after each digipeater that had already repeated the frame (from the raw frame Dire Wolf
+    sends next to it), e.g. "Via DIGI1*,DIGI2": the last starred one is the station actually heard."""
+    now = time.time()
+    for r in list(pk_raw):                              # (oldest first)
+        if now - r[0] < 2 and r[1] in line:
+            pk_raw.remove(r); return line.replace(r[1], r[2], 1)
+    return line
+
+def pk_raw_frame(data):
+    a = agw.addrs(data[1:])
+    if not a or not any(h for _, h in a[2]): return
+    frm, to, digis = a
+    plain = f"Fm {frm} To {to} Via {','.join(c for c, _ in digis)} <"
+    marked = f"Fm {frm} To {to} Via {','.join(c + '*' if h else c for c, h in digis)} <"
+    with pk_lock: pk_raw.append([time.time(), plain, marked])       # (Dire Wolf sends it just before the monitor line)
+
 def pk_frame(kind, frm, to, data):
     """From Dire Wolf's AGW port (its reader thread)."""
+    if kind == "K": return pk_raw_frame(data)
     txt = data.decode("latin-1", "replace")
     if kind == "C":
         with pk_lock: pk["conn"] = {"call": frm, "since": time.time()}; pk["want"] = None; pk["active"] = time.time()
@@ -3406,7 +3820,8 @@ def pk_frame(kind, frm, to, data):
     elif kind in "UIST":
         if kind != "T" and pk_heard.frame(frm, to, txt, pkset["freq"], time.time(), {pkset["call"]}): pk_gw["dirty"] = True
         if pkset["monitor"] or kind == "T":
-            with pk_lock: pk["mon"].append(f"{time.strftime('%H:%M:%S')} " + txt.strip("\0 \r\n").replace("\r", " ")[:300])
+            line = f"{time.strftime('%H:%M:%S')} " + txt.strip("\0 \r\n").replace("\r", " ")[:300]
+            with pk_lock: pk["mon"].append(pk_mark(line) if kind != "T" else line)          # (T: our own, not repeated yet)
     elif kind == "y":
         try: pk["queued"] = struct.unpack("<I", data[:4])[0]
         except struct.error: pass
@@ -3457,7 +3872,7 @@ def pk_start(ip, stop_voice=False):
     if why: return 1, why.replace("fldigi", "the packet terminal")
     if st["lsb"]: lsb_leave(False, "packet terminal started")
     if st["cw"]: cw_leave(False, "packet terminal started")
-    for k, f in (("kb", kb_set), ("sv", sv_set), ("rx", rx_set), ("fl", fl_set)):
+    for k, f in (("kb", kb_set), ("sv", sv_set), ("rx", rx_set), ("fl", fl_set), ("dv", dv_set)):
         if st[k]: f(False, "packet terminal started")
     for c in (f"F {pkset['freq']}", "M FM 0"):
         r = rig.cmd(c)[0]
@@ -3487,7 +3902,7 @@ def pk_start(ip, stop_voice=False):
             try: c = agw.Client(PK_AGW, pk_frame, pk_closed)
             except OSError as x: e = f"Dire Wolf's AGW port: {x}"; continue
             with pk_lock: pk["agw"] = c
-            c.send("m"); e = ""; break
+            c.send("m"); c.send("k"); e = ""; break       # monitor text, and raw frames (for which digipeater repeated each one)
         if not pk_running(): e = pk["err"] or "Dire Wolf stopped"; break
     else: e = "Dire Wolf's AGW port did not open"
     if e: pk["err"] = e; pk_stop(e); return 1, e
@@ -4079,6 +4494,7 @@ def ap_start(ip, stop_voice=False):
     if st["lsb"]: lsb_leave(False, "APRS started")
     if st["cw"]: cw_leave(False, "APRS started")
     if st["kb"]: kb_set(False, "APRS started")
+    if st["dv"]: dv_set(False, "APRS started")
     if st["sv"]: sv_set(False, "APRS started")
     if st["rx"]: rx_set(False, "APRS started")
     for c in (f"F {apset['freq']}", "M FM 0"):
@@ -4410,11 +4826,12 @@ def poller():
             c, v = rig.cmd("m")
             if c == 0:
                 r["mode"] = v.get("Mode"); r["passband"] = v.get("Passband")
-                why = acc.mode_reason("DLSB" if st["lsb"] else "DCW" if st["cw"] else "DKB" if st["kb"] and r["mode"] == "PKTUSB" else "DSV" if st["sv"] and r["mode"] == "PKTUSB" else "DRX" if st["rx"] and r["mode"] == rx_mode() else "DFL" if st["fl"] and r["mode"] == "PKTUSB" else r["mode"])          # (the mode just read, not the last one)
+                why = acc.mode_reason("DLSB" if st["lsb"] else "DCW" if st["cw"] else "DKB" if st["kb"] and r["mode"] == "PKTUSB" else "DSV" if st["sv"] and r["mode"] == "PKTUSB" else "DRX" if st["rx"] and r["mode"] == rx_mode() else "DFL" if st["fl"] and r["mode"] == "PKTUSB" else "DDV" if st["dv"] and r["mode"] == "PKTUSB" else r["mode"])          # (the mode just read, not the last one)
                 if st["keyed"] and why: st["tx_mode_why"] = why                 # the watchdog un-keys
                 if st["lsb"] and r["mode"] != "PKTUSB" and not st["keyed"] and time.time() - st["lsb_at"] > 2: lsb_set(False, f"the radio is in {r['mode']}")
                 if st["cw"] and r["mode"] != "PKTUSB" and not st["keyed"] and time.time() - st["cw_at"] > 2: cw_set(0, f"the radio is in {r['mode']}")
                 if st["kb"] and r["mode"] != "PKTUSB" and not st["keyed"] and time.time() - st["kb_at"] > 2: kb_set(False, f"the radio is in {r['mode']}")
+                if st["dv"] and r["mode"] != "PKTUSB" and not st["keyed"] and time.time() - st["dv_at"] > 2: dv_set(False, f"the radio is in {r['mode']}")
                 if st["sv"] and r["mode"] != "PKTUSB" and not st["keyed"] and time.time() - st["sv_at"] > 2: sv_set(False, f"the radio is in {r['mode']}")
                 if st["rx"] and r["mode"] != rx_mode() and not st["keyed"] and time.time() - st["rx_at"] > 2: rx_set(False, f"the radio is in {r['mode']}")
                 if st["fl"] and r["mode"] != "PKTUSB" and not st["keyed"] and time.time() - st["fl_at"] > 2: fl_set(False, f"the radio is in {r['mode']}")
@@ -4550,7 +4967,7 @@ def release_control(ip):
 # ---------------------------------------------------------------- web panel
 MODES = RADIO.modes
 if RADIO.key == "ft891": acc.MODE_NAME.update(PKTUSB="DATA-U", PKTLSB="DATA-L", FMN="FM-N")
-def cur_mode(): return "DLSB" if st["lsb"] else "DCW" if st["cw"] else "DKB" if st["kb"] else "DSV" if st["sv"] else "DRX" if st["rx"] else "DFL" if st["fl"] else st["rig"].get("mode")     # the mode as the panel shows it
+def cur_mode(): return "DLSB" if st["lsb"] else "DCW" if st["cw"] else "DKB" if st["kb"] else "DSV" if st["sv"] else "DRX" if st["rx"] else "DFL" if st["fl"] else "DDV" if st["dv"] else st["rig"].get("mode")     # the mode as the panel shows it
 PANEL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "panel.html")
 
 def web_ptt(ip, on, start=False):
@@ -4574,11 +4991,16 @@ def web_ptt(ip, on, start=False):
         if c != 0: set_keyed(False, None); return c, f"radio refused PTT (RPRT {c})"
         log(f"radio KEYED from the web panel ({host_name(ip)})")
         return 0, ""
-    with lock: mine = st["keyed"] and st["keyed_by"] == who
+    with lock:
+        mine = st["keyed"] and st["keyed_by"] == who
+        # the release below takes up to ~2 s (queued voice 0.8 s + RADE's end-of-over frame, limit 1 s): the watchdog's
+        # "PTT button stopped" check must not cut it short (it would drop the call sign); every other check still runs
+        if mine: st["web_ptt_seen"] = time.time() + 2.5
     if not mine: return 0, ""
     # voice: the microphone never goes silent, so play only what was already queued when the button was released
     with lock: q = len(st["txq"]) / (a.rate * 2)
     time.sleep(min(q + 0.1, 0.8))
+    dv_end()                                                  # RADE: its end-of-over frame first
     c, _ = rig.cmd("T 0")
     set_keyed(False, who)
     if c != 0: safety_unkey("T 0 from the web panel failed")
@@ -4674,9 +5096,13 @@ def rep_tune(i):
     if x["mode"] == "DCW":
         if st["cw"]: return rig.cmd(f"F {raw_hz(x['freq'])}")[0], ""
         return cw_on(x["freq"])
+    if x["mode"] == "DDV":
+        c, e = dv_on()
+        return (c, e) if c else (rig.cmd(f"F {x['freq']}")[0], "")
     if st["lsb"]: lsb_set(False, "a favorite was chosen")
     if st["cw"]: cw_set(0, "a favorite was chosen")
     if st["kb"]: kb_set(False, "a favorite was chosen")
+    if st["dv"]: dv_set(False, "a favorite was chosen")
     if st["sv"]: sv_set(False, "a favorite was chosen")
     if st["rx"]: rx_set(False, "a favorite was chosen")
     if st["fl"]: fl_set(False, "a favorite was chosen")
@@ -4749,10 +5175,12 @@ def web_cmd(ip, j, admin=False):
         if j["mode"] == "DSV": return sv_on()
         if j["mode"] == "DRX": return rx_on()
         if j["mode"] == "DFL": return fl_on(ip, j.get("stop_voice") is True)
-        if st["lsb"] or st["cw"] or st["kb"] or st["sv"] or st["rx"] or st["fl"]:
+        if j["mode"] == "DDV": return dv_on()
+        if st["lsb"] or st["cw"] or st["kb"] or st["sv"] or st["rx"] or st["fl"] or st["dv"]:
             if st["keyed"]: return 1, "transmitting"
             lsb_leave(True, f"{j['mode']} chosen"); cw_leave(True, f"{j['mode']} chosen")
             if st["kb"]: kb_set(False, f"{j['mode']} chosen")
+            if st["dv"]: dv_set(False, f"{j['mode']} chosen")
             if st["sv"]: sv_set(False, f"{j['mode']} chosen")
             if st["rx"]: rx_set(False, f"{j['mode']} chosen")
             if st["fl"]: fl_set(False, f"{j['mode']} chosen")
@@ -4817,7 +5245,7 @@ def state_for(ip, role=""):
         cats = [{"ip": v["ip"], "name": host_name(v["ip"]), "since": int(now - v["since"])}
                 for v in st["cat_clients"].values() if v["ip"] != "127.0.0.1"]
         panels = [{"ip": k, "name": v["name"]} for k, v in st["panels"].items() if now - v["seen"] < 5]
-        return {"bridge": VERSION, "release": RELEASE, "radio": {"key": RADIO.key, "name": RADIO.name, "min": RADIO.min_hz, "max": RADIO.max_hz, "caps": RADIO.caps, "ticks": RADIO.ticks, "problem": radio.check()}, "you": ip, "rig_ok": st["rig_ok"] and not st["cat_dead"], "rig": {**st["rig"], "freq": hz, "mode": "DLSB" if st["lsb"] else "DCW", "dial": st["rig"].get("freq")} if st["lsb"] or st["cw"] else {**st["rig"], "mode": "DKB" if st["kb"] else "DSV" if st["sv"] else "DRX" if st["rx"] else "DFL", "dial": st["rig"].get("freq")} if (st["kb"] or st["sv"] or st["rx"] or st["fl"]) and st["rig"].get("mode") == "PKTUSB" or st["rx"] and st["rig"].get("mode") == rx_mode() else dict(st["rig"]), "lsb": st["lsb"], "cw": cw_state(), "kb": kb_state(), "sv": sv_state(), "rx": rx_state(), "fl": fl_state(), "packet": pk_state_all(), "sched": sched_state(), "winlink": wl_state(), "drive_advice": {k: adv_for(k) for k in ADV_MODES}, "aprs": ap_summary(), "rpt": {**st["rpt"], "tx": tx_freq(hz, st["rig"].get("mode")) if hz else 0},
+        return {"bridge": VERSION, "release": RELEASE, "radio": {"key": RADIO.key, "name": RADIO.name, "min": RADIO.min_hz, "max": RADIO.max_hz, "caps": RADIO.caps, "ticks": RADIO.ticks, "problem": radio.check()}, "you": ip, "rig_ok": st["rig_ok"] and not st["cat_dead"], "rig": {**st["rig"], "freq": hz, "mode": "DLSB" if st["lsb"] else "DCW", "dial": st["rig"].get("freq")} if st["lsb"] or st["cw"] else {**st["rig"], "freq": hz, "mode": "DKB" if st["kb"] else "DSV" if st["sv"] else "DRX" if st["rx"] else "DFL" if st["fl"] else "DDV", "dial": st["rig"].get("freq")} if (st["kb"] or st["sv"] or st["rx"] or st["fl"] or st["dv"]) and st["rig"].get("mode") == "PKTUSB" or st["rx"] and st["rig"].get("mode") == rx_mode() else dict(st["rig"]), "lsb": st["lsb"], "cw": cw_state(), "kb": kb_state(), "sv": sv_state(), "rx": rx_state(), "fl": fl_state(), "dv": dv_state(), "wf": wf_state(), "packet": pk_state_all(), "sched": sched_state(), "winlink": wl_state(), "drive_advice": {k: adv_for(k) for k in ADV_MODES}, "aprs": ap_summary(), "rpt": {**st["rpt"], "tx": tx_freq(hz, st["rig"].get("mode")) if hz else 0},
                 "rig_age": round(now - st["rig"].get("ts", 0), 1), "rit": st["rit"], "smeter_live": st.get("smeter_live", False),
                 "rep_v": rep["v"], "dcs_codes": DCS, "listening": st["audio"] is not None,
                 "client": st.get("client") if st["audio"] is not None and now - st.get("client_ts", 0) < 5 else None,
@@ -4909,12 +5337,22 @@ class Web(BaseHTTPRequestHandler):
         if self.path == "/api/state":
             ip, _ = self.ident(); return self.reply(200, state_for(ip, acc.role(self.token(), ip)))
         if self.path == "/api/aprs": return self.reply(200, ap_full())
+        if self.path.startswith("/api/wfid/preview.png?"):           # the picture as it will look on a waterfall
+            q = urllib.parse.parse_qs(self.path.split("?", 1)[1]); L, why = wfm.lines_of((q.get("text") or [""])[0], my_call() or "N0CALL")
+            return self.reply(200, svm.png(wfm.preview_rows(L)), "image/png") if L else self.reply(400, {"error": why})
+        if self.path == "/api/freedv/stations": return self.reply(200, {"stations": REP.stations(), "rep": REP.state(), "now": time.time()})
         if self.path.split("?")[0] == "/wefax/live.png":
             d = fax_live_png(); return self.reply(200, d, "image/png") if d else self.reply(404, {"error": "no chart coming in"})
         m = re.fullmatch(r"/wefax/(original/)?" + FAX_NAME, self.path.split("?")[0])
         if m:
             try:
                 with open(os.path.join(FAX_ORIG if m[1] else FAX_DIR, m[2]), "rb") as f: return self.reply(200, f.read(), "image/png")
+            except OSError: return self.reply(404, {"error": "not found"})
+        m = re.fullmatch(r"/sstv/cards/(.+)\.png", urllib.parse.unquote(self.path.split("?")[0]))
+        if m:
+            if m[1] not in card_list(): return self.reply(404, {"error": "no such card"})
+            try:
+                with open(os.path.join(SV_CARDS, m[1] + ".png"), "rb") as f: return self.reply(200, f.read(), "image/png")
             except OSError: return self.reply(404, {"error": "not found"})
         if self.path.split("?")[0] == "/sstv/live.png":
             d = sv_live_png(); return self.reply(200, d, "image/png") if d else self.reply(404, {"error": "no picture coming in"})
@@ -5009,7 +5447,7 @@ class Web(BaseHTTPRequestHandler):
             if not allowed(ip):
                 if self.path == "/api/ptt" and not j.get("on"): return self.reply(200, {"ok": True})
                 return self.reply(403, {"error": why_not()})
-            if self.path in ("/api/ptt", "/api/aprs", "/api/winlink", "/api/rx", "/api/sstv", "/api/kb", "/api/cw", "/api/fl", "/api/packet") \
+            if self.path in ("/api/ptt", "/api/aprs", "/api/winlink", "/api/rx", "/api/sstv", "/api/kb", "/api/cw", "/api/fl", "/api/packet", "/api/dv", "/api/wfid") \
                     and not (self.path == "/api/rx" and j.get("op") in ("fax_start", "fax_delete", "fax_turn")):    # (starting a chart by hand helps a scheduled run)
                 st["user_at"] = time.time()                  # someone is using the radio: the scheduler steps back
             if self.path == "/api/ptt":
@@ -5035,6 +5473,12 @@ class Web(BaseHTTPRequestHandler):
                 if c == 0 and isinstance(err, dict): return self.reply(200, {"ok": True, **err})
             elif self.path == "/api/sstv":
                 c, err = sv_op(ip, j, admin)
+                if c == 0 and isinstance(err, dict): return self.reply(200, {"ok": True, **err})
+            elif self.path == "/api/wfid":
+                c, err = wf_op(ip, j, admin)
+                if c == 0 and isinstance(err, dict): return self.reply(200, {"ok": True, **err})
+            elif self.path == "/api/dv":
+                c, err = dv_op(ip, j)
                 if c == 0 and isinstance(err, dict): return self.reply(200, {"ok": True, **err})
             elif self.path == "/api/kb":
                 c, err = kb_op(ip, j, admin)
@@ -5111,7 +5555,7 @@ def on_stop(signum, frame):
     log("bridge stopped"); os._exit(0)
 
 if __name__ == "__main__":
-    acc.load(); rpt_load(); cw_load(); wl_load(); ap_load(); adv_load(); kb_load(); sv_load(); rx_load(); bc_load(); sched_load(); fl_load(); pk_load(); cw_dec.set_f(cwset["pitch"])
+    acc.load(); rpt_load(); cw_load(); wl_load(); ap_load(); adv_load(); kb_load(); sv_load(); wf_load(); rx_load(); bc_load(); sched_load(); fl_load(); dv_load(); pk_load(); cw_dec.set_f(cwset["pitch"])
     if acc.problem: log(acc.problem + ": no transmitting until the administration page is saved")
     signal.signal(signal.SIGTERM, on_stop); signal.signal(signal.SIGINT, on_stop)
     log(f"W5PL FT-897D network bridge {VERSION} (yaesu-netradio {RELEASE})" + (f", radio {RADIO.name}" if RADIO.key != "ft897d" else "") + (" (DUMMY test mode)" if a.dummy else ""))
@@ -5120,6 +5564,6 @@ if __name__ == "__main__":
             try: fn()
             except Exception as e:
                 import traceback; log(f"{fn.__name__} failed: {e!r}\n{traceback.format_exc()}"); time.sleep(2)
-    for fn in (rig_loop, watchdog, cat_server, audio_server, rx_loop, tx_loop, poller, web_server, cw_loop, cw_rx_loop, kb_loop, kb_rx_loop, sv_loop, sv_rx_loop, tls_server, rx_dec_loop, sched_loop, prop_loop, fl_loop, pk_loop, ap_kiss_loop, ap_is_loop, ap_house_loop):
+    for fn in (rig_loop, watchdog, cat_server, audio_server, rx_loop, tx_loop, poller, web_server, cw_loop, cw_rx_loop, kb_loop, kb_rx_loop, sv_loop, sv_rx_loop, tls_server, rx_dec_loop, sched_loop, prop_loop, fl_loop, pk_loop, ap_kiss_loop, ap_is_loop, ap_house_loop, rep_loop, wf_loop):
         threading.Thread(target=supervised, args=(fn,), daemon=True).start()
     while True: time.sleep(3600)

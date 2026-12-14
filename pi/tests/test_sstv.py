@@ -73,5 +73,56 @@ t("... with a certificate made on the Pi, key not readable by others",os.path.ex
 r=sv(op="set",keep=10); t("keep setting",r[0]==200 and SV()["keep"]==10)
 r=cmd(a="mode",mode="DKB"); time.sleep(.8); t("PSK/RTTY switches SSTV off",not SV()["on"] and st(A)["kb"]["on"])
 r=cmd(a="mode",mode="USB"); time.sleep(.6)
+# LSB, as SSTV is sent on 40 and 80 m: the dial 3 kHz below the frequency shown, the audio turned over both ways
+from ft897_lsb import Invert
+def raw(c):
+    so=socket.create_connection(("127.0.0.1",14635),3); so.sendall(c.encode()+b"\n"); time.sleep(.15); r_=so.recv(999).decode(); so.close(); return r_.strip()
+def decode(b):
+    pc=array.array("h",b[:len(b)//2*2]); g=[]; rx_=V.SstvRx(on_done=lambda r: g.append([list(row) for row in r.rows]))
+    xs=[(pc[i]+pc[i+1]+pc[i+2]+pc[i+3])/4 for i in range(0,len(pc)-3,4)]
+    for i in range(0,len(xs),480): rx_.feed(xs[i:i+480])
+    rx_.feed([0.0]*24000); return g
+cmd(a="freq",hz=7171000); cmd(a="mode",mode="DSV"); time.sleep(.5)
+w=waitfor(lambda: SV()["lsb"],4); x=st(A)
+t("SSTV on 7.171 MHz: LSB by itself (Auto: below 10 MHz)",w is not None and x["sv"]["side"]=="auto" and x["rig"]["freq"]==7171000 and raw("f")=="7168000",(x["sv"].get("lsb"),x["rig"]["freq"],raw("f")))
+s36=V.Sstv("robot36"); aud=Invert().process(bytes(48000)+s36.audio(card,48000,0.3)+bytes(48000))     # (an LSB picture, heard with the dial 3 kHz low)
+n0=sum(1 for p in SV()["pictures"] if not p["sent"])
+open(RXF+".tmp","wb").write(aud); os.replace(RXF+".tmp",RXF)
+w=waitfor(lambda: sum(1 for p in SV()["pictures"] if not p["sent"])>n0,60)
+t("... an LSB picture is received",w is not None and [p for p in SV()["pictures"] if not p["sent"]][0]["mode"]=="Robot 36",SV()["rx"])
+p0=mark(); r=sv(op="send",mode="robot36",rgb=rgb); waitfor(lambda: st(A)["keyed"],5); w=waitfor(lambda: not st(A)["keyed"],50); time.sleep(.5)
+d=open(RAW,"rb").read()[p0:]
+g_lsb=decode(Invert().process(d)); g_usb=decode(d)
+t("... a picture sent goes out in LSB (it decodes once turned back over, as an LSB receiver hears it)",r[0]==200 and w is not None and g_lsb and err(g_lsb[0],card)<14,(r,w,len(g_lsb),err(g_lsb[0],card) if g_lsb else None))
+t("... and not in USB",not g_usb or err(g_usb[0],card)>40,(len(g_usb),err(g_usb[0],card) if g_usb else None))
+t("... the transmit frequency checked is the one shown",x["access"]["tx_why"]=="",x["access"]["tx_why"])
+cmd(a="freq",hz=14230000); w=waitfor(lambda: not SV()["lsb"] and st(A)["rig"]["freq"]==14230000,4)     # (the next poll of the radio settles the frequency shown)
+t("14.230 MHz: back to USB by itself, the dial on the frequency",w is not None and st(A)["rig"]["freq"]==14230000 and raw("f")=="14230000",(st(A)["rig"]["freq"],raw("f")))
+sv(op="set",side="LSB"); w=waitfor(lambda: SV()["lsb"] and st(A)["rig"]["freq"]==14230000,4)
+t("LSB chosen on 14.230: the dial 3 kHz below, 14.230 still shown",w is not None and st(A)["rig"]["freq"]==14230000 and raw("f")=="14227000",(st(A)["rig"]["freq"],raw("f")))
+sv(op="set",side="USB"); cmd(a="freq",hz=7171000); time.sleep(1.5)
+t("USB chosen: stays USB on 7.171",not SV()["lsb"] and raw("f")=="7171000",(SV()["lsb"],raw("f")))
+sv(op="set",side="auto"); w=waitfor(lambda: SV()["lsb"],4)
+cmd(a="mode",mode="USB"); time.sleep(.8); x=st(A)
+t("leaving SSTV in LSB: the dial back on the frequency shown",w is not None and x["rig"]["mode"]=="USB" and x["rig"]["freq"]==7171000 and raw("f")=="7171000" and not x["sv"]["lsb"],(x["rig"],raw("f")))
+# saved cards: kept on the Pi by name, served back, chosen one remembered; bad names and data refused
+import zlib
+def png1(r,g,b):
+    raw_=b"".join(b"\x00"+bytes([r,g,b])*4 for _ in range(4))
+    ch=lambda k,d: struct.pack(">I",len(d))+k+d+struct.pack(">I",zlib.crc32(k+d)&0xffffffff)
+    return b"\x89PNG\r\n\x1a\n"+ch(b"IHDR",struct.pack(">IIBBBBB",4,4,8,2,0,0,0))+ch(b"IDAT",zlib.compress(raw_))+ch(b"IEND",b"")
+P1=png1(255,0,0)
+r=sv(op="card_save",name="CQ card",png=base64.b64encode(P1).decode()); time.sleep(.3)
+t("a card saved (outside SSTV mode too)",r[0]==200 and "CQ card" in SV()["cards"],(r,SV()["cards"]))
+r=req(A,"/sstv/cards/CQ%20card.png"); t("... served back as it was",r[0]==200,r[0])
+t("... bad names refused",sv(op="card_save",name="../x",png=base64.b64encode(P1).decode())[0]==409 and sv(op="card_save",name="",png=base64.b64encode(P1).decode())[0]==409)
+t("... not a PNG refused",sv(op="card_save",name="bad",png=base64.b64encode(b"GIF89a....").decode())[0]==409)
+t("... no files outside the cards",req(A,"/sstv/cards/..%2Fsettings.png")[0]==404 and req(A,"/sstv/cards/nope.png")[0]==404)
+r=sv(op="set",card="CQ card"); time.sleep(.3); t("... the chosen card remembered",SV()["card"]=="CQ card" and json.load(open("sstv.json")).get("card")=="CQ card",SV()["card"])
+sv(op="card_save",name="73",png=base64.b64encode(png1(0,0,255)).decode()); time.sleep(.3)
+t("... listed by name",SV()["cards"]==["73","CQ card"],SV()["cards"])
+r=sv(op="card_delete",name="CQ card"); time.sleep(.3)
+t("... deleted, and no longer the chosen one",r[0]==200 and SV()["cards"]==["73"] and SV()["card"]=="",(r,SV()["cards"],SV()["card"]))
+t("... deleting one that is not there refused",sv(op="card_delete",name="nope")[0]==409)
 log=open("log_"+os.path.basename(sys.argv[0])[:-3]+".txt").read(); t("no tracebacks",log.count("Traceback")==0)
 print(f"{ok} passed, {bad} failed")

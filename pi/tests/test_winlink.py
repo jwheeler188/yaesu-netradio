@@ -1,4 +1,4 @@
-import urllib.parse
+import threading, urllib.parse
 src=open("acctest.py").read().split("# ---- 1 other websites")[0]; exec(src)
 # Winlink on the Pi: start/stop, the local audio link, keying over CAT, take-over. Needs the loopback card (snd-aloop) and
 # the bridge started with FT897_WL_FAKE=wl_fake.py FT897_WL_CAT=14633 --xara <any executable file> --pat python3 --pat-port 18092.
@@ -90,6 +90,7 @@ def pat(path):
 def procs(): return subprocess.run(["ps","-eo","args"],capture_output=True,text=True).stdout
 wl(op="set",link="hf",bw=2300,drive=-8); r=wl(op="start"); time.sleep(4); x=W_()
 t("VARA HF running, Pat's page answers through the bridge",r[0]==200 and x["on"] and pat("/")==(200,"fake Pat"),x["alive"])
+t("... the panel is told xara's page port",x.get("xara_port")==8090,x.get("xara_port"))
 def ui():
     c=http.client.HTTPConnection("127.0.0.1",18092,timeout=20); c.request("GET","/ui",headers={"Accept-Encoding":"gzip, deflate"}); r=c.getresponse(); b=r.read().decode(); return b
 def opts(b, sel): i=b.index('id="'+sel+'"'); return re.findall(r'<option value="([^"]*)"', b[i:b.index("</select>",i)])
@@ -114,6 +115,11 @@ t("packet picked in Pat: Dire Wolf instead of xara",x["link"]=="packet" and set(
 t("... its audio turned down by Drive (-8 dB)","ft897-winlink-audio.py --port 14634 --name Winlink on the Pi (Dire Wolf) --gain-db -8" in procs())
 r=pat("/api/connect?url="+urllib.parse.quote("varahf:///N0CALL?bw=500&freq=7101.5")); waitfor(lambda: st(A)["rig"]["mode"]=="PKTUSB", 8); x=W_(); s=st(A)
 t("Connect with VARA HF 500: switched first, then passed on to Pat",r==(200,"fake Pat") and x["link"]=="hf" and x["bw"]==500 and "xara" in x["alive"] and s["rig"]["mode"]=="PKTUSB",(r,x["link"],x["bw"],s["rig"]["mode"]))
+th=threading.Thread(target=pat,args=("/api/connect?url="+urllib.parse.quote("varahf:///N0CALL?bw=500&freq=7101.5&hold=1"),)); th.start(); time.sleep(1.5)
+pat("/api/rmslist?mode=ardop"); time.sleep(3); x=W_()
+t("during a call, Pat asking for the ARDOP list doesn't stop xara",x["link"]=="hf" and "xara" in x["alive"] and "ardop" not in x["alive"],(x["link"],x["alive"]))
+t("... it says why in the log",any("not changing to ARDOP" in l for l in x["log"]),x["log"][-3:])
+th.join()
 pat("/api/rmslist?mode=ardop"); time.sleep(4); x=W_(); s=st(A)
 t("ARDOP picked in Pat: ardopcf runs, radio in DIG",x["link"]=="ardop" and set(x["alive"])=={"audio","ardop","pat"} and s["rig"]["mode"]=="PKTUSB" and x["link_name"]=="ARDOP",(x["link"],x["alive"],s["rig"]["mode"]))
 time.sleep(2); t("... its audio link is named for ARDOP, not xara","(ARDOP)" in (st(A)["audio"] or {}).get("name","") and "xara" not in (st(A)["audio"] or {}).get("name",""),st(A)["audio"])

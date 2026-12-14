@@ -92,6 +92,7 @@ a.btn { color: var(--dim); font-size: 13px; text-decoration: none; padding: 4px 
 .svgal a.sent img { outline: 2px solid var(--warn); }
 .rxtabs button.on, .rxbands button.on { background: var(--on); border-color: var(--accent); }
 #rxblist tr.cur td { background: var(--on); }
+#dvstl tr.cur td { background: var(--on); } #dvstl tr.tx td { color: var(--warn); font-weight: 600; } #dvstl tr.old td { opacity: .6; }
 #rxfgal img { height: 120px; object-fit: cover; object-position: top left; }
 #fxview { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,.88); display: flex; flex-direction: column; }
 #fxview[hidden] { display: none; }
@@ -134,6 +135,8 @@ a.btn { color: var(--dim); font-size: 13px; text-decoration: none; padding: 4px 
 #cwtext { flex: 1; min-width: 120px; font-family: ui-monospace, Menlo, Consolas, monospace; text-transform: uppercase; }
 .cwq { font: 14px ui-monospace, Menlo, Consolas, monospace; min-height: 20px; margin: 6px 0; word-break: break-word; }
 #cwsent { color: var(--dim); } #cwqueue { color: var(--text); background: rgba(255,180,84,.12); }
+#dvsync i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--edge); margin: 0 4px -1px 6px; } #dvsync i.on { background: #8dffb0; }
+#dvheard span { white-space: nowrap; }
 #cwstat i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--edge); margin: 0 4px -1px 6px; } #cwstat i.on { background: #8dffb0; }
 #cwerr { color: var(--bad); }
 .apgrid { display: grid; grid-template-columns: 1.3fr 1fr; gap: 14px; margin-top: 10px; } @media (max-width: 900px) { .apgrid { grid-template-columns: 1fr; } }
@@ -314,7 +317,7 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
       <span class="vcmode" id="vgvoice" title="Voice: the audio client on your computer (Start FT-897 Voice)"><b>Voice</b><a class="btn" id="vcstart" href="ft897voice://start" hidden title="Starts “Start FT-897 Voice” on this computer. Nothing happens? Run the installer once more (macOS/install.sh, or windows\install-link.bat), which sets this link up.">▶ Start client</a>
       <button id="vcstop" hidden title="Ends the voice client on this computer (its window stays open)">■ Stop voice client</button><span class="small" id="vcvoicewho" hidden></span></span>
       <span class="vcmode" id="vgaprs" title="APRS on the Pi (Dire Wolf): has the radio to itself while it runs"><b>APRS</b><button id="vcaprs">▶ Start</button><a class="btn" id="vcaprsopen" href="/aprs" target="_blank" rel="noopener">🗺 APRS page</a><a class="btn" href="/varac" target="_blank" rel="noopener" title="VarAC's own log on the Pi, read only: VarAC itself runs in its own window">VarAC log</a><span class="vcwarn" id="vcaprswarn" hidden></span></span>
-      <span class="vcmode" id="vgwl" title="Winlink email on the Pi: pick how to reach a gateway, then Start. Pat is the mailbox. Every link but Telnet has the radio to itself while it runs."><b>Winlink</b><select id="vcwllink" aria-label="Winlink link" title="VARA HF and ARDOP: HF gateways, radio in DIG. VARA FM and packet (AX.25): 2 m / 70 cm gateways, radio in FM. Telnet: over the internet, no radio."><option value="hf">VARA HF</option><option value="fm">VARA FM</option><option value="packet">AX.25 packet</option><option value="ardop">ARDOP</option><option value="telnet">Telnet</option></select><button id="vcwl">▶ Start</button><a class="btn" id="vcwlopen" target="_blank" rel="noopener" hidden>✉ Mailbox</a></span>
+      <span class="vcmode" id="vgwl" title="Winlink email on the Pi: pick how to reach a gateway, then Start. Pat is the mailbox. Every link but Telnet has the radio to itself while it runs."><b>Winlink</b><select id="vcwllink" aria-label="Winlink link" title="VARA HF and ARDOP: HF gateways, radio in DIG. VARA FM and packet (AX.25): 2 m / 70 cm gateways, radio in FM. Telnet: over the internet, no radio."><option value="hf">VARA HF</option><option value="fm">VARA FM</option><option value="packet">AX.25 packet</option><option value="ardop">ARDOP</option><option value="telnet">Telnet</option></select><button id="vcwl">▶ Start</button><a class="btn" id="vcwlopen" target="_blank" rel="noopener" hidden>✉ Mailbox</a><a class="btn" id="vcwlxara" target="xara" hidden title="xara's own page: what the VARA modem is doing (read-only)">📡 xara</a></span>
       <button id="stopall" hidden title="Stops everything running on the radio: CW sending, APRS, Winlink (xara and Pat), the packet terminal, fldigi and the voice client, and un-keys">⏹ Stop all</button></div>
   </div>
 
@@ -407,9 +410,39 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
         </div>
         <div id="kbsigsw" hidden><div class="small">All signals <span id="kbsign"></span> · click one (or its mark on the waterfall) to answer it: the receiver and what you send go onto it</div><div id="kbsigs"></div></div>
       </div>
+      <div id="dvbox" hidden>
+        <div class="row"><label class="t">FreeDV</label>
+          <select id="dvmode" title="RADE V1: what nearly every FreeDV station uses now (FreeDV 2.x), natural-sounding speech, copes well with fading. RADE V2: the newer RADE in FreeDV 3.0 (beta), works on weaker signals. 700E / 700D / 1600: the older FreeDV modes, rarely heard now. Both stations must use the same one."><option value="RADEV1">RADE V1</option><option value="RADEV2">RADE V2</option><option value="700E">700E</option><option value="700D">700D</option><option value="1600">1600</option></select>
+          <span class="small" id="dvsync"></span>
+          <label class="chk" title="While there is no FreeDV signal you hear the radio itself (hiss, or an SSB station) instead of silence"><input type="checkbox" id="dvanalog"> Hear the radio when not in sync</label>
+          <span class="small">Level</span><input type="range" id="dvlevel" min="-30" max="0" step="1" style="width:90px" aria-label="Level" title="How hard the FreeDV signal drives the radio. FreeDV is like a data mode: keep ALC at or near zero, and expect the power meter to read well below full power"><span id="dvlevelv" class="v"></span>
+        </div>
+        <div class="small" id="dvinfo"></div>
+        <div class="small">Heard <button id="dvclear">Clear</button> <span id="dvheard"></span></div>
+        <div class="row" style="margin-top:6px"><label class="t" title="qso.freedv.org: the live list of FreeDV stations that FreeDV users watch">Reporter</label>
+          <label class="chk" title="Put this station on FreeDV Reporter while FreeDV mode is on, as the FreeDV app does: your call sign, grid square, frequency and mode, Transmitting while you talk, and the stations you decode. Others see you are on the air and can call you. Off: you still see the list, nothing about you is sent"><input type="checkbox" id="dvrep"> Put me on the list</label>
+          <span class="small">Grid</span><input id="dvgrid" style="width:70px;text-transform:uppercase" autocomplete="off" spellcheck="false" title="Your grid square as shown on the list (4 or 6 characters). Empty: worked out from your APRS position">
+          <span class="small">Message</span><input id="dvmsg" style="width:200px" maxlength="80" autocomplete="off" title="A line shown next to your call sign on the list: your name, place, radio">
+          <span class="small" id="dvrepst"></span>
+        </div>
+        <div class="small">Stations on FreeDV Reporter <select id="dvstband"><option value="band">this band</option><option value="all">all bands</option></select> · click one to tune to it (and its FreeDV mode) <span id="dvstn"></span></div>
+        <div class="aptbl" style="max-height:260px"><table id="dvstl"><thead><tr><th>Call</th><th>kHz</th><th>Mode</th><th title="Who they heard last, and how well">Heard</th><th>Last</th><th>Grid</th><th>Message</th></tr></thead><tbody id="dvstb"></tbody></table></div>
+      </div>
+      <div id="wibox" hidden>
+        <div class="row"><label class="t" title="Text drawn on the other stations' waterfalls, always followed by your call sign in CW">Waterfall ID</label>
+          <select id="wipre" title="Your saved texts: choose one to put it in the box"><option value="">saved texts…</option></select><button id="wipsave" title="Keep the text in the box as a saved text">Save</button><button id="wipdel" title="Delete the saved text chosen">Delete</button>
+          <span class="small">Height</span><select id="wih" title="How tall the letters come out: taller suits a fast waterfall, shorter a slow one"><option value="short">short</option><option value="normal">normal</option><option value="tall">tall</option></select>
+          <span class="small">Level</span><input type="range" id="wilevel" min="-30" max="0" step="1" style="width:90px" aria-label="Level" title="How hard it drives the radio. Many tones at once: keep ALC at or near zero"><span id="wilevelv" class="v"></span>
+        </div>
+        <div class="row cwio"><div>
+          <textarea id="witext" rows="3" style="width:100%;font:15px/1.3 ui-monospace,Menlo,Consolas,monospace;text-transform:uppercase" spellcheck="false" title="Up to 3 lines of 12 characters: letters, digits, space and / - . ? ! + = : #. {CALL} becomes your call sign"></textarea>
+          <div class="drow"><button id="wisend" class="primary">Send</button><button id="wistop" title="Skips the rest of the picture; the CW ID still goes out">Stop</button><span class="small" id="wiprog"></span></div>
+          <div class="small" id="wiinfo"></div>
+        </div><div><div class="small">How it looks on a waterfall</div><img id="wiprev" alt="" style="max-width:100%;image-rendering:pixelated;border-radius:6px;background:#0a1446"></div></div>
+      </div>
       <div id="svbox" hidden>
         <div class="row"><label class="t">SSTV</label>
-          <select id="svmode" title="Scottie S1 is the most used in the US; Martin M1 in Europe; Robot 36 is quick; PD120 is sharper"></select><span class="small" id="svinfo"></span>
+          <select id="svmode" title="Scottie S1 is the most used in the US; Martin M1 in Europe; Robot 36 is quick; PD120 is sharper"></select><select id="svside" title="Sideband. Auto: LSB below 10 MHz (the custom on 160, 80 and 40 m), USB above. In LSB the radio's dial sits 3 kHz below the frequency shown and the Pi turns the audio over, both ways"><option value="auto">Auto sideband</option><option value="USB">USB</option><option value="LSB">LSB</option></select><span class="small" id="svinfo"></span>
           <span class="small">Level</span><input type="range" id="svlevel" min="-30" max="0" step="1" style="width:90px" aria-label="Level" title="How hard the picture drives the radio: SSTV is one tone at a time, a little ALC is fine"><span id="svlevelv" class="v"></span>
           <span class="small">Keep</span><select id="svkeep" title="How many pictures the Pi keeps (received and sent); the oldest go"><option>10</option><option>25</option><option>50</option><option>100</option><option>200</option></select>
         </div>
@@ -419,7 +452,9 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
             <video id="svcam" autoplay playsinline muted hidden style="width:100%;max-height:240px;background:#000;border-radius:6px"></video>
             <canvas id="svpic"></canvas>
             <div class="drow" style="margin-top:6px"><button id="svcamb" title="Your computer's camera (on the secure page)">Camera</button><button id="svsnap" hidden class="primary">Take picture</button><button id="svfileb">Picture file…</button><input type="file" id="svfile" accept="image/*" hidden><button id="svtest">Test card</button></div>
+            <div class="drow"><span class="small">Cards</span><select id="svcard" title="Your saved pictures: choose one to send it (the one chosen comes up next time too)"><option value="">choose a saved card…</option></select><button id="svcsave" title="Keep the picture shown (without the text on it) as a card, on the Pi">Save as card…</button><button id="svcdel" title="Delete the card chosen">Delete</button></div>
             <div class="drow"><span class="small">On it</span><input id="svtext" class="f" placeholder="your call sign" autocomplete="off" spellcheck="false"><select id="svpos"><option value="top">at the top</option><option value="bottom">at the bottom</option><option value="none">no text</option></select></div>
+            <div class="drow"><span class="small">Report to</span><input id="svto" style="width:90px;text-transform:uppercase" placeholder="their call" autocomplete="off" spellcheck="false" title="The station you are answering: their call sign and your report go on the picture, on the other edge from your own text"><span class="small">RSV</span><input id="svrsv" style="width:50px" placeholder="595" autocomplete="off" spellcheck="false" title="Your report on their picture: Readability 1-5, Signal 1-9, Video 1-5 (595 = perfect)"><button id="svtoclr" title="Clear the report (for the next station)">Clear</button></div>
             <div class="drow"><button id="svsend" class="primary">Send</button><button id="svstop" title="Stops sending at once">Stop</button><span class="small" id="svprog"></span></div>
             <div class="small" id="svhttps" hidden>The camera works only on the secure page: <a id="svhttpsa" href="#">open it here</a> and accept the browser's warning once (the Pi made its own certificate). Picture files work here too.</div>
           </div>
@@ -582,6 +617,7 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
         <span class="small" id="wldrivel">Drive</span><input type="range" id="wldrive" min="-30" max="0" step="1" style="width:100px" aria-label="Drive"><span id="wldrivev" class="small" style="min-width:56px"></span></div>
       <div class="small" id="wladv" style="margin-top:4px"></div>
       <div class="row small" id="wlpat" style="margin-top:6px" title="Pat's Connect window and its gateway list offer only these (reload Pat's page after a change). PACTOR needs an SCS modem: it can be shown, but a Connect over it is refused. AX.25+linux and AX.25+serial-tnc need hardware this Pi doesn't have, so they are never shown."><span>Transports shown in Pat:</span></div>
+      <div class="row small" style="margin-top:6px"><label title="Saved in this browser only"><input type="checkbox" id="wlxaraopen"> Open xara's page (📡 xara) when I start VARA HF or VARA FM</label></div>
       <div class="small" style="margin-top:8px">Start Winlink under the radio display: pick the link (VARA HF, VARA FM, AX.25 packet, ARDOP or Telnet), then ▶ Start, then ✉ Mailbox.
         In Pat, Connect with the same link and pick a gateway from its list: Pat tunes the radio. Pat asks for your Winlink password the first time; it stays on the Pi.
         Over the radio, Winlink has the radio to itself (no voice client, no APRS) and every transmit lock and safety check still applies. Telnet goes over the internet and leaves the radio alone.</div>
@@ -691,20 +727,21 @@ const BANDS = [
   ["70cm", 420e6, 450e6, 446.000e6, "FM"]];
 // The Pi's own modes keep running when you change band: each band remembers its last dial for each of them, else starts on
 // that band's usual frequency for the mode (PSK31's for PSK/RTTY, fldigi and Receive; the CW end for the keyer; SSTV's).
-const KEEP_MODES = ["DFL", "DKB", "DCW", "DSV", "DRX"];
+const KEEP_MODES = ["DFL", "DKB", "DCW", "DSV", "DRX", "DDV"];
 const MODE_DIAL = {
   data: { "160": 1.838e6, "80": 3.580e6, "60": 5.3305e6, "40": 7.070e6, "30": 10.142e6, "20": 14.070e6, "17": 18.100e6, "15": 21.070e6,
           "12": 24.920e6, "10": 28.120e6, "6": 50.290e6, "2m": 144.150e6, "70cm": 432.100e6 },
   DCW: { "160": 1.810e6, "80": 3.530e6, "60": 5.3305e6, "40": 7.030e6, "30": 10.110e6, "20": 14.050e6, "17": 18.080e6, "15": 21.050e6,
          "12": 24.900e6, "10": 28.050e6, "6": 50.090e6, "2m": 144.050e6, "70cm": 432.050e6 },
+  DDV: { "80": 3.625e6, "40": 7.177e6, "20": 14.236e6, "17": 18.118e6, "15": 21.313e6, "12": 24.933e6, "10": 28.330e6 },
   DSV: { "20": 14.230e6, "17": 18.160e6, "15": 21.340e6, "12": 24.975e6, "10": 28.680e6, "6": 50.680e6, "2m": 144.500e6 } };
 function modeDial(band, mode) { return (MODE_DIAL[mode] || {})[band] || MODE_DIAL.data[band]; }
-const MODE_LABEL = { PKTUSB: "USB", DLSB: "LSB", DCW: "CW keyer", DKB: "PSK/RTTY", DSV: "SSTV", DRX: "Receive", DFL: "fldigi" };   // the 897's DIG mode (USER-U / USER-L is a radio menu setting)
+const MODE_LABEL = { PKTUSB: "USB", DLSB: "LSB", DCW: "CW keyer", DKB: "PSK/RTTY", DSV: "SSTV", DRX: "Receive", DFL: "fldigi", DDV: "FreeDV" };   // the 897's DIG mode (USER-U / USER-L is a radio menu setting)
 const TONES = [67.0,69.3,71.9,74.4,77.0,79.7,82.5,85.4,88.5,91.5,94.8,97.4,100.0,103.5,107.2,110.9,114.8,118.8,123.0,127.3,
   131.8,136.5,141.3,146.2,151.4,156.7,159.8,162.2,165.5,167.9,171.3,173.8,177.3,179.9,183.5,186.2,189.9,192.8,196.6,199.5,
   203.5,206.5,210.7,218.1,225.7,229.1,233.6,241.8,250.3,254.1];
 // the radio at the other end (bridges before 2026.11.25 don't say: FT-897D)
-const R897 = { key: "ft897d", name: "FT-897D", min: 100000, max: 470e6, ticks: true, problem: "", caps: { vfo: true, swap: false, dcs: ["dcs", "dsql"], offset: true, reports: false, power: null, lsb: true, voice: ["PKTUSB", "FM", "WFM", "AM", "DLSB"] } };
+const R897 = { key: "ft897d", name: "FT-897D", min: 100000, max: 470e6, ticks: true, problem: "", caps: { vfo: true, swap: false, dcs: ["dcs", "dsql"], offset: true, reports: false, power: null, lsb: true, voice: ["PKTUSB", "FM", "WFM", "AM", "DLSB", "DDV"] } };
 const RD = () => S && S.radio || R897, isFM = m => m === "FM" || m === "FMN";
 let rdKey = "ft897d";
 function applyRadio(d) {
@@ -805,7 +842,7 @@ function buildModes(list) {
   if (lsbMerged()) list = list.filter(m => !["DLSB", "PKTUSB", "RTTY", "WFM"].includes(m));
   { const g = document.createElement("div"); g.id = "modegap"; g.className = "gap hid"; g.textContent = "Receive only"; $("modes").appendChild(g); }
   for (const m of list) {
-    const el = document.createElement("button"); el.textContent = MODE_LABEL[m] || m; el.dataset.mode = m; el.title = !RD().caps.lsb ? "" : m === "LSB" && lsbMerged() ? "LSB through the Digirig: the radio stays in DIG with its dial 3 kHz lower, and the Pi turns it into real LSB" : m === "USB" && lsbMerged() ? "USB through the Digirig: the radio's DIG mode (USER-U), the one USB the 897 takes the Digirig's audio in" : m === "DLSB" ? "Real LSB through the Digirig: the radio stays in DIG with its dial 3 kHz lower" : m === "DCW" ? "Send CW from the keyboard: the radio stays in DIG and the Pi sends a keyed tone, which is CW on the air" : m === "DKB" ? "PSK31 and RTTY from the keyboard: the radio stays in DIG, the Pi sends and decodes them. Click a signal on the waterfall to tune it" : m === "DRX" ? "Receive only: weather fax charts, NAVTEX marine messages and the WWV radio clock. Nothing is transmitted in this mode" : m === "DFL" ? "fldigi on the Pi: Olivia, Contestia, MT63, MFSK, Thor and Feld Hell. The radio stays in DIG; click a signal on the waterfall to tune it" : m === "DSV" ? "SSTV pictures: the radio stays in DIG; the Pi decodes what it hears into a gallery and sends a picture from your camera or a file" : m === "CW" || m === "CWR" ? "The radio's own " + m + ": listening only (it needs a key in its KEY jack to send). To send CW from here use CW keyer" : m === "PKTUSB" ? "The radio's DIG mode (USER-U): voice on USB, FT8" : m === "USB" || m === "LSB" ? "The radio's own " + m + ": listening only, it takes no audio from the Digirig" : m; el.dataset.tip = el.title; if (el.textContent.length > 5) el.classList.add("wide");
+    const el = document.createElement("button"); el.textContent = MODE_LABEL[m] || m; el.dataset.mode = m; el.title = !RD().caps.lsb ? "" : m === "LSB" && lsbMerged() ? "LSB through the Digirig: the radio stays in DIG with its dial 3 kHz lower, and the Pi turns it into real LSB" : m === "USB" && lsbMerged() ? "USB through the Digirig: the radio's DIG mode (USER-U), the one USB the 897 takes the Digirig's audio in" : m === "DLSB" ? "Real LSB through the Digirig: the radio stays in DIG with its dial 3 kHz lower" : m === "DCW" ? "Send CW from the keyboard: the radio stays in DIG and the Pi sends a keyed tone, which is CW on the air" : m === "DKB" ? "PSK31 and RTTY from the keyboard: the radio stays in DIG, the Pi sends and decodes them. Click a signal on the waterfall to tune it" : m === "DRX" ? "Receive only: weather fax charts, NAVTEX marine messages and the WWV radio clock. Nothing is transmitted in this mode" : m === "DFL" ? "fldigi on the Pi: Olivia, Contestia, MT63, MFSK, Thor and Feld Hell. The radio stays in DIG; click a signal on the waterfall to tune it" : m === "DDV" ? "FreeDV digital voice: the radio stays in DIG; the Pi turns your voice into FreeDV and back. Talk with PTT and the voice client as usual" : m === "DSV" ? "SSTV pictures: the radio stays in DIG; the Pi decodes what it hears into a gallery and sends a picture from your camera or a file" : m === "CW" || m === "CWR" ? "The radio's own " + m + ": listening only (it needs a key in its KEY jack to send). To send CW from here use CW keyer" : m === "PKTUSB" ? "The radio's DIG mode (USER-U): voice on USB, FT8" : m === "USB" || m === "LSB" ? "The radio's own " + m + ": listening only, it takes no audio from the Digirig" : m; el.dataset.tip = el.title; if (el.textContent.length > 5) el.classList.add("wide");
     el.onclick = () => { scanStop("stopped: mode changed");
       if (m === "DFL" && S && S.audio && S.audio.ip !== "127.0.0.1") { if (!confirm("The voice client on " + S.audio.name + " is connected. fldigi needs the audio link: stop the voice client and start fldigi?")) return; return cmd({ a: "mode", mode: m, stop_voice: true }); }
       cmd({ a: "mode", mode: modeSent(m) }); }; $("modes").appendChild(el);
@@ -1231,6 +1268,104 @@ $("wfbox").addEventListener("click", async e => {
 $("cwnarrow").checked = store("ft897.cwnarrow") !== "0"; $("cwnarrow").onchange = () => store("ft897.cwnarrow", $("cwnarrow").checked ? "1" : "0");
 kbMacros();
 
+// ---------- FreeDV (mode DDV): the Pi runs the modem; you talk with PTT and the voice client as usual
+const DV = { setAt: 0, setT: null };
+const dvSet = o => { clearTimeout(DV.setT); DV.setT = setTimeout(() => post("/api/dv", { op: "set", ...o }), 150); DV.setAt = Date.now(); };
+$("dvmode").onchange = () => dvSet({ mode: $("dvmode").value });
+$("dvanalog").onchange = () => dvSet({ analog: $("dvanalog").checked });
+$("dvlevel").oninput = () => { $("dvlevelv").textContent = $("dvlevel").value + " dBFS"; dvSet({ level: +$("dvlevel").value }); };
+$("dvclear").onclick = () => post("/api/dv", { op: "clear" });
+$("dvrep").onchange = () => dvSet({ report: $("dvrep").checked });
+$("dvgrid").onchange = () => dvSet({ grid: $("dvgrid").value.trim() });
+$("dvmsg").onchange = () => dvSet({ msg: $("dvmsg").value });
+$("dvstband").value = store("ft897.dvstband") || "band"; $("dvstband").onchange = () => { store("ft897.dvstband", $("dvstband").value); dvStDraw(); };
+// the FreeDV Reporter list: fetched every 3 s while FreeDV is showing; a click tunes the radio to the station (and its mode)
+const DVB = [[1.8e6, 2e6], [3.5e6, 4e6], [5.3e6, 5.41e6], [7e6, 7.3e6], [10.1e6, 10.15e6], [14e6, 14.35e6], [18.068e6, 18.168e6], [21e6, 21.45e6], [24.89e6, 24.99e6], [28e6, 29.7e6], [50e6, 54e6]];
+const dvBand = f => DVB.findIndex(([a, b]) => f >= a && f <= b);
+const DVST = { list: [], at: 0, busy: false };
+async function dvStFetch() {
+  if ($("dvbox").hidden || DVST.busy || Date.now() - DVST.at < 3000) return;
+  DVST.busy = true; DVST.at = Date.now();
+  try { const r = await fetch("/api/freedv/stations"); if (r.ok) { const j = await r.json(); DVST.list = j.stations || []; dvStDraw(); } } catch (e) { }
+  DVST.busy = false;
+}
+setInterval(dvStFetch, 1000);
+function dvAgo(s) { return s < 60 ? s + " s" : s < 3600 ? Math.round(s / 60) + " min" : Math.round(s / 3600) + " h"; }
+function dvStDraw() {
+  if (!S || !S.dv) return;
+  const f = S.rig && (S.rig.dial || S.rig.freq) || 0, b = dvBand(f), all = $("dvstband").value === "all";
+  const L = DVST.list.filter(s => s.freq && (all || dvBand(s.freq) === b));
+  $("dvstn").textContent = S.dv.rep && S.dv.rep.status === "connected" ? `(${L.length} shown, ${DVST.list.length} on the list)` : "";
+  $("dvstb").innerHTML = L.length ? L.map(s => `<tr data-f="${s.freq}" data-m="${esc(s.mode)}" class="${s.tx ? "tx" : ""}${Math.abs(s.freq - f) < 500 ? " cur" : ""}${s.ago > 900 ? " old" : ""}" title="${esc(s.call)}: ${esc(s.version)}${s.rx_only ? " (receive only)" : ""}">`
+    + `<td>${esc(s.call)}${s.tx ? " ◉" : ""}</td><td>${(s.freq / 1e3).toFixed(1)}</td><td>${esc(s.mode)}</td>`
+    + `<td>${s.rx_call || s.snr != null ? esc(s.rx_call || "?") + (s.snr != null ? ` ${Math.round(s.snr)} dB` : "") : ""}</td>`
+    + `<td>${dvAgo(s.ago)}</td><td>${esc(s.grid)}</td><td class="c">${esc(s.msg)}</td></tr>`).join("")
+    : `<tr><td colspan="7" class="small">${S.dv.rep && S.dv.rep.status === "connected" ? "nobody on this band right now" : "not connected to FreeDV Reporter yet"}</td></tr>`;
+}
+$("dvstb").onclick = e => {
+  const tr = e.target.closest("tr[data-f]"); if (!tr || !S) return;
+  if (!S.allowed) return msg("take control of the radio first");
+  if (S.keyed) return msg("not while transmitting");
+  cmd({ a: "freq", hz: +tr.dataset.f });
+  const m = tr.dataset.m, o = [...$("dvmode").options].find(o => o.value === m && !o.disabled);
+  if (o && m !== $("dvmode").value) { $("dvmode").value = m; dvSet({ mode: m }); }
+  else if (m && !o) msg(`${m}: this panel has no ${m} mode; tuned there anyway`);
+};
+function dvRender(on) {
+  $("dvbox").hidden = !on; if (!on) return;
+  const d = S.dv;
+  if (Date.now() - DV.setAt > 1500) {
+    $("dvmode").value = d.mode; $("dvanalog").checked = d.analog; $("dvrep").checked = !!d.report;
+    if (document.activeElement !== $("dvgrid")) { $("dvgrid").value = d.grid || ""; $("dvgrid").placeholder = d.grid_used || "grid"; }
+    if (document.activeElement !== $("dvmsg")) $("dvmsg").value = d.msg || "";
+    if (document.activeElement !== $("dvlevel")) { $("dvlevel").value = d.level; $("dvlevelv").textContent = Math.round(d.level) + " dBFS"; }
+  }
+  $("dvmode").disabled = !!S.keyed;
+  for (const o of $("dvmode").options) if (o.value.startsWith("RADE")) { o.disabled = !!d.rade; o.title = d.rade || ""; }
+  $("dvlevel").disabled = !!(S.access && S.access.locks && S.access.locks.txaudio && S.access.role !== "admin");
+  $("dvsync").innerHTML = `<i class="${d.sync ? "on" : ""}"></i>` + (d.sync ? `in sync · SNR ${Math.round(d.snr)} dB` + (d.foff != null ? ` · ${d.foff > 0 ? "+" : ""}${Math.round(d.foff)} Hz` : "") : "no FreeDV signal");
+  $("dvinfo").textContent = d.err || ((S.audio && S.client && S.client.voice ? "" : "Start the voice client to hear and talk. ") + `Talk with PTT as usual. Your call sign (${d.call || "not set: enter it under APRS, Winlink or Packet"}) ${d.mode === "RADEV1" ? "goes out at the end of each transmission (let go of PTT and it is sent, about 0.3 s), and the call signs of stations heard come up below when they finish" : d.mode === "RADEV2" ? "is not sent in RADE V2 yet" : "goes out inside the signal, and the call signs of stations heard come up below (after about 10 s)"}. Usual frequencies: 14.236 and 7.177 MHz.` + (d.level > d.max_drive ? ` Level held at ${d.max_drive} dBFS by the administrator.` : ""));
+  const rp = d.rep || {}, RS = { connected: d.report ? (rp.role === "report" ? "on the list" : "viewing") : "viewing the list", connecting: "connecting…", retrying: "can't reach it: " + (rp.err || "") + " (trying again)", off: "off" };
+  $("dvrepst").textContent = d.report && !d.grid_used ? "set your grid square to be on the list" : d.report && !d.call ? "set your call sign (APRS, Winlink or Packet) to be on the list" : RS[rp.status] || "";
+  $("dvheard").innerHTML = d.heard.length ? d.heard.map(h => `<span>${esc(h.call)} ${new Date(h.at * 1000).toTimeString().slice(0, 5)}${h.snr != null ? " (" + Math.round(h.snr) + " dB)" : ""}</span>`).join(" · ") : "nobody yet";
+}
+
+// ---------- waterfall ID (voice in DIG, LSB voice, FreeDV, SSTV): text on the waterfall, then the call sign in CW
+const WI = { setAt: 0, setT: null, prevT: null, prevFor: null, drawn: null };
+const wiSet = o => { clearTimeout(WI.setT); WI.setT = setTimeout(() => post("/api/wfid", { op: "set", ...o }), 300); WI.setAt = Date.now(); };
+function wiPrev() { clearTimeout(WI.prevT); WI.prevT = setTimeout(() => { const t = $("witext").value; if (t === WI.prevFor) return; WI.prevFor = t;
+  const img = $("wiprev"); img.onerror = () => { img.removeAttribute("src"); }; img.src = "/api/wfid/preview.png?text=" + encodeURIComponent(t); }, 250); }
+$("witext").oninput = () => { wiSet({ text: $("witext").value }); wiPrev(); };
+$("wipre").onchange = () => { const v = $("wipre").value; if (!v) return; $("witext").value = v; wiSet({ text: v }); wiPrev(); };
+$("wipsave").onclick = async () => { const t = $("witext").value.trim(); if (!t) return msg("type the text first");
+  if (await post("/api/wfid", { op: "preset_save", text: t })) msg("saved"); };
+$("wipdel").onclick = async () => { const v = $("wipre").value; if (!v) return msg("choose the saved text to delete");
+  if (confirm("Delete this saved text?\n\n" + v) && await post("/api/wfid", { op: "preset_delete", text: v })) { $("wipre").value = ""; msg("deleted"); } };
+$("wih").onchange = () => wiSet({ height: $("wih").value });
+$("wilevel").oninput = () => { $("wilevelv").textContent = $("wilevel").value + " dBFS"; wiSet({ level: +$("wilevel").value }); };
+$("wisend").onclick = async () => {
+  const t = $("witext").value; if (!t.trim()) return msg("type the text first");
+  if (!confirm(`Send this waterfall ID, then ${S.wf.call} in CW? The radio transmits for a few seconds.`)) return;
+  await post("/api/wfid", { op: "send", text: t });
+};
+$("wistop").onclick = () => post("/api/wfid", { op: "stop" });
+function wiRender(on) {
+  $("wibox").hidden = !on; if (!on) return;
+  const w = S.wf;
+  if (Date.now() - WI.setAt > 1500) {
+    if (document.activeElement !== $("witext") && $("witext").value !== w.text) { $("witext").value = w.text; wiPrev(); }
+    $("wih").value = w.height;
+    if (document.activeElement !== $("wilevel")) { $("wilevel").value = w.level; $("wilevelv").textContent = Math.round(w.level) + " dBFS"; }
+  }
+  if (WI.prevFor === null) wiPrev();
+  const pl = w.presets.join("\u0001");
+  if (pl !== WI.drawn) { WI.drawn = pl; $("wipre").innerHTML = `<option value="">saved texts…</option>` + w.presets.map(p => `<option value="${esc(p)}">${esc(p.replace(/\n/g, " / "))}</option>`).join(""); }
+  $("wisend").disabled = !!(w.why || w.sending || S.keyed); $("wistop").disabled = !w.sending;
+  $("wilevel").disabled = !!(S.access && S.access.locks && S.access.locks.txaudio && S.access.role !== "admin");
+  $("wiprog").textContent = w.sending ? (w.part === "cw" ? "sending the CW ID…" : `sending the picture… ${Math.round(w.progress * 100)}%`) : "";
+  $("wiinfo").textContent = w.err || w.why || `Ends with DE ${w.call} in CW (20 WPM) every time, also after Stop: the picture is not an identification, the CW is.` + (w.level > w.max_drive ? ` Level held at ${w.max_drive} dBFS by the administrator.` : "");
+}
+
 // ---------- SSTV (mode DSV): a picture from the camera or a file, the call sign on it, sent by the Pi; pictures heard in a gallery
 const svOn = () => !!(S && S.rig && S.rig.mode === "DSV" && S.sv && S.sv.on);
 const SV = { src: null, stream: null, setAt: 0, setT: null, liveAt: 0, gal: "", modes: null };
@@ -1243,8 +1378,12 @@ function svDraw() {                                         // the picture as it
   if (src) { const sw = src.videoWidth || src.width, sh = src.videoHeight || src.height, k = Math.max(w / sw, h / sh); g.drawImage(src, (w - sw * k) / 2, (h - sh * k) / 2, sw * k, sh * k); }
   else { g.fillStyle = "#888"; g.font = `${Math.round(h / 14)}px sans-serif`; g.textAlign = "center"; g.fillText("Camera, a picture file or the test card", w / 2, h / 2); }
   const pos = $("svpos").value, t = ($("svtext").value.trim() || (store("ft897.call") || "").toUpperCase());
-  if (pos !== "none" && t) { const bh = Math.round(h / 7), y = pos === "top" ? 0 : h - bh; g.fillStyle = "rgba(0,0,0,.6)"; g.fillRect(0, y, w, bh);
-    g.fillStyle = "#fff"; g.font = `bold ${Math.round(bh * 0.72)}px sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(t, w / 2, y + bh / 2, w - 16); }
+  const band = (txt, y, bh, col) => { g.fillStyle = "rgba(0,0,0,.6)"; g.fillRect(0, y, w, bh);
+    g.fillStyle = col; g.font = `bold ${Math.round(bh * 0.72)}px sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(txt, w / 2, y + bh / 2, w - 16); };
+  const bh = Math.round(h / 7);
+  if (pos !== "none" && t) band(t, pos === "top" ? 0 : h - bh, bh, "#fff");
+  const to = $("svto").value.trim().toUpperCase(), rsv = $("svrsv").value.trim();       // the report: on the other edge
+  if (to || rsv) band((to ? to + "  " : "") + (rsv ? "UR " + rsv : ""), pos === "top" ? h - bh : 0, bh, "#ffe14d");
 }
 function svTestCard() {
   const c = document.createElement("canvas"); c.width = 640; c.height = 480; const g = c.getContext("2d"), bars = ["#fff", "#ff0", "#0ff", "#0f0", "#f0f", "#f00", "#00f", "#000"];
@@ -1262,9 +1401,29 @@ $("svsnap").onclick = () => { const v = $("svcam"), c = document.createElement("
 $("svfileb").onclick = () => $("svfile").click();
 $("svfile").onchange = async () => { const f = $("svfile").files[0]; if (!f) return; try { SV.src = await createImageBitmap(f); svDraw(); } catch (e) { msg("that picture could not be read"); } $("svfile").value = ""; };
 $("svtest").onclick = () => { SV.src = svTestCard(); svDraw(); };
+$("svto").oninput = $("svrsv").oninput = () => svDraw();
+$("svtoclr").onclick = () => { $("svto").value = ""; $("svrsv").value = ""; svDraw(); };
+async function svCardLoad(n) {                              // a saved card becomes the picture to send
+  if (!n) return;
+  try { const r = await fetch("/sstv/cards/" + encodeURIComponent(n) + ".png?" + Date.now()); if (!r.ok) throw 0; SV.src = await createImageBitmap(await r.blob()); SV.card = n; svDraw(); }
+  catch (e) { msg("that card could not be loaded"); }
+}
+$("svcard").onchange = () => { const n = $("svcard").value; svSet({ card: n }); svCardLoad(n); };
+$("svcsave").onclick = async () => {
+  if (!SV.src) return msg("choose a picture first: camera, file or test card");
+  const n = (prompt("Name for this card (letters, digits, space, - _ .):", SV.card || "") || "").trim(); if (!n) return;
+  if ((S.sv.cards || []).includes(n) && !confirm(`Replace the card "${n}"?`)) return;
+  const src = SV.src, sw = src.videoWidth || src.width, sh = src.videoHeight || src.height, k = Math.min(1, 1280 / Math.max(sw, sh));
+  const c = document.createElement("canvas"); c.width = Math.round(sw * k); c.height = Math.round(sh * k); c.getContext("2d").drawImage(src, 0, 0, c.width, c.height);
+  const png = c.toDataURL("image/png").split(",")[1];
+  if (await post("/api/sstv", { op: "card_save", name: n, png })) { SV.card = n; svSet({ card: n }); msg(`card "${n}" saved`); }
+};
+$("svcdel").onclick = async () => { const n = $("svcard").value; if (!n) return msg("choose the card to delete");
+  if (confirm(`Delete the card "${n}"?`) && await post("/api/sstv", { op: "card_delete", name: n })) msg(`card "${n}" deleted`); };
 $("svtext").value = store("ft897.svtext") || ""; $("svtext").oninput = () => { store("ft897.svtext", $("svtext").value); svDraw(); };
 $("svpos").value = store("ft897.svpos") || "top"; $("svpos").onchange = () => { store("ft897.svpos", $("svpos").value); svDraw(); };
 $("svmode").onchange = () => { svSet({ mode: $("svmode").value }); svDraw(); };
+$("svside").onchange = () => svSet({ side: $("svside").value });
 $("svlevel").oninput = () => { $("svlevelv").textContent = $("svlevel").value + " dBFS"; svSet({ level: +$("svlevel").value }); };
 $("svkeep").onchange = () => svSet({ keep: +$("svkeep").value });
 $("svsend").onclick = async () => {
@@ -1285,12 +1444,17 @@ function svRender(on) {
   if (!SV.modes) { SV.modes = 1; $("svmode").innerHTML = Object.entries(v.modes).map(([k, m]) => `<option value="${k}">${m[2]} (${m[3]} s)</option>`).join(""); $("svmode").value = v.mode; svDraw(); }
   if (Date.now() - SV.setAt > 1500) {
     if ($("svmode").value !== v.mode) { $("svmode").value = v.mode; svDraw(); }
+    if ($("svside").value !== v.side && document.activeElement !== $("svside")) $("svside").value = v.side || "auto";
+    const cl = (v.cards || []).join("\n");
+    if (cl !== SV.cardsDrawn) { SV.cardsDrawn = cl; $("svcard").innerHTML = `<option value="">choose a saved card…</option>` + (v.cards || []).map(n => `<option>${esc(n)}</option>`).join(""); }
+    if (document.activeElement !== $("svcard")) $("svcard").value = (v.cards || []).includes(v.card) ? v.card : "";
+    if (!SV.src && !SV.cardTried && v.card && (v.cards || []).includes(v.card)) { SV.cardTried = true; svCardLoad(v.card); }     // the card chosen last time
     if (document.activeElement !== $("svlevel")) { $("svlevel").value = v.level; $("svlevelv").textContent = Math.round(v.level) + " dBFS"; }
     $("svkeep").value = String(v.keep);
   }
   const m = v.modes[v.mode]; $("svinfo").textContent = `${m[0]} × ${m[1]}, ${m[3]} s`;
   $("svhttps").hidden = !!window.isSecureContext || !$("svhttps").dataset.shown; if (!window.isSecureContext) $("svcamb").title = "The camera needs the secure page (https): click for the link";
-  $("sverr").textContent = v.err || ""; $("svsend").disabled = v.sending || S.keyed; $("svmode").disabled = v.sending;
+  $("sverr").textContent = v.err || ""; $("svsend").disabled = v.sending || S.keyed; $("svmode").disabled = v.sending; $("svside").disabled = v.sending;
   $("svprog").innerHTML = v.sending ? `<b>sending ${esc(v.tx_mode)}: ${Math.round(v.progress * 100)} %</b>` : "";
   const rx = v.rx; $("svab").hidden = !rx.lines;
   $("svrxst").textContent = rx.lines ? `· ${rx.mode}, line ${rx.lines} of ${rx.of}` : v.keyed ? "· (not while sending)" : "· waiting for a picture";
@@ -1601,8 +1765,8 @@ function render() {
   if (!(pending && Date.now() - pending.t < 1500)) renderFreq(r.freq || 0);
   $("vfo").textContent = r.vfo === "VFOB" ? "VFO B" : "VFO A";
   $("mode").textContent = MODE_LABEL[r.mode] || r.mode || "---";
-  const own = rd.caps.lsb && (r.mode === "USB" || r.mode === "LSB") && S.client && S.client.voice; $("lsbhint").hidden = !(r.mode === "DLSB" || r.mode === "DCW" || r.mode === "DKB" || r.mode === "DSV" || r.mode === "DFL" || own);
-  $("lsbhint").textContent = r.mode === "DFL" && S.fl ? `fldigi: the radio is in DIG on this dial; the signal is centred ${S.fl.f} Hz up, ${((r.freq + S.fl.f) / 1e6).toFixed(6)} MHz on the air.` : r.mode === "DSV" ? `SSTV: the radio is in DIG (upper sideband) on this dial. The usual calling frequencies are 14.230, 21.340 and 28.680 MHz; on 40 and 80 m SSTV is sent in LSB, which this can't receive yet.` : r.mode === "DKB" && S.kb ? `${S.kb.mode === "rtty" ? "RTTY" : "PSK31"}: the radio is in DIG on this dial; the signal is ${S.kb.f} Hz up, ${((r.freq + S.kb.f) / 1e6).toFixed(6)} MHz on the air.` : r.mode === "DCW" ? `CW keyer: the carrier is on the display; the radio itself shows DIG, ${((r.dial || 0) / 1e6).toFixed(5)} MHz (${S.cw ? S.cw.pitch : 700} Hz lower).` : r.mode === "DLSB" ? `Real LSB on the air. The radio itself shows DIG, ${((r.dial || 0) / 1e6).toFixed(5)} MHz (3 kHz lower).` : own ? `The radio takes no voice from the Digirig in ${r.mode}: to talk, use ${r.mode === "LSB" ? "LSB voice" : "DIG"}.` : "";
+  const own = rd.caps.lsb && (r.mode === "USB" || r.mode === "LSB") && S.client && S.client.voice; $("lsbhint").hidden = !(r.mode === "DLSB" || r.mode === "DCW" || r.mode === "DKB" || r.mode === "DSV" || r.mode === "DFL" || r.mode === "DDV" || own);
+  $("lsbhint").textContent = r.mode === "DDV" ? `FreeDV: the radio is in DIG (upper sideband) on this dial, the signal centred about 1.5 kHz up. FreeDV is upper sideband on every band.` : r.mode === "DFL" && S.fl ? `fldigi: the radio is in DIG on this dial; the signal is centred ${S.fl.f} Hz up, ${((r.freq + S.fl.f) / 1e6).toFixed(6)} MHz on the air.` : r.mode === "DSV" ? (S.sv && S.sv.lsb ? `SSTV in LSB (as on 40 and 80 m): the radio is in DIG with its dial 3 kHz below this frequency (${((r.dial || r.freq) / 1e6).toFixed(4)} MHz) and the Pi turns the audio over. Usual frequencies: 7.171 and 3.845 MHz.` : `SSTV in USB: the radio is in DIG (upper sideband) on this dial. The usual calling frequencies are 14.230, 21.340 and 28.680 MHz.`) : r.mode === "DKB" && S.kb ? `${S.kb.mode === "rtty" ? "RTTY" : "PSK31"}: the radio is in DIG on this dial; the signal is ${S.kb.f} Hz up, ${((r.freq + S.kb.f) / 1e6).toFixed(6)} MHz on the air.` : r.mode === "DCW" ? `CW keyer: the carrier is on the display; the radio itself shows DIG, ${((r.dial || 0) / 1e6).toFixed(5)} MHz (${S.cw ? S.cw.pitch : 700} Hz lower).` : r.mode === "DLSB" ? `Real LSB on the air. The radio itself shows DIG, ${((r.dial || 0) / 1e6).toFixed(5)} MHz (3 kHz lower).` : own ? `The radio takes no voice from the Digirig in ${r.mode}: to talk, use ${r.mode === "LSB" ? "LSB voice" : "DIG"}.` : "";
   $("split").classList.toggle("off", !r.split); $("busy").classList.toggle("off", !r.busy);
   $("lock").classList.toggle("off", !locked);
   const tx = !!(S.keyed || r.ptt);
@@ -1643,7 +1807,7 @@ function render() {
   $("va").classList.toggle("on", r.vfo !== "VFOB"); $("vb").classList.toggle("on", r.vfo === "VFOB");
   $("vsplit").classList.toggle("on", !!r.split); $("vlock").classList.toggle("on", locked);
   rit = S.rit || 0; $("rit").textContent = (rit > 0 ? "+" : "") + rit + " Hz";
-  cwRender(r.mode === "DCW"); kbRender(r.mode === "DKB"); svRender(r.mode === "DSV"); rxRender(r.mode === "DRX"); flRender(r.mode === "DFL"); advModes();
+  cwRender(r.mode === "DCW"); kbRender(r.mode === "DKB"); svRender(r.mode === "DSV"); rxRender(r.mode === "DRX"); flRender(r.mode === "DFL"); dvRender(r.mode === "DDV" && !!S.dv); wiRender(!!S.wf && ["PKTUSB", "DLSB", "DDV", "DSV"].includes(r.mode)); advModes();
   $("fmrow").classList.toggle("show", fm); $("ritrow").style.display = fm ? "none" : ""; if (!rd.caps.offset && R.offset) $("offs").value = (R.offset / 1e6).toFixed(3);
   document.querySelectorAll("[data-func]").forEach(b => b.classList.toggle("on", funcs[b.dataset.func]));
   dcsList(S.dcs_codes); document.querySelectorAll("[data-dcs]").forEach(b => b.classList.toggle("on", dcsOn === b.dataset.dcs));
@@ -1738,6 +1902,10 @@ function modeRow() {
   $("vcwl").title = w.on ? "Stop Winlink (running over " + w.link_name + ")" : "Start Winlink over the link chosen on the left";
   if (document.activeElement !== $("vcwllink") && Date.now() - wlSetAt > 1500) $("vcwllink").value = w.link; $("vcwllink").disabled = w.on || !S.allowed;
   $("vcwlopen").hidden = !w.on; $("vcwlopen").href = location.protocol + "//" + location.hostname + ":" + w.pat_port + "/";
+  const xu = xaraUrl(w), xon = !!(w.on && w.alive && w.alive.xara && xu);
+  $("vcwlxara").hidden = !xon; if (xu) $("vcwlxara").href = xu;
+  if (xon && !xaraWas && xaraWin && !xaraWin.closed) setTimeout(() => { try { if (!xaraWin.closed) xaraWin.location.href = xu; } catch (e) {} }, 1500);   // (xara needs a moment to listen)
+  xaraWas = xon;
 }
 
 // ---------- Winlink on the Pi (xara + Pat)
@@ -1764,9 +1932,26 @@ function advHtml(ad, name, canSet, wait) {
     (ad.suggest != null ? ` Try <b>${ad.suggest} dB</b>.</span> ` + (canSet ? `<button data-adv="${ad.suggest}">Use ${ad.suggest} dB</button>` : `<span class="small">${wait || "(stop it to change Drive)"}</span>`) : "</span>");
 }
 $("wladv").onclick = e => { const b = e.target.closest("button[data-adv]"); if (b && S && S.winlink) { wlSet({ drive: +b.dataset.adv, drive_link: S.winlink.link }); $("wldrive").value = b.dataset.adv; $("wldrivev").textContent = b.dataset.adv + " dBFS"; } };
+// xara's page (http, its own port, can't be shown inside this page): a tab opened by ▶ Start (browsers only allow that on a click)
+// waits for xara, then loads it again each time xara starts (after a change of link in Pat, say) while the tab stays open.
+let xaraWin = null, xaraWas = false;
+const xaraUrl = w => w && w.xara_port && (w.link === "hf" || w.link === "fm") ? "http://" + location.hostname + ":" + w.xara_port + "/" : "";
+const xaraAuto = () => { try { return localStorage.getItem("wl_xara_open") !== "0"; } catch (e) { return true; } };
+$("wlxaraopen").checked = xaraAuto();
+$("wlxaraopen").onchange = () => { try { localStorage.setItem("wl_xara_open", $("wlxaraopen").checked ? "1" : "0"); } catch (e) {} };
+$("vcwlxara").onclick = e => { e.preventDefault(); xaraWin = window.open($("vcwlxara").href, "xara"); };
+function xaraOpen(link) {
+  if (!(link === "hf" || link === "fm") || !xaraAuto()) return;
+  if (xaraWin && !xaraWin.closed) return;
+  xaraWin = window.open("", "xara");
+  if (!xaraWin) return;                                  // blocked: the 📡 xara button still works
+  try { if (xaraWin.location.href === "about:blank") xaraWin.document.body.innerHTML = "<p style='font:16px system-ui;padding:20px'>Waiting for xara to start…</p>"; } catch (e) {}
+  xaraWas = false;
+}
 async function wlStart(link) {
+  xaraOpen(link);
   if (link !== "telnet" && S && S.audio && S.audio.ip !== "127.0.0.1") {
-    if (!confirm("The voice client on " + S.audio.name + " is connected. Stop it and start Winlink?")) return;
+    if (!confirm("The voice client on " + S.audio.name + " is connected. Stop it and start Winlink?")) { if (xaraWin && !xaraWas) { try { xaraWin.close(); } catch (e) {} xaraWin = null; } return; }
     return post("/api/winlink", { op: "start", link, stop_voice: true });
   }
   post("/api/winlink", { op: "start", link });
@@ -2015,7 +2200,7 @@ const TXP = {
   "FM: AllStar style": { comp: 2, presence: 0, txlow: 300, txhigh: 3000 },     // clean, flat; 300 Hz keeps voice off the CTCSS tone
   "FM: louder": { comp: 6, presence: 4, txlow: 300, txhigh: 3000 } };
 const TXBASE = { comp: 8, presence: 6, txlow: 300, txhigh: 2800 };
-const MODEPRE = { FM: "FM: strong repeater", WFM: "Broadcast: FM radio", USB: "SSB: everyday", LSB: "SSB: everyday", PKTUSB: "SSB: everyday", PKTLSB: "SSB: everyday", DLSB: "SSB: everyday", FMN: "FM: strong repeater", AM: "AM", CW: "CW: wide", CWR: "CW: wide", DCW: "CW: wide", DKB: "SSB: everyday", DSV: "SSB: everyday", DRX: "No processing", DFL: "SSB: everyday" };
+const MODEPRE = { FM: "FM: strong repeater", WFM: "Broadcast: FM radio", USB: "SSB: everyday", LSB: "SSB: everyday", PKTUSB: "SSB: everyday", PKTLSB: "SSB: everyday", DLSB: "SSB: everyday", FMN: "FM: strong repeater", AM: "AM", CW: "CW: wide", CWR: "CW: wide", DCW: "CW: wide", DKB: "SSB: everyday", DSV: "SSB: everyday", DRX: "No processing", DFL: "SSB: everyday", DDV: "No processing" };
 const modeTX = m => isFM(m) ? "FM: AllStar style" : ["USB", "LSB", "PKTUSB", "PKTLSB", "DLSB"].includes(m) ? "SSB: everyday" : null;
 const own = k => { try { const o = JSON.parse(store("ft897.pre." + k) || "{}"); return o && typeof o === "object" ? o : {}; } catch (e) { return {}; } };
 const preAll = k => k === "rx" ? { ...RXP, ...own("rx") } : { ...TXP, ...own("tx") };
@@ -2285,7 +2470,7 @@ for (let f = 0; f <= 3000; f += 500) { const e = document.createElement("span");
 $("wfbox").addEventListener("pointermove", e => {
   if (wfDrag(e)) return;
   const r = $("wfbox").getBoundingClientRect(), x = e.clientX - r.left; if (x < 0 || x > r.width) return;
-  const f = x / r.width * WF.fmax, m = S && S.rig.mode, sb = m === "LSB" || m === "DLSB" || m === "PKTLSB" ? -1 : m === "USB" || m === "PKTUSB" || m === "DCW" || m === "DKB" || m === "DSV" || m === "DRX" || m === "DFL" ? 1 : 0;
+  const f = x / r.width * WF.fmax, m = S && S.rig.mode, sb = m === "LSB" || m === "DLSB" || m === "PKTLSB" ? -1 : m === "USB" || m === "PKTUSB" || m === "DCW" || m === "DKB" || m === "DSV" || m === "DRX" || m === "DFL" || m === "DDV" ? 1 : 0;
   $("wfcur").style.display = "block"; $("wfcur").style.left = x + "px";
   $("wfread").textContent = Math.round(f) + " Hz" + (sb && S.rig.freq ? "  =  " + ((S.rig.freq + sb * f - (m === "DCW" && S.cw ? S.cw.pitch : 0)) / 1e6).toFixed(5) + " MHz" : "");
 });

@@ -911,7 +911,25 @@ impl Session {
         self.carry.rx_level = d.level;
         self.next_tx_level = Record::clamped(usize::from(h.offer), self.bw.top_level());
         self.offered_by_peer = self.next_tx_level;
+        let raw = f.bytes[7];
+        self.core.host(HostEvent::Log(format!(
+            "header from {}: flags {raw:02x} (registered {}, compression {}, encryption {}, other bits {:02x})",
+            self.remote,
+            u8::from(h.registered),
+            h.comp,
+            h.enc,
+            raw & 0x48
+        )));
         if !h.valid {
+            self.send_ctrl(REJECT, self.fmt, 0);
+            self.set_state(State::Qrt);
+            return;
+        }
+        if h.enc != 0 {
+            self.core.host(HostEvent::Log(format!(
+                "refusing {}: it asked for an encrypted link (mode {}), which xara does not support",
+                self.remote, h.enc
+            )));
             self.send_ctrl(REJECT, self.fmt, 0);
             self.set_state(State::Qrt);
             return;
@@ -962,6 +980,7 @@ impl Session {
             valid: true,
             registered: self.cfg.host.registered,
             comp: self.link.comp.bits(),
+            enc: 0,
             reply: self.carry.reply_fmt.bits(),
             offer: n.get() as u8,
         };

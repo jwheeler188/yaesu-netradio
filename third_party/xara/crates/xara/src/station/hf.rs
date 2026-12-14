@@ -394,6 +394,7 @@ impl Modem for Station {
             match o {
                 Output::Tx(t) => txs.push(t),
                 Output::Listen(l) => self.apply(l),
+                Output::Host(HostEvent::Log(s)) => self.c.reports.push_back(Report::Trace(s)),
                 Output::Host(h) => {
                     if let HostEvent::Connected { caller, .. } = &h {
                         self.un.marker = term_marker(caller.as_bytes());

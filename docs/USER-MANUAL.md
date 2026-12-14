@@ -90,6 +90,9 @@ The radio and Digirig stay at home, plugged into a Raspberry Pi. From any comput
 
 ### 3.2 The Raspberry Pi
 
+Any other Debian or Ubuntu computer works the same way (the installer only needs apt, systemd and ALSA); read "Pi" as
+that computer. Windows and macOS can't run the bridge: it needs Linux's ALSA sound system and loopback sound card.
+
 1. Plug the Digirig's USB cable into the Pi.
 2. Get the project onto the Pi: `git clone https://github.com/jwheeler188/yaesu-netradio`
 3. Install it. The installer asks for your sudo password, installs Hamlib, alsa-utils and pyserial, and sets up the
@@ -124,16 +127,39 @@ The radio and Digirig stay at home, plugged into a Raspberry Pi. From any comput
    only; no administrator needed).
 5. Windows voice is untested (including install-link.bat), and neural noise reduction isn't available on Windows yet.
 
-### 3.5 WSJT-X, VARA, Pat
+### 3.5 Linux
+
+Not yet tested on a real Linux laptop: reports welcome. It needs a desktop with PipeWire or PulseAudio (Ubuntu,
+Debian, Fedora and Mint all have one).
+
+1. Install PyAudio and the PulseAudio tools (they work with PipeWire too):
+   ```bash
+   sudo apt install python3-pyaudio pulseaudio-utils libasound2-plugins
+   ```
+   Fedora: `sudo dnf install python3-pyaudio pulseaudio-utils alsa-plugins-pulseaudio`.
+2. For WSJT-X and other data modes, run **linux/ft897.sh** from a terminal in your desktop session (not over ssh). For
+   voice, pick your headset as the default output and input in the sound settings and run **linux/ft897-voice.sh**.
+   The first start asks for the Pi's address and saves it in `server.txt`.
+3. In place of BlackHole or VB-CABLE, `ft897.sh` makes two virtual sound devices with `pactl` (null sinks), and makes
+   them again each time because they go away when you log out:
+   - **FT-897-RX**: the client plays the radio's receive audio into it; programs record from **Monitor of FT-897-RX**.
+   - **FT-897-TX**: programs play their transmit audio into it; the client records it from its monitor.
+   The client reaches them through ALSA's `pulse` device (`--rx-audio pulse --tx-audio pulse`, with `PULSE_SINK` and
+   `PULSE_SOURCE` set by the script). `python3 client/ft897-audio.py --list` shows the devices it can see.
+4. The panel's **Start voice client** button isn't set up on Linux: start and stop the voice client with the script.
+5. The bridge itself also runs on any Debian or Ubuntu PC, not only a Pi: follow 3.2 there.
+
+### 3.6 WSJT-X, VARA, Pat
 
 - WSJT-X › Settings › Radio: Rig **Hamlib NET rigctl**, Network Server **`<Pi address>`:4533**, PTT **CAT**, Mode
-  **Data/Pkt**. Audio: Mac **BlackHole 2ch** in and out; Windows Input **CABLE Output**, Output **CABLE Input**.
+  **Data/Pkt**. Audio: Mac **BlackHole 2ch** in and out; Windows Input **CABLE Output**, Output **CABLE Input**; Linux Input
+  **Monitor of FT-897-RX**, Output **FT-897-TX**.
 - VARA (via xara or similar): `--ptt rigctld:<Pi address>:4533`. Pat: rig address `<Pi address>:4533`.
 - Only one audio client runs at a time: the data client (WSJT-X) or the voice client.
 - If the panel is in **Receive** (weather fax, NAVTEX, clock, WSPR, broadcast), the first time WSJT-X or another program on
   another computer tunes the radio it takes it out of Receive, so its PTT works. (Programs on the Pi itself don't.)
 
-### 3.6 Winlink on the Pi (optional)
+### 3.7 Winlink on the Pi (optional)
 
 Winlink email can run on the Pi itself, so no laptop software is needed: xara (a VARA-compatible modem, MIT
 licence, included in `third_party/xara`), ardopcf (the ARDOP modem, MIT licence, included in `third_party/ardopcf`) and
@@ -157,7 +183,7 @@ licence, included in `third_party/xara`), ardopcf (the ARDOP modem, MIT licence,
 See [5.14](#514-winlink-email) for using it. The loopback sound card it adds is also what the fldigi mode
 ([5.18](#518-fldigi-olivia-contestia-mt63-mfsk-thor-feld-hell)) uses.
 
-### 3.7 "On Air" sign (optional)
+### 3.8 "On Air" sign (optional)
 
 `pi/tools/onair-sign.py` switches an On Air sign (any lamp on a smart plug you can switch with a command) on as soon as
 the radio transmits, and off again after 30 minutes without transmitting. It reads the bridge's log, so it works for
@@ -404,7 +430,16 @@ it needs a keying line the Digirig doesn't provide here.)
 The **SSTV** mode button puts the radio in DIG on the dial shown. The Pi decodes the pictures it hears and keeps them, and sends
 a picture from your camera or a file. Modes: **Scottie S1** (most used in the US, 110 s; the default), **Martin M1** (Europe,
 114 s), **Robot 36** (quick, 36 s) and **PD120** (sharper, 640 × 496, 126 s). The usual calling frequencies are 14.230,
-21.340 and 28.680 MHz (USB). On 40 and 80 m SSTV is sent in LSB, which this can't receive yet.
+21.340 and 28.680 MHz (USB). On 40 and 80 m SSTV is sent in LSB (usually 7.171 and 3.845 MHz): the **sideband** choice next to the mode does
+that, **Auto** (the default) picking LSB below 10 MHz. In LSB the radio's dial sits 3 kHz below the frequency shown and the Pi
+turns the audio over both ways, as for LSB voice; receive, send and the waterfall all work as in USB.
+
+**Cards:** pictures you send often (a CQ picture, "thanks for the QSO", 73) kept on the Pi by name. Show a picture (camera,
+file or test card), press **Save as card…** and name it; choose it from **Cards** next time. The card chosen comes up by itself
+when SSTV opens. Cards are saved without the text the panel puts on them, so the call sign and report are added fresh each
+time. **Report to** / **RSV**: the station you are answering and your report on their picture (Readability 1-5, Signal 1-9,
+Video 1-5; 595 is perfect) go on the picture in yellow, on the other edge from your own text, for example "K1ABC  UR 595".
+**Clear** empties them for the next station.
 
 <p align="center"><img src="../screenshots/22-sstv.png" alt="SSTV" width="720"><br><em>SSTV: the picture to send on the left (camera, a file or the test card), the picture received on the right, and the pictures kept below it. (A test card, on the simulated radio.)</em></p>
 
@@ -546,7 +581,7 @@ If it says the browser hasn't allowed sound yet, press Stop listening and then L
 
 ### 5.14 Winlink email
 
-With [Winlink on the Pi](#36-winlink-on-the-pi-optional) installed, you pick the **link** in the Winlink part of the row
+With [Winlink on the Pi](#37-winlink-on-the-pi-optional) installed, you pick the **link** in the Winlink part of the row
 under the radio display and press **▶ Start**; the **Winlink** tab has your call sign, grid, and for VARA the bandwidth
 (or narrow/wide for VARA FM) and **Drive** (start at −12 dBFS and check for no ALC, as with WSJT-X). For packet, Drive
 turns Dire Wolf's audio down before the radio (Dire Wolf always plays at full scale), so the FM deviation isn't too high.
@@ -622,6 +657,14 @@ noticed. If Pat waits a long time with nothing on the frequency, cancel and Conn
 
 The tab shows the last lines of the Winlink log. The whole log (Pat, xara and the bridge, with dates) is kept on the Pi
 in `~/.local/state/xara/winlink.log`; past 2 MB the old one is kept as `winlink.log.1`.
+
+**xara's own page.** While Winlink runs over VARA HF or VARA FM, xara shows its own page at `http://<Pi address>:8090/`:
+the link state, the station and the frames going back and forth. It is read-only: it can't key the radio or change
+anything, and it isn't there when Winlink is stopped or uses packet, ARDOP or telnet.
+The **📡 xara** button next to ✉ Mailbox opens it. ▶ Start with VARA HF or VARA FM opens it by itself in its own tab
+(it shows "Waiting for xara to start…" until xara is up); untick *Open xara's page* in the Winlink tab to stop that
+(saved in that browser). While that tab stays open it reloads whenever xara starts again, for example after you switch
+back to VARA in Pat. During a call, Pat's gateway list never changes the modem, so the page keeps running.
 
 The modem keys the radio through the bridge's CAT port, so every lock, the transmit time limit and the high-SWR shutdown
 apply. If another computer takes control, Winlink stops. Pat's
@@ -809,7 +852,7 @@ fldigi's settings are not touched).
 <p align="center"><img src="../screenshots/24-fldigi.png" alt="fldigi" width="720"><br><em>fldigi in Olivia 8/500: the mode, audio frequency and switches on top, the received text on the left, the Send box and buttons on the right. (On the simulated radio.)</em></p>
 
 - **Install once:** `sudo apt install --no-install-recommends fldigi xvfb` (about 8.6 MB with flmsg and flamp). The loopback
-  sound card from [3.6](#36-winlink-on-the-pi-optional) is needed too. Until both are there the mode says what is missing.
+  sound card from [3.7](#37-winlink-on-the-pi-optional) is needed too. Until both are there the mode says what is missing.
 - **Modes:** Olivia 8/250, 8/500, 16/500 and 32/1000, Contestia and Contestia 4/250, MFSK16 and MFSK32, Thor 16 and 22, MT63 500, 1000 and 2000,
   Feld Hell and PSK63. Olivia and Contestia copy well below the noise but are slow; MT63 is robust, fast and wide (the NBEMS
   nets use MT63 2000 on VHF and Olivia or MT63 on HF); MFSK and Thor are in between; Feld Hell prints the text as a picture.
@@ -918,6 +961,80 @@ and as soon as Winlink starts (Winlink's Pat takes over, with the same mailbox).
 **Sign-in.** When the panel has a password (operator or administrator), Mail asks for it: anyone who can open the panel
 could otherwise read your mail. Mail doesn't need control of the radio, so you can read mail while someone else operates.
 Without any password set, Mail is open to anyone who can open the panel.
+
+### 5.21 FreeDV (digital voice)
+
+FreeDV is digital voice for HF. Nearly every FreeDV station now uses **RADE** (the Radio Autoencoder, FreeDV 2.x): a
+neural network turns your voice into a block of tones about 1.5 kHz wide, centred about 1.5 kHz up the audio, and the
+other end turns it back into natural-sounding speech. The older modes (700E, 700D, 1600) use the Codec 2 speech codec.
+A weak FreeDV signal sounds clean, with no hiss, or not at all; there is nothing in between. Both stations need FreeDV:
+an SSB listener hears only a buzz.
+
+- **Starting:** press **FreeDV** in the mode buttons. The radio goes into DIG (USB) on the dial shown, like PSK/RTTY, and
+  stays there. It needs the **voice client** (Start FT-897 Voice), with your headset, as for voice; an FT8 / data audio client
+  can't be used with it. FreeDV is upper sideband on every band, including 40 and 80 m. The usual frequencies are
+  **14.236 MHz** and **7.177 MHz**, then 3.625, 18.118, 21.313, 24.933 and 28.330 MHz; the band buttons start there.
+- **Talking:** hold PTT (the button or Space) as for voice. The Pi turns your voice into FreeDV as it goes out. The signal starts
+  a little after the key (FreeDV sends voice in blocks: 40-160 ms, RADE 120 ms, so up to about 0.3 s), so wait a moment
+  before you speak, and keep PTT down until you have finished the last word. In RADE V1, when you let go of PTT the radio
+  stays keyed about 0.3 s more to send the end-of-over frame with your call sign.
+- **Listening:** the Pi decodes what it hears and the voice client plays the voice. The line under the mode shows **in sync**
+  and the signal-to-noise ratio while a FreeDV signal is coming in (a green dot; in RADE also how far off frequency it is,
+  which RADE corrects by itself), or "no FreeDV signal". The dot comes on once the lock has held for a second at a usable
+  SNR, so noise and other modes don't flicker it. Out of sync you hear
+  silence; tick **Hear the radio when not in sync** to hear the radio itself instead (hiss, or an SSB station on the frequency),
+  which helps to tune. The waterfall still shows what the radio hears, so you can see the FreeDV block.
+- **Mode:** **RADE V1** (the default) is what almost everyone uses now, in FreeDV 2.x: natural-sounding speech, copes well
+  with fading, needs a fair signal (about 0 dB SNR and up). **RADE V2** is the newer RADE of FreeDV 3.0, still in beta,
+  for weaker signals. **700E**, **700D** and **1600** are the older modes, rarely heard now. The other station must use the
+  same one. Check FreeDV Reporter (qso.freedv.org) to see who is on and in which mode.
+- **Call signs:** your call sign (the one entered under APRS, Winlink or Packet) goes out with every transmission, as FreeDV
+  itself does it, and the call signs of the stations you hear come up under **Heard**, with the time and SNR. In RADE V1 a
+  call sign comes at the end of each over (FreeDV's own coded format, so FreeDV users and FreeDV Reporter see yours); in
+  700D/700E/1600 about 10 s after the station starts talking. RADE V2 doesn't send call signs yet. **Clear** empties the list.
+- **Level:** how hard the FreeDV signal drives the radio. FreeDV is a data mode on the air: keep the ALC at zero or just
+  moving, and expect the power meter to read well below the radio's full power (FreeDV's average power is well below its peaks). The administrator's maximum transmit level applies. -6 dBFS is a good start; set it with the radio
+  into a dummy load the first time.
+- **The voice client's settings** still apply. The receive side gets decoded speech, so its preset is "No processing";
+  noise reduction does little on FreeDV. On the transmit side, leave compression low: Codec 2 does best with natural speech.
+- **FreeDV Reporter** ([qso.freedv.org](https://qso.freedv.org)), the live list of FreeDV stations that FreeDV users
+  watch. While FreeDV mode is on, the panel lists the stations on your band (or **all bands**): call sign, frequency, mode,
+  who they heard last and how well, how long ago, grid square and their message. A station transmitting now is
+  highlighted. **Click a station** to tune the radio to it; if it uses a mode the panel has (RADE V1, RADE V2, 700E, 700D,
+  1600), that mode is chosen too. You need control of the radio, and not while transmitting.
+  Tick **Put me on the list** to be on it yourself, as the FreeDV app does: your call sign, grid square, frequency and mode,
+  "Transmitting" while you talk, and the stations you decode with their SNR. That is how other operators see you are on and
+  call you. **Grid** is the grid square shown (empty: worked out from your APRS position); **Message** is a line shown next
+  to your call sign (name, place, radio). Unticked, nothing about you is sent: the Pi only reads the list. Either way the Pi
+  connects only while FreeDV mode is on, and leaves when you change mode.
+- **Locks and safety:** the same as voice. The administrator can lock FreeDV on its own (mode **FreeDV** on the
+  administration page). A program that sets the radio's mode, another mode, or a data audio client ends FreeDV.
+- **How it works:** RADE is FreeDV's own C library (rade_c, with Opus's FARGAN vocoder), built on the Pi once by
+  `pi/rade/build-rade.sh` (about 330 MB of downloads, 6 minutes on a Pi 5; it needs `cmake libtool autoconf automake g++`),
+  through a small wrapper of ours (`pi/rade/ft897_rade.cpp`). Until it is built the RADE choices are greyed out. The older
+  modes use Codec 2's library (`libcodec2`, from the `codec2` package, which `install.sh` installs). Both are called by the
+  bridge: no other program runs. Tested on FreeDV's own off-air RADE recording (it decodes, call sign included), by
+  decoding what the Pi would send, and on generated signals; not yet on the air.
+
+### 5.22 Waterfall ID (text on the waterfall)
+
+Text drawn on other stations' waterfalls, for example your call sign or "CQ" over it, sent after an over. It shows in voice
+in DIG, LSB voice, FreeDV and SSTV: the modes where the Pi's audio goes to the air.
+
+- **The text:** type up to 3 lines of 12 characters (letters, digits, space and `/ - . ? ! + = : #`); `{CALL}` becomes your
+  call sign. **How it looks on a waterfall** shows it as it will come out.
+- **Saved texts:** **Save** keeps the text in the box, on the Pi; choose one from the list to use it again, **Delete** removes
+  it. It starts with `{CALL}`, `CQ / {CALL}`, `{CALL} / RADE` and `73 / {CALL}`.
+- **Height:** how tall the letters come out. A fast waterfall needs taller letters, a slow one shorter.
+- **Level:** like any data mode, keep ALC at or near zero. Many tones at once share the power, so the letters are weaker
+  than your voice.
+- **Always identified:** every waterfall ID ends with **DE** and your call sign in CW at 20 WPM, half a second after the
+  picture, in the same transmission. **Stop** skips the rest of the picture but never the CW ID. Without a call sign set
+  (APRS, Winlink or Packet) it won't send. The picture is a friendly extra; the CW is the identification.
+- **How it works:** each column of the letters is a tone between 900 and 2100 Hz and each row a moment in time, so a
+  waterfall draws the letters. The bottom row goes first: on a waterfall that scrolls down it ends up lowest, so the text
+  reads upright (on the few that scroll up it comes out upside down). In LSB the Pi turns the audio over, as for LSB voice.
+  Tested by reading back what went to the radio, tone by tone, and decoding the CW.
 
 ## 6. Audio settings reference
 

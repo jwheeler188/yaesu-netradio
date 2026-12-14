@@ -63,6 +63,7 @@ if sys.argv[1] == "pat":
                 f = next((f for f in m["Files"] if f["Name"] == p[4]), None)
                 if not f: return s.j(404, b"Not found")
                 return s.j(200, ("<html><script>alert(1)</script><p>rendered " + f["Name"] + "</p></html>").encode() if "rendertohtml" in q else f["_data"].encode())
+            if p[:2] == ["api", "connect"] and "hold" in s.path: time.sleep(6)   # a call that takes a while (Pat answers when it's over)
             s.send_response(200); s.end_headers(); s.wfile.write(b"fake Pat")
         def do_POST(s):
             p, q = s.parts(); d = mb_load(); n = int(s.headers.get("Content-Length") or 0); body = s.rfile.read(n)

@@ -212,6 +212,7 @@ class SstvRx:
         code = sum(v[i] << i for i in range(7)); mode = VIS_MODE.get(code)
         if not mode: return
         self.mode = mode; self.vis_code = code; s = Sstv(mode); self.w, self.hgt = s.w, s.h; self.state = "img"; self.rows = []
+        self.done = False                                                             # (a new picture: the last one finished, this one has not)
         start = self.base + len(self.f) - int(RX_RATE * (k - 300) / 1000)              # the picture starts after the stop bit
         L, sl, _ = LINES[mode]; self.period = L * RX_RATE / 1000; self.nominal = self.period; self.line = 0
         self.sync = start + (9.0 + 279.48 if mode == "scottie1" else 0) * RX_RATE / 1000  # (Scottie: the first sync comes mid-line)

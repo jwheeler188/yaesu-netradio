@@ -215,6 +215,16 @@ impl<S: Sess> Link<S> {
         true
     }
 
+    /// Rewrites the bytes of every data frame currently on the air (for faking a peer's frames).
+    #[allow(dead_code)]
+    pub fn tamper_on_air(&mut self, mut f: impl FnMut(&mut Vec<u8>)) {
+        for e in self.q.values_mut() {
+            if let Ev::Arrive(_, _, _, Payload::Data(_, frames)) = e {
+                frames.iter_mut().flatten().for_each(&mut f);
+            }
+        }
+    }
+
     pub fn run_until(&mut self, secs: f64, done: impl Fn(&Self) -> bool) {
         let limit = self.now + (secs * SECOND as f64) as Time;
         while !done(self) && self.step(limit) {}

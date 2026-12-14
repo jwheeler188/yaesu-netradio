@@ -5,7 +5,16 @@ never answers (a retry-out after a second). Monitored frames ('T' for ours, 'U' 
 import os, socket, struct, sys, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import ft897_agw as agw
 
-PORT = int(sys.argv[1]); state = {"mon": False, "conn": None}
+PORT = int(sys.argv[1]); state = {"mon": False, "conn": None, "raw": False}
+
+
+def ax25(frm, to, digis):
+    """A raw UI frame's addresses: digis = [(call, repeated)]; with the port byte AGW puts first."""
+    def one(c, last, h=False):
+        call, _, ssid = c.partition("-")
+        return bytes(ord(x) << 1 for x in call.ljust(6)) + bytes([0x60 | (int(ssid or 0) << 1) | (0x80 if h else 0) | (1 if last else 0)])
+    a = one(to, False) + one(frm, not digis) + b"".join(one(c, i == len(digis) - 1, h) for i, (c, h) in enumerate(digis))
+    return b"\0" + a + b"\x03\xf0test"
 
 
 def serve(c):
@@ -24,6 +33,7 @@ def serve(c):
             port, kind, pid, frm, to, n = agw.HDR.unpack(rx(agw.HDR.size)); data = rx(n) if n else b""
             kind = kind.decode(); frm = frm.split(b"\0")[0].decode(); to = to.split(b"\0")[0].decode()
             if kind == "m": state["mon"] = not state["mon"]
+            elif kind == "k": state["raw"] = not state["raw"]
             elif kind in "Cv":
                 vias = [data[1 + 10 * i:11 + 10 * i].split(b"\0")[0].decode() for i in range(data[0])] if kind == "v" and data else []
                 vias = state.setdefault("paths", {}).setdefault(to, vias)   # as Dire Wolf does: the first path to a station sticks
@@ -36,6 +46,9 @@ def serve(c):
                         out("C", to, frm, f"*** CONNECTED With Station {to}\r")
                         out("D", to, frm, f"[BPQ-6.0.24]\rWelcome to the test BBS" + (f" (via {','.join(vias)})" if vias else "") + "\rde TSTBBS>\r")
                         if state["mon"]: out("U", "TSTBCN", "BEACON", "1:Fm TSTBCN To BEACON <UI pid=F0 Len=12 >[00:00:01]\rtest beacon\r\0")
+                        if state["mon"]:                         # a beacon heard from the first of two digipeaters (raw frame first, as Dire Wolf does)
+                            if state["raw"]: out("K", "TSTFAR", "BEACON", ax25("TSTFAR", "BEACON", [("TSTDG1-7", True), ("TSTDG2", False)]))
+                            out("U", "TSTFAR", "BEACON", "1:Fm TSTFAR To BEACON Via TSTDG1-7,TSTDG2 <UI pid=F0 Len=4 >[00:00:01]\rtest\r\0")
                     else:
                         time.sleep(0.5); out("d", to, frm, f"*** DISCONNECTED RETRYOUT With {to}\r")
                 threading.Thread(target=go, daemon=True).start()

@@ -1,17 +1,17 @@
 # yaesu-netradio: W5PL FT-897D / FT-891 network radio
 
-<p align="center"><img src="screenshots/1-panel-20m.png" alt="The web panel" width="720"><br><em>The web panel: waterfall, scan, the radio display with meters and PTT, the row of what is running (Voice, APRS, Winlink with its link, Stop all), then Tune, Band, Mode and Filter. Also: CW keyer, PSK31 and RTTY, SSTV, weather fax, NAVTEX, WWV clock, Winlink email, APRS, repeaters and favorites.</em></p>
+<p align="center"><img src="screenshots/1-panel-20m.png" alt="The web panel" width="720"><br><em>The web panel: waterfall, scan, the radio display with meters and PTT, the row of what is running (Voice, APRS, Winlink with its link, Stop all), then Tune, Band, Mode and Filter. Also: CW keyer, PSK31 and RTTY, FreeDV digital voice, SSTV, weather fax, NAVTEX, WWV clock, Winlink email, APRS, repeaters and favorites.</em></p>
 
-Runs a Yaesu FT-897D (or FT-891, see the end) with a Digirig from a Raspberry Pi, so WSJT-X / VARA / Pat on a Mac
-**or** Windows laptop can use it from anywhere in the house, or from away over a VPN, and anyone can operate voice
+Runs a Yaesu FT-897D (or FT-891, see the end) with a Digirig from a Raspberry Pi, so WSJT-X / VARA / Pat on a Mac,
+Windows **or** Linux laptop can use it from anywhere in the house, or from away over a VPN, and anyone can operate voice
 from a web page with a headset. In the examples below **192.168.1.50** stands for your Pi's address: use its number
 rather than `raspberrypi.local` if you connect over a VPN, where `.local` names don't work.
 
 **New here? Read the [user manual](docs/USER-MANUAL.md)**: setup, every setting, troubleshooting, testing and known issues.
 This is **beta** software, and remote operation is at your own risk.
 
-Tested on: Ubuntu 24.04 on a Raspberry Pi 4, Hamlib 4.5.5, one FT-897D with a Digirig, macOS laptops. Windows voice
-and the FT-891 are not yet tested on real hardware. Reports welcome in the GitHub issues.
+Tested on: Ubuntu 24.04 on a Raspberry Pi 4, Hamlib 4.5.5, one FT-897D with a Digirig, macOS laptops. Windows voice,
+the Linux laptop client and the FT-891 are not yet tested on real hardware. Reports welcome in the GitHub issues.
 
 ```
 FT-897D ──Digirig──USB──► Pi: ft897-netbridge (systemd)
@@ -22,6 +22,11 @@ Laptop: WSJT-X ──Hamlib NET rigctl──► <Pi>:4533
 ```
 
 ## 1. Radio and Pi (once)
+
+The bridge also installs on any other Debian or Ubuntu computer (a spare PC, a small x86 box): `install.sh` only needs
+apt, systemd and ALSA, so read "Pi" below as that computer. It does not run on Windows or macOS (it uses Linux's
+ALSA sound system and loopback sound card); on a Windows station use a Pi, a small Linux box or a Linux virtual machine
+with the Digirig passed through to it.
 
 1. Plug the Digirig's USB cable into the Pi. Get this project onto the Pi:
    `git clone https://github.com/jwheeler188/yaesu-netradio` (or copy the folder over).
@@ -64,9 +69,24 @@ Only one program at a time can use BlackHole 2ch.
 3. WSJT-X: Rig **Hamlib NET rigctl**, Network Server **192.168.1.50:4533**, PTT **CAT**,
    Input **CABLE Output**, Output **CABLE Input**.
 
+## 4. Linux
+
+Untested so far: reports welcome. Needs a PipeWire or PulseAudio desktop (Ubuntu, Debian, Fedora and Mint all are).
+
+1. Install PyAudio and the PulseAudio tools (they work with PipeWire too):
+   ```bash
+   sudo apt install python3-pyaudio pulseaudio-utils libasound2-plugins
+   ```
+   Fedora: `sudo dnf install python3-pyaudio pulseaudio-utils alsa-plugins-pulseaudio`.
+2. Run **linux/ft897.sh** from a terminal in your desktop session. The first time it asks for the Pi's address. It
+   makes two virtual sound devices, **FT-897-RX** and **FT-897-TX** (made again each time, since they go away when you
+   log out). Leave it running.
+3. WSJT-X: Rig **Hamlib NET rigctl**, Network Server **192.168.1.50:4533**, PTT **CAT**,
+   Input **Monitor of FT-897-RX**, Output **FT-897-TX**.
+
 ## Web control panel and voice
 
-Open **http://192.168.1.50:8080** (your Pi's address) in any browser: Mac, Windows, phone.
+Open **http://192.168.1.50:8080** (your Pi's address) in any browser: Mac, Windows, Linux, phone.
 
 - **Frequency:** scroll a digit or click its upper/lower half to tune it. The ← → keys tune by the selected step.
   You can also type a frequency (14.250 = MHz) or use the band buttons. Each band remembers your last frequency
@@ -99,7 +119,8 @@ Open **http://192.168.1.50:8080** (your Pi's address) in any browser: Mac, Windo
 
 **Voice:**
 1. Pick your headset as the computer's sound output and input. On the Mac that's System Settings › Sound.
-2. Double-click **macOS/Start FT-897 Voice.command** or **windows/Start FT-897 Voice.bat**. It starts the audio
+2. Double-click **macOS/Start FT-897 Voice.command** or **windows/Start FT-897 Voice.bat** (Linux: run
+   **linux/ft897-voice.sh**). It starts the audio
    client with that headset and opens the panel. After a one-time setup (`macOS/install-link.sh`, run by install.sh, or
    `windows/install-link.bat`), the panel's **Start voice client** / **Stop voice client** buttons do the same from the
    page. Closing the browser doesn't stop the voice client.
@@ -152,6 +173,14 @@ shift, with Reverse. Received text with a quality reading and squelch, type-ahea
 editable buttons (CQ, Answer, 73...). Pure Python on the Pi; tested by decoding what the Pi would send, and in software down to
 about -6 dB (PSK31) and 0 dB (RTTY) signal-to-noise in 3 kHz.
 
+**FreeDV** (mode button): digital voice in RADE V1 (what nearly every FreeDV station uses now), RADE V2, 700E, 700D and 1600.
+RADE is FreeDV's own C library, built on the Pi once by `pi/rade/build-rade.sh`; the older modes use Codec 2 (`libcodec2`,
+installed by `install.sh`). The radio stays in DIG on the dial; you talk with PTT and the voice client as usual, and the Pi turns
+your voice into FreeDV and what it hears back into speech. Your call sign goes out in FreeDV's own format and the call signs of
+stations heard are listed. FreeDV Reporter built in: the stations on the air are listed (click one to tune to it), and
+you can put yourself on the list as the FreeDV app does. Tested on FreeDV's off-air RADE recording and by decoding what the
+Pi would send; not yet on the air. Manual section 5.21.
+
 **fldigi** (mode button, optional): Olivia, Contestia, MT63, MFSK, Thor and Feld Hell through fldigi running headless on the Pi
 (Ubuntu's package, under Xvfb), driven by the panel: pick the mode, click the waterfall to tune, type to send, read what it
 decodes. fldigi's audio goes through the loopback card and the bridge's audio link, and it keys through the bridge's CAT port,
@@ -177,7 +206,7 @@ and transmitting entries are held to the FCC 97.221 automatic-control frequencie
 **Winlink on the Pi** (optional, Winlink tab): xara (VARA HF-compatible modem) and Pat run on the Pi; open Pat's mailbox in the
 browser, connect to a gateway, Pat tunes the radio. xara reaches the radio through a loopback sound card and the bridge's own audio
 and CAT ports, so every lock and safety check applies. xara's source comes with this project (`third_party/xara`);
-`./install.sh` offers to build it, or run `pi/winlink-install.sh`. Manual section 3.6.
+`./install.sh` offers to build it, or run `pi/winlink-install.sh`. Manual section 3.7.
 
 **APRS on the Pi** (beta, its own page): Dire Wolf is the modem, fill-in digipeater (out of the box) and optional iGate, keying the
 radio through the bridge so every lock applies; the panel has the station list with distance and bearing, messaging with acks and

@@ -483,3 +483,37 @@ fn golden_transcript() {
     add("b2f fq alone".into(), b2f(5, &[b"FQ\r"]));
     golden::check("hf_link.txt", &sim::transcript(&cases));
 }
+
+fn logs(l: &Link, i: usize) -> Vec<String> {
+    l.st[i].host.iter().filter_map(|h| if let HostEvent::Log(s) = h { Some(s.clone()) } else { None }).collect()
+}
+
+#[test]
+fn answerer_logs_the_callers_raw_header_flags() {
+    let mut l = Link::new(cfg("N0CALL", true), cfg("N1CALL", true), CLEAN, 3);
+    l.st[0].s.connect(0, None, "N1CALL");
+    l.flush();
+    l.run_until(60.0, connected);
+    assert!(connected(&l), "{}", l.tail(20));
+    let log = logs(&l, 1);
+    assert!(
+        log.iter().any(|s| s.starts_with("header from N0CALL: flags 81 (registered 1, compression 0, encryption 0")),
+        "{log:?}"
+    );
+}
+
+#[test]
+fn answerer_refuses_a_caller_asking_for_encryption() {
+    let mut l = Link::new(cfg("N0CALL", true), cfg("N1CALL", true), CLEAN, 3);
+    l.st[0].s.connect(0, None, "N1CALL");
+    l.flush();
+    l.run_until(60.0, |l| l.st[0].s.state() == State::HeaderSent);
+    assert_eq!(l.st[0].s.state(), State::HeaderSent, "{}", l.tail(20));
+    l.tamper_on_air(|f| f[7] |= 0x10);
+    l.run_until(30.0, |l| l.st[1].host.iter().any(|h| matches!(h, HostEvent::Log(s) if s.starts_with("refusing"))));
+    let log = logs(&l, 1);
+    assert!(log.iter().any(|s| s.contains("encryption 1")), "{log:?}");
+    assert!(log.iter().any(|s| s.starts_with("refusing N0CALL: it asked for an encrypted link (mode 1)")), "{log:?}");
+    assert!(!l.st[1].host.iter().any(|h| matches!(h, HostEvent::Connected { .. })), "{}", l.tail(20));
+}
+

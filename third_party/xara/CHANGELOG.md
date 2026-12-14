@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased (yaesu-netradio, W5PL, 2026-12-08)
+
+HF only; nothing changes in what xara sends. The version stays 0.1.4a until this is released.
+
+- HF answerer logs the caller's header flags byte in full, e.g. `header from N0CALL: flags 81 (registered 1,
+  compression 0, encryption 0, other bits 00)`. It goes to the trace/log file, not to the host. Its purpose is to
+  record what real VARA stations send, including the bits xara doesn't use. Test:
+  `answerer_logs_the_callers_raw_header_flags`; the `hf_link.txt` golden transcript gains these lines and is otherwise
+  unchanged.
+- HF answerer refuses a caller whose header asks for an encrypted link (flag bits 4-5, the field xara's own monitor
+  already labels "encryption"; VARA only uses it for non-amateur calls such as SHARES). Before, xara ignored those bits
+  and took the link, which it can't decrypt. It now sends REJECT, logs `refusing <call>: it asked for an encrypted
+  link (mode n), which xara does not support` and never reports CONNECTED. `Header` gains an `enc` field; xara always
+  sends 0. Tests: `answerer_refuses_a_caller_asking_for_encryption`, `header_encryption_bits_round_trip`.
+
 ## 0.1.4a (yaesu-netradio, W5PL, 2026-11-30)
 
 0.1.4 with two fixes for FM after a retune. Cargo only takes x.y.z, so `Cargo.toml` still says 0.1.4; `--version`, the
