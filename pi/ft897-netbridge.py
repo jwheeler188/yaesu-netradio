@@ -4155,6 +4155,7 @@ def ap_echo(p, src):
         ap["echo"] = {"t": time.time(), "via": ", ".join(via), "src": src}
         ap["pk"].append({"t": time.time(), "src": "echo", "line": aprs.tnc2(p)[:240], "kind": "echo", "via": ", ".join(via)})
 ap_lock = threading.Lock()
+ap_fd_lock = threading.Lock()                     # held to open, read, write or close Dire Wolf's KISS fd, so a stop can't close it under a read or send
 def ap_clean(j):
     """Copies valid station settings from j. -> "" or what was wrong"""
     if not isinstance(j, dict): return "bad settings"
@@ -4337,12 +4338,14 @@ def ap_handle(p, src):
         with ap_lock: ap["bln"][f"{p['src']}:{p.get('to')}"] = {"t": time.time(), "from": p["src"], "id": p.get("to"), "text": p.get("text", ""), "src": src}
 def ap_send(info, log_as="send"):
     """One frame out through Dire Wolf (it keys the radio)."""
-    fd = ap["fd"]; c = apset["call"]
-    if fd is None or not c: return "APRS is not running"
-    try:
-        path = [x for x in apset["path"].split(",") if x]
-        f = aprs.ax25_encode(c, TOCALL, path, info); os.write(fd, aprs.kiss_wrap(f))
-    except (OSError, ValueError) as e: return f"could not send: {e}"
+    c = apset["call"]
+    with ap_fd_lock:
+        fd = ap["fd"]
+        if fd is None or not c: return "APRS is not running"
+        try:
+            path = [x for x in apset["path"].split(",") if x]
+            f = aprs.ax25_encode(c, TOCALL, path, info); os.write(fd, aprs.kiss_wrap(f))
+        except (OSError, ValueError) as e: return f"could not send: {e}"
     with ap_lock: ap["pk"].append({"t": time.time(), "src": "tx", "line": f"{c}>{TOCALL}" + "".join("," + x for x in path) + ":" + info, "kind": log_as})
     return ""
 def ap_kiss_loop():
@@ -4350,22 +4353,30 @@ def ap_kiss_loop():
     rd = aprs.KissReader(); last = 0.0
     while True:
         if not ap_running(): time.sleep(0.5); continue
-        if ap["fd"] is None:
-            if ap["pty"] and os.path.exists(ap["pty"]):
+        fd = ap["fd"]                                   # (a stop sets ap["fd"] to None and closes it under ap_fd_lock: only this copy is used below)
+        if fd is None:
+            pty = ap["pty"]
+            if pty and os.path.exists(pty):
                 try:
                     import termios, tty
-                    fd = os.open(ap["pty"], os.O_RDWR | os.O_NOCTTY); tty.setraw(fd); ap["fd"] = fd; log(f"APRS: talking to Dire Wolf on {ap['pty']}")
+                    with ap_fd_lock:
+                        if not ap_running() or ap["stopping"] or ap["pty"] != pty: continue
+                        fd = os.open(pty, os.O_RDWR | os.O_NOCTTY); tty.setraw(fd); ap["fd"] = fd
+                    log(f"APRS: talking to Dire Wolf on {pty}")
                 except OSError as e: ap["err"] = f"Dire Wolf's KISS port: {e}"; time.sleep(2); continue
             else: time.sleep(0.3); continue
         import select
-        r, _, _ = select.select([ap["fd"]], [], [], 1.0)
+        try: r, _, _ = select.select([fd], [], [], 1.0)
+        except (OSError, ValueError): time.sleep(0.2); continue      # closed by a stop while waiting
         if r:
-            try: data = os.read(ap["fd"], 4096)
-            except OSError: data = b""
-            if not data:
-                try: os.close(ap["fd"])
-                except OSError: pass
-                ap["fd"] = None; continue
+            with ap_fd_lock:
+                if ap["fd"] != fd: continue                  # stopped (or restarted) since: not ours to read
+                try: data = os.read(fd, 4096)
+                except OSError: data = b""
+                if not data:
+                    try: os.close(fd)
+                    except OSError: pass
+                    ap["fd"] = None; continue
             for f in rd.feed(data):
                 p = aprs.ax25_decode(f)
                 if p: ap_handle(p, "rf")
@@ -4533,10 +4544,12 @@ def ap_stop(why=""):
         except subprocess.TimeoutExpired:
             try: pr.kill()
             except OSError: pass
-    if ap["fd"] is not None:
-        try: os.close(ap["fd"])
-        except OSError: pass
-    with ap_lock: ap["procs"].clear(); ap["by"] = None; ap["fd"] = None; ap["pty"] = None
+    with ap_fd_lock:
+        if ap["fd"] is not None:
+            try: os.close(ap["fd"])
+            except OSError: pass
+        ap["fd"] = None
+    with ap_lock: ap["procs"].clear(); ap["by"] = None; ap["pty"] = None
     ap_save_stns(); adv_save(); log("APRS on the Pi stopped" + (f" ({why})" if why else ""))
 # ---------------------------------------------------------------- offline maps (ft897_maps.py): areas around a position, as MBTiles
 MAPS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "maps") if a.dummy else os.path.expanduser("~/.local/share/yaesu-netradio/maps")
