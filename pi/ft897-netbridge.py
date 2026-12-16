@@ -287,6 +287,7 @@ def set_keyed(on, who, why=""):
         if on == st["keyed"]:
             if on: st["keyed_by"] = who
             return
+        wf = not on and wf_mine()                      # (a waterfall ID has its own Level: it says nothing about the mode's)
         st["keyed"] = on; st["keyed_by"] = who if on else None
         stats = ""; rec = None
         if on:
@@ -308,7 +309,7 @@ def set_keyed(on, who, why=""):
                 n15 = lambda k: f"{max(x[k] for x in m) * 15:.0f}/15 max, {sum(x[k] for x in m) / len(m) * 15:.1f} average"
                 stats += f"; radio meters ({len(m)} reads): power {n15(0)}; ALC {n15(1)}; SWR {n15(2)}"
             st["txq"].clear(); st["playing"] = False
-    if rec: threading.Thread(target=adv_add, args=(rec,), daemon=True).start()     # (its own thread: it takes the Winlink and APRS locks)
+    if rec and not wf: threading.Thread(target=adv_add, args=(rec,), daemon=True).start()     # (its own thread: it takes the Winlink and APRS locks)
     if not on:
         with lock: st["unkeys"] += 1; n = st["unkeys"]; st["last_tx"] = st["tx_hz"]; st["unkey_at"] = st["cmd_at"] = time.time()       # (cmd_at: the poller reads the dial again at once)
         threading.Thread(target=verify_rx, args=(n,), daemon=True).start()
@@ -1259,22 +1260,33 @@ def wf_save():
 def wf_mine(): return (st["keyed_by"] or "").startswith("wf:")
 def wf_amp(): return 10 ** (min(wfset["level"], cfg["max_drive"]) / 20)
 def wf_why_not():
-    """Why a waterfall ID can't go out in the mode now ("" = it can): it needs the radio in DIG, where the Pi's audio goes to
-    the air (voice in DIG, LSB voice, FreeDV, SSTV); the CW keyer, PSK31 / RTTY, fldigi and receive make their own audio."""
+    """Why a waterfall ID can't go out in the mode now ("" = it can): it needs the radio in DIG or FM, where the Pi's audio goes
+    to the air (voice, FreeDV, SSTV, the CW keyer, PSK31 / RTTY, fldigi)."""
     if not RADIO.caps["lsb"]: return "this radio has no waterfall ID yet"
     if a.rate != 48000: return "the waterfall ID needs the 48 kHz audio rate"
-    if st["cw"] or st["kb"] or st["fl"] or st["rx"]: return "not in this mode: use voice in DIG, LSB voice, FreeDV or SSTV"
+    if st["rx"]: return "not in the receive-only mode"
     if ap_running() or wl_radio() or pk_running(): return "not while APRS, Winlink or the packet terminal has the radio"
-    if st["rig"].get("mode") != "PKTUSB": return "the radio must be in DIG (voice in DIG, LSB voice, FreeDV or SSTV)"
+    if st["rig"].get("mode") not in ("PKTUSB", "FM"): return "the radio must be in DIG (voice, CW keyer, PSK/RTTY, fldigi, FreeDV or SSTV) or FM"
     if not my_call(): return "set your call sign first (APRS, Winlink or Packet): the waterfall ID always ends with it in CW"
     return ""
+def wf_centre():
+    """Where the picture goes in the modes with one narrow signal: around it, and no wider than the text needs (None = the usual band)."""
+    return float(st["cw"] or (kbset["f"] if st["kb"] else flset["f"] if st["fl"] else 0)) or None
+def wf_queued():
+    """The mode's own text waiting to go out: it goes first."""
+    if st["cw"]:
+        with cw_lock: n = len(cwq["text"])
+        return bool(n) or cwtl.busy(time.time())
+    if st["kb"]:
+        with kb_lock: return bool(kbq["want"] or kbq["tx"])
+    return bool(st["fl"] and fl["trx"] == "TX")
 def wf_send(ip, text):
     if st["keyed"]: return 1, f"already keyed by {st['keyed_by']}"
-    why = wf_why_not()
+    why = wf_why_not() or ("text is still waiting to be sent: let it finish first" if wf_queued() else "")
     if why: return 1, why
     lines, why = wfm.lines_of(text, my_call())
     if why: return 1, why
-    try: tx = wfm.WfidTx(lines, my_call(), wfset["height"], a.rate)
+    try: tx = wfm.WfidTx(lines, my_call(), wfset["height"], a.rate, wf_centre())
     except ValueError as e: return 1, str(e)
     why = tx_block()
     if why: log(f"waterfall ID refused: {why}"); return 1, why
@@ -1309,7 +1321,8 @@ def wf_loop():
                 log(f"waterfall ID sent, CW ID DE {tx.call} included")
 def wf_state():
     with wf_lock: tx = wfq["tx"]; e = wfq["err"] if time.time() - wfq["err_at"] < 10 else ""
-    return {**wfset, "call": my_call(), "why": wf_why_not(), "sending": bool(tx and wf_mine()), "progress": round(tx.progress(), 3) if tx else 0,
+    f = wf_centre(); L = wfm.lines_of(wfset["text"], my_call() or "N0CALL")[0] if f else None
+    return {**wfset, "band": [round(x) for x in wfm.band(L, f)] if L else None, "call": my_call(), "why": wf_why_not(), "sending": bool(tx and wf_mine()), "progress": round(tx.progress(), 3) if tx else 0,
             "part": tx.part if tx else "", "err": e, "heights": list(wfm.HEIGHTS), "max_drive": cfg["max_drive"]}
 def wf_op(ip, j, admin=False):
     op = j.get("op")

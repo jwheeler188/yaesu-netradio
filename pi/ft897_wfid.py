@@ -13,6 +13,7 @@ import array, math, random
 
 F_LO, F_HI = 900.0, 2100.0          # the picture's audio band (inside an SSB passband, centred like most data modes)
 CW_HZ, CW_WPM = 1500.0, 20          # the CW ID: in the middle of the picture's band, at the speed the FCC allows for an ID
+COL_HZ, BAND = 24.0, (300.0, 2700.0)   # around a signal (CW, PSK31 / RTTY, fldigi): as wide as the text needs, no wider, inside the filter
 RATE0 = 12000
 HEIGHTS = {"short": 0.07, "normal": 0.10, "tall": 0.15}       # seconds per font row: taller letters for a fast waterfall
 MAX_LINES, MAX_CHARS = 3, 12
@@ -97,14 +98,22 @@ def cw_events(text, wpm=CW_WPM):
                 ev.append((True, dit if e == "." else dit * 3))
     return ev
 
+def band(lines, centre=None):
+    """(low, high) audio Hz of the picture: the whole of F_LO-F_HI, or only what the text needs, centred on a signal."""
+    if centre is None: return F_LO, F_HI
+    w = min(F_HI - F_LO, COL_HZ * (max(len(l) for l in lines) * 6 - 1))
+    lo = max(BAND[0], min(BAND[1] - w, centre - w / 2))
+    return lo, lo + w
+
 class WfidTx:
     """The whole transmission made at once (a few seconds of audio): the picture, half a second's gap, then the CW ID.
     frame(n, amp) -> n 16-bit samples at 48 kHz, like SstvTx. skip(): jump to the CW ID (it is never skipped)."""
-    def __init__(self, lines, call, height="normal", rate=48000):
+    def __init__(self, lines, call, height="normal", rate=48000, centre=None):
         if not call: raise ValueError("no call sign: the waterfall ID always ends with it in CW")
         rs = HEIGHTS.get(height, HEIGHTS["normal"])
         rows = bitmap(lines); cols = 2 * len(rows[0])
-        freqs = [F_LO + (F_HI - F_LO) * i / max(cols - 1, 1) for i in range(cols)]
+        lo, hi = band(lines, centre)                                   # centre: the signal it goes around (None: the usual band)
+        freqs = [lo + (hi - lo) * i / max(cols - 1, 1) for i in range(cols)]
         rng = random.Random(7); ph = [rng.uniform(0, 2 * math.pi) for _ in range(cols)]       # (random starting phases: a lower peak)
         n = int(RATE0 * rs); r = max(1, int(n * 0.12)); win = [1.0] * n
         for i in range(r): win[i] = win[n - 1 - i] = math.sin(math.pi / 2 * i / r) ** 2
@@ -121,7 +130,7 @@ class WfidTx:
             pic += [v * w for v, w in zip(seg, win)]
         pk = max(1e-9, max(map(abs, pic))); pic = [v / pk for v in pic]
         self.lines = lines; self.call = call; self.pic_s = len(pic) / RATE0
-        cw = [0.0] * int(RATE0 * 0.5); st = 2 * math.pi * CW_HZ / RATE0; ph0 = 0.0; edge = int(RATE0 * 0.008)        # (8 ms raised-cosine edges: no key clicks)
+        cw = [0.0] * int(RATE0 * 0.5); st = 2 * math.pi * (CW_HZ if centre is None else centre) / RATE0; ph0 = 0.0; edge = int(RATE0 * 0.008)        # (8 ms raised-cosine edges: no key clicks)
         for on, sec in cw_events("DE " + call.upper()) + [(False, 0.3)]:
             m = int(round(sec * RATE0))
             for i in range(m):

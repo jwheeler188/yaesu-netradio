@@ -21,20 +21,24 @@ def goertzel(x, f, rate=48000):
     return s1*s1+s2*s2-c*s1*s2
 def sent(p0):
     d=open(RAW,"rb").read()[p0:]; return array.array("h",d[:len(d)//2*2])
-def read_picture(x, lines, height="normal"):
+def read_picture(x, lines, height="normal", band=(WFM.F_LO,WFM.F_HI)):
     """The bitmap read back from the audio: rows top to bottom, 1 where the column's tone is there."""
     rows=WFM.bitmap(lines); cols=2*len(rows[0]); n=int(48000*WFM.HEIGHTS[height])
     s0=next(i for i,v in enumerate(x) if v)                                   # the first row starts here (its ramp up)
     got=[]
     for k in range(len(rows)):                                                # sent bottom row first
+        if band!=(WFM.F_LO,WFM.F_HI):                                         # narrow: the columns are 24 Hz apart, so the whole row, windowed as a waterfall does
+            seg=[v*(0.5-0.5*math.cos(2*math.pi*i/n)) for i,v in enumerate(x[s0+k*n:s0+(k+1)*n])]
+            fr=[band[0]+(band[1]-band[0])*i/(cols-1) for i in range(cols)]; e=[goertzel(seg,fr[2*c])+goertzel(seg,fr[2*c+1]) for c in range(len(rows[0]))]
+            top=max(max(e),1e-9); got.append([1 if v>top*0.15 else 0 for v in e]); continue
         seg=x[s0+k*n+n//5:s0+(k+1)*n-n//5]
-        e=[goertzel(seg,WFM.F_LO+(WFM.F_HI-WFM.F_LO)*(2*c)/(cols-1)) for c in range(len(rows[0]))]
+        e=[goertzel(seg,band[0]+(band[1]-band[0])*(2*c)/(cols-1)) for c in range(len(rows[0]))]
         top=max(max(e),1e-9); got.append([1 if v>top*0.05 else 0 for v in e])
     return got[::-1], rows
-def read_cw(x, start):
+def read_cw(x, start, hz=WFM.CW_HZ):
     """The CW after the picture, by its tone's level in 5 ms steps."""
     blk=240; on=[]
-    for i in range(start,len(x)-blk,blk): on.append(goertzel(x[i:i+blk],WFM.CW_HZ))
+    for i in range(start,len(x)-blk,blk): on.append(goertzel(x[i:i+blk],hz))
     top=max(on); key=[v>top*0.1 for v in on]; runs=[]; cur=key[0]; n=0
     for k in key:
         if k==cur: n+=1
@@ -108,6 +112,34 @@ x=array.array("h",Invert().process(sent(p0).tobytes()))          # (what an LSB 
 got,rows=read_picture(x,["LSB"],"tall")
 bad_=sum(1 for a_,b_ in zip(got,rows) for p,q in zip(a_,b_) if p!=q); tot=sum(len(r_) for r_ in rows)
 t("... the picture right way round in LSB",r[0]==200 and bad_<=tot*0.03,f"{bad_} of {tot} wrong")
+
+# the CW keyer, PSK31 / RTTY (around the signal, as wide as the text needs) and FM
+def spread(x, lo, hi):
+    """The share of the picture's power inside lo-hi Hz."""
+    n=4800; s0=next(i for i,v in enumerate(x) if v)+2000; e={f:0.0 for f in range(200,2900,10)}
+    for k in range(4):
+        seg=x[s0+k*n:s0+(k+1)*n]
+        for f in e: e[f]+=goertzel(seg,f)
+    return sum(v for f,v in e.items() if lo-40<=f<=hi+40)/max(sum(e.values()),1)
+wf(op="set",height="normal",level=-10)
+req(A,"/api/cw",{"op":"set","pitch":700}); req(A,"/api/kb",{"op":"set","mode":"psk31","f":1200,"afc":False})
+adv0=st(A)["drive_advice"]
+for md,name,hz,c in (("DCW","CW keyer",7030000,700),("DKB","PSK31",7070000,1200),("FM","FM",146520000,None)):
+    cmd(a="freq",hz=hz); r=cmd(a="mode",mode=md); time.sleep(1); wf(op="set",text="TEST"); time.sleep(.6); w_=WF()
+    b=WFM.band(["TEST"],c); t(f"{name}: ready",r[0]==200 and w_["why"]=="" and w_["band"]==([round(v) for v in b] if c else None),(r,w_))
+    if c: t("... only as wide as the text needs, around the signal",abs((b[0]+b[1])/2-c)<1 and b[1]-b[0]<600,b)
+    p0=mark(); r=wf(op="send",text="TEST"); w=waitfor(lambda: not st(A)["keyed"],20); time.sleep(.5); x=sent(p0)
+    got,rows=read_picture(x,["TEST"],"normal",b); bad_=sum(1 for a_,b_ in zip(got,rows) for p,q in zip(a_,b_) if p!=q); tot=sum(len(r_) for r_ in rows)
+    t("... the picture goes out there",r[0]==200 and w is not None and bad_<=tot*0.03,(r,f"{bad_} of {tot} wrong"))
+    t("... and nowhere else",spread(x,*b)>0.95,spread(x,*b))
+    pe=next(i for i,v in enumerate(x) if v)+int(48000*WFM.HEIGHTS["normal"])*len(rows); cw_,_=read_cw(x,pe,c or WFM.CW_HZ)
+    t("... then the CW ID, on the signal's own frequency",cw_=="DE N0CALL",cw_)
+    t("... the mode still on afterwards",st(A)["rig"]["mode"]==md,st(A)["rig"]["mode"])
+t("the modes' drive advice is untouched by it",st(A)["drive_advice"]==adv0,st(A)["drive_advice"])
+cmd(a="freq",hz=7030000); cmd(a="mode",mode="DCW"); time.sleep(1); req(A,"/api/cw",{"op":"text","text":"TEST TEST"}); time.sleep(.1)
+t("CW text on its way: the waterfall text waits",wf(op="send",text="TEST")[0]==409); req(A,"/api/cw",{"op":"stop"}); waitfor(lambda: not st(A)["keyed"],10)
+t("near the edge the picture stays inside the filter",WFM.band(["W5PL CQ CQ"],400)[0]==300 and WFM.band(["W5PL CQ CQ"],2600)[1]==2700)
+r=cmd(a="mode",mode="DRX"); time.sleep(1); t("receive-only mode: refused",wf(op="send",text="TEST")[0]==409 and "receive-only" in WF()["why"],(r,WF()["why"]))
 cmd(a="mode",mode="USB"); time.sleep(.6)
 t("no tracebacks",open("log_"+os.path.basename(sys.argv[0])[:-3]+".txt").read().count("Traceback")==0)
 print(f"{ok} passed, {bad} failed")

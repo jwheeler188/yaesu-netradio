@@ -1018,8 +1018,9 @@ an SSB listener hears only a buzz.
 
 ### 5.22 Waterfall ID (text on the waterfall)
 
-Text drawn on other stations' waterfalls, for example your call sign or "CQ" over it, sent after an over. It shows in voice
-in DIG, LSB voice, FreeDV and SSTV: the modes where the Pi's audio goes to the air.
+Text drawn on other stations' waterfalls, for example your call sign or "CQ" over it, sent after an over. It shows in USB and
+LSB voice, FM, FreeDV, SSTV, the CW keyer, PSK/RTTY and fldigi: the modes where the Pi's audio goes to the air. (Not in
+AM, the receive-only mode, or while APRS, Winlink or the packet terminal has the radio.)
 
 - **The text:** type up to 3 lines of 12 characters (letters, digits, space and `/ - . ? ! + = : #`); `{CALL}` becomes your
   call sign. A longer line is broken between words. **How it looks on a waterfall** shows it as it will come out, or says
@@ -1029,6 +1030,14 @@ in DIG, LSB voice, FreeDV and SSTV: the modes where the Pi's audio goes to the a
 - **Height:** how tall the letters come out. A fast waterfall needs taller letters, a slow one shorter.
 - **Level:** like any data mode, keep ALC at or near zero. Many tones at once share the power, so the letters are weaker
   than your voice.
+- **In CW, PSK/RTTY and fldigi** it goes out around your signal and only as wide as the text needs: about 550 Hz for a
+  4-character call, up to 1200 Hz for 9 characters or more. The panel shows the audio range. Text still waiting to be
+  sent goes first.
+- **In those modes, check where you are.** The FCC rules keep image emissions out of the CW and data parts of the HF bands,
+  and whether text drawn this way is an image is not spelled out. You are the control operator: keep it short, listen
+  first, and use it where you are sure it is allowed.
+- **In FM** only a waterfall of the receiver's audio shows it, not an SDR's view of the band. Don't send it over a
+  repeater.
 - **Always identified:** every waterfall ID ends with **DE** and your call sign in CW at 20 WPM, half a second after the
   picture, in the same transmission. **Stop** skips the rest of the picture but never the CW ID. Without a call sign set
   (APRS, Winlink or Packet) it won't send. The picture is a friendly extra; the CW is the identification.

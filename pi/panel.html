@@ -1367,7 +1367,7 @@ function wiRender(on) {
   $("wisend").disabled = !!(w.why || w.sending || S.keyed); $("wistop").disabled = !w.sending;
   $("wilevel").disabled = !!(S.access && S.access.locks && S.access.locks.txaudio && S.access.role !== "admin");
   $("wiprog").textContent = w.sending ? (w.part === "cw" ? "sending the CW ID…" : `sending the picture… ${Math.round(w.progress * 100)}%`) : "";
-  $("wiinfo").textContent = w.err || w.why || `Ends with DE ${w.call} in CW (20 WPM) every time, also after Stop: the picture is not an identification, the CW is.` + (w.level > w.max_drive ? ` Level held at ${w.max_drive} dBFS by the administrator.` : "");
+  $("wiinfo").textContent = w.err || w.why || `Ends with DE ${w.call} in CW (20 WPM) every time, also after Stop: the picture is not an identification, the CW is.` + (w.band ? ` Goes out around your signal, ${w.band[0]}–${w.band[1]} Hz: shorter lines are narrower.` : S.rig.mode === "FM" ? " In FM only a waterfall of the receiver's audio shows it, not an SDR's. Not over a repeater, please." : "") + (w.level > w.max_drive ? ` Level held at ${w.max_drive} dBFS by the administrator.` : "");
 }
 
 // ---------- SSTV (mode DSV): a picture from the camera or a file, the call sign on it, sent by the Pi; pictures heard in a gallery
@@ -1811,7 +1811,7 @@ function render() {
   $("va").classList.toggle("on", r.vfo !== "VFOB"); $("vb").classList.toggle("on", r.vfo === "VFOB");
   $("vsplit").classList.toggle("on", !!r.split); $("vlock").classList.toggle("on", locked);
   rit = S.rit || 0; $("rit").textContent = (rit > 0 ? "+" : "") + rit + " Hz";
-  cwRender(r.mode === "DCW"); kbRender(r.mode === "DKB"); svRender(r.mode === "DSV"); rxRender(r.mode === "DRX"); flRender(r.mode === "DFL"); dvRender(r.mode === "DDV" && !!S.dv); wiRender(!!S.wf && ["PKTUSB", "DLSB", "DDV", "DSV"].includes(r.mode)); advModes();
+  cwRender(r.mode === "DCW"); kbRender(r.mode === "DKB"); svRender(r.mode === "DSV"); rxRender(r.mode === "DRX"); flRender(r.mode === "DFL"); dvRender(r.mode === "DDV" && !!S.dv); wiRender(!!S.wf && ["PKTUSB", "DLSB", "DDV", "DSV", "DCW", "DKB", "DFL", "FM"].includes(r.mode)); advModes();
   $("fmrow").classList.toggle("show", fm); $("ritrow").style.display = fm ? "none" : ""; if (!rd.caps.offset && R.offset) $("offs").value = (R.offset / 1e6).toFixed(3);
   document.querySelectorAll("[data-func]").forEach(b => b.classList.toggle("on", funcs[b.dataset.func]));
   dcsList(S.dcs_codes); document.querySelectorAll("[data-dcs]").forEach(b => b.classList.toggle("on", dcsOn === b.dataset.dcs));
