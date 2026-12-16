@@ -47,16 +47,27 @@ MORSE = {"A": ".-", "B": "-...", "C": "-.-.", "D": "-..", "E": ".", "F": "..-.",
          "U": "..-", "V": "...-", "W": ".--", "X": "-..-", "Y": "-.--", "Z": "--..", "0": "-----", "1": ".----", "2": "..---",
          "3": "...--", "4": "....-", "5": ".....", "6": "-....", "7": "--...", "8": "---..", "9": "----.", "/": "-..-."}
 
+def wrap(line):
+    """A line too long for the waterfall, broken between words (a word longer than a line is left as it is)."""
+    out = [""]
+    for w in line.split():
+        if out[-1] and len(out[-1]) + 1 + len(w) > MAX_CHARS: out.append(w)
+        else: out[-1] += (" " if out[-1] else "") + w
+    return out
+
 def lines_of(text, call=""):
-    """The text as it will be sent: {CALL} filled in, upper case, at most 3 lines of 12 characters, nothing the font lacks.
+    """The text as it will be sent: {CALL} filled in, upper case, long lines broken between words, at most 3 lines of 12
+    characters, nothing the font lacks.
     -> (lines, "" or why not)"""
     t = (text or "").replace("{CALL}", call or "").replace("\r", "").upper()
     L = [l.strip() for l in t.split("\n")]
     while L and not L[-1]: L.pop()
     while L and not L[0]: L.pop(0)
     if not L: return [], "no text"
-    if len(L) > MAX_LINES: return [], f"at most {MAX_LINES} lines"
-    if any(len(l) > MAX_CHARS for l in L): return [], f"at most {MAX_CHARS} characters a line"
+    L = [x for l in L for x in (wrap(l) if len(l) > MAX_CHARS else [l])]
+    long = next((l for l in L if len(l) > MAX_CHARS), None)
+    if long: return [], f"{long} is too long: at most {MAX_CHARS} characters a word"
+    if len(L) > MAX_LINES: return [], f"too long: it takes {len(L)} lines, at most {MAX_LINES} lines of {MAX_CHARS} characters fit"
     bad = sorted({c for l in L for c in l if c not in FONT})
     if bad: return [], "these can't be drawn: " + " ".join(bad)
     return L, ""

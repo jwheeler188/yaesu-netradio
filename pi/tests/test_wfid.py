@@ -60,8 +60,11 @@ t("voice in DIG with a call sign: ready",WF()["why"]=="" and WF()["call"]=="N0CA
 t("... starting texts, {CALL} in them",WF()["presets"][:2]==["{CALL}","CQ\n{CALL}"],WF()["presets"])
 
 # the text checked
-for txt_,why_ in (("A\nB\nC\nD","3 lines"),("ABCDEFGHIJKLM","12 char"),("HELLO@","can't be drawn"),("","no text")):
+for txt_,why_ in (("A\nB\nC\nD","3 lines"),("ABCDEFGHIJKLM","12 char"),("CQ CQ CQ CQ CQ CQ CQ CQ CQ CQ CQ CQ CQ","too long"),("HELLO@","can't be drawn"),("","no text")):
     r=wf(op="send",text=txt_); t(f"refused: {why_}",r[0]==409 and why_ in str(r[1]),r)
+t("a long line is broken between words",WFM.lines_of("{CALL} cq cq cq","W5PL")==(["W5PL CQ CQ","CQ"],""),WFM.lines_of("{CALL} cq cq cq","W5PL"))
+t("... one that fits is left alone",WFM.lines_of("{CALL} CQ  CQ","W5PL")==(["W5PL CQ  CQ"],""),WFM.lines_of("{CALL} CQ  CQ","W5PL"))
+t("... its preview shows",req(A,"/api/wfid/preview.png?text=%7BCALL%7D%20CQ%20CQ%20CQ")[0]==200)
 r=req(A,"/api/wfid/preview.png?text=CQ%0A%7BCALL%7D"); t("preview picture",r[0]==200,r[0])
 t("... a bad text: no picture",req(A,"/api/wfid/preview.png?text=%40")[0]==400)
 

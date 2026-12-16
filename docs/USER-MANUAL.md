@@ -1022,7 +1022,8 @@ Text drawn on other stations' waterfalls, for example your call sign or "CQ" ove
 in DIG, LSB voice, FreeDV and SSTV: the modes where the Pi's audio goes to the air.
 
 - **The text:** type up to 3 lines of 12 characters (letters, digits, space and `/ - . ? ! + = : #`); `{CALL}` becomes your
-  call sign. **How it looks on a waterfall** shows it as it will come out.
+  call sign. A longer line is broken between words. **How it looks on a waterfall** shows it as it will come out, or says
+  why it won't send (too long, or a character that can't be drawn).
 - **Saved texts:** **Save** keeps the text in the box, on the Pi; choose one from the list to use it again, **Delete** removes
   it. It starts with `{CALL}`, `CQ / {CALL}`, `{CALL} / RADE` and `73 / {CALL}`.
 - **Height:** how tall the letters come out. A fast waterfall needs taller letters, a slow one shorter.

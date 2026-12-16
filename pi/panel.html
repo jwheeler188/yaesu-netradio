@@ -435,10 +435,10 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
           <span class="small">Level</span><input type="range" id="wilevel" min="-30" max="0" step="1" style="width:90px" aria-label="Level" title="How hard it drives the radio. Many tones at once: keep ALC at or near zero"><span id="wilevelv" class="v"></span>
         </div>
         <div class="row cwio"><div>
-          <textarea id="witext" rows="3" style="width:100%;font:15px/1.3 ui-monospace,Menlo,Consolas,monospace;text-transform:uppercase" spellcheck="false" title="Up to 3 lines of 12 characters: letters, digits, space and / - . ? ! + = : #. {CALL} becomes your call sign"></textarea>
+          <textarea id="witext" rows="3" style="width:100%;font:15px/1.3 ui-monospace,Menlo,Consolas,monospace;text-transform:uppercase" spellcheck="false" title="Up to 3 lines of 12 characters (longer lines are broken between words): letters, digits, space and / - . ? ! + = : #. {CALL} becomes your call sign"></textarea>
           <div class="drow"><button id="wisend" class="primary">Send</button><button id="wistop" title="Skips the rest of the picture; the CW ID still goes out">Stop</button><span class="small" id="wiprog"></span></div>
           <div class="small" id="wiinfo"></div>
-        </div><div><div class="small">How it looks on a waterfall</div><img id="wiprev" alt="" style="max-width:100%;image-rendering:pixelated;border-radius:6px;background:#0a1446"></div></div>
+        </div><div><div class="small">How it looks on a waterfall</div><img id="wiprev" alt="" style="max-width:100%;image-rendering:pixelated;border-radius:6px;background:#0a1446"><div class="small" id="wiprevwhy" style="color:#ff9a8a"></div></div></div>
       </div>
       <div id="svbox" hidden>
         <div class="row"><label class="t">SSTV</label>
@@ -1334,7 +1334,11 @@ function dvRender(on) {
 const WI = { setAt: 0, setT: null, prevT: null, prevFor: null, drawn: null };
 const wiSet = o => { clearTimeout(WI.setT); WI.setT = setTimeout(() => post("/api/wfid", { op: "set", ...o }), 300); WI.setAt = Date.now(); };
 function wiPrev() { clearTimeout(WI.prevT); WI.prevT = setTimeout(() => { const t = $("witext").value; if (t === WI.prevFor) return; WI.prevFor = t;
-  const img = $("wiprev"); img.onerror = () => { img.removeAttribute("src"); }; img.src = "/api/wfid/preview.png?text=" + encodeURIComponent(t); }, 250); }
+  const img = $("wiprev"), u = "/api/wfid/preview.png?text=" + encodeURIComponent(t), why = x => { if (t === WI.prevFor) $("wiprevwhy").textContent = x; };
+  img.onload = () => why("");
+  img.onerror = async () => { img.removeAttribute("src"); if (!t.trim()) return why("");      // can't be drawn: say why, next to the box
+    try { const r = await fetch(u); why(r.ok ? "" : "Won't send: " + ((await r.json()).error || "can't be drawn")); } catch (e) { why("no preview: the Pi didn't answer"); } };
+  img.src = u; }, 250); }
 $("witext").oninput = () => { wiSet({ text: $("witext").value }); wiPrev(); };
 $("wipre").onchange = () => { const v = $("wipre").value; if (!v) return; $("witext").value = v; wiSet({ text: v }); wiPrev(); };
 $("wipsave").onclick = async () => { const t = $("witext").value.trim(); if (!t) return msg("type the text first");
