@@ -1,0 +1,239 @@
+xara 0.1.4a: an HF caller hears faded connect replies, and leaves 0.3 s more for them.
+
+From yaesu-netradio (W5PL), 2026-12-16, https://github.com/jwheeler188/yaesu-netradio
+xara is by x0rro (MIT licence); its repository was discontinued and emptied on 2026-11-08, so this fix is shared as a patch.
+
+xara up to 0.1.3 (the original) wants 13 of the 15 tones of a gateway's connect reply. HF fading often takes 2-4 of them:
+a real gateway answered seven calls in a row and two replies were decoded. A caller now accepts 11; six of the seven
+decode. It looks only for the replies of the station it is calling. xara also listened a fixed time after each call with
+no allowance for the delay between modem and radio; calls are now 0.3 s further apart. What xara sends is unchanged.
+
+Applies to the original 0.1.3 and to yaesu-netradio's 0.1.4 and 0.1.4a. The test transcript hf_link.txt changes in its
+times only and is left out: UPDATE_GOLDEN=1 cargo test -p xara-arq --test link golden   writes it again.
+
+Apply in the top folder of the xara source:   patch -p1 < xara-0.1.4a-hf-calling.patch
+Then:   cargo test -p xara-phy --test faded_reply    cargo test -p xara --test audio_link    and build as usual.
+
+diff -ruN a/crates/xara/tests/audio_link.rs b/crates/xara/tests/audio_link.rs
+--- a/crates/xara/tests/audio_link.rs
++++ b/crates/xara/tests/audio_link.rs
+@@ -138,8 +138,10 @@
+             let lead = Lead { ms, lag: [0, 0], told };
+             session_led(Bandwidth::Hz2300, true, 0.002, payload(8000, 77), payload(1500, 77), Compression::Text, lead)
+         };
++        // (untold, the 0.3 s of CALL_GRACE covers the shorter ones)
+         let before = led(false);
+-        assert!(matches!(before, Err(Failure::NoLink(_))), "lead {ms:?} unaware: {:?}", before.map(|a| a.secs()));
++        let linked = !matches!(before, Err(Failure::NoLink(_)));
++        assert_eq!(linked, ms[0] + ms[1] <= 300, "lead {ms:?} unaware: {:?}", before.map(|a| a.secs()));
+         let after = led(true).unwrap_or_else(|e| panic!("lead {ms:?}: {e:?}"));
+         assert!(after.top_tx(0) >= 10 && after.secs() < 100.0, "lead {ms:?}: {:.1} s\n{}", after.secs(), after.trace());
+     }
+@@ -194,4 +196,25 @@
+     air.st[1].send(&pb);
+     assert!(air.run_until(90.0, |a| a.got[1].len() >= pa.len() && a.got[0].len() >= pb.len()), "{}", air.trace());
+     assert_eq!((&air.got[1], &air.got[0]), (&pa, &pb));
++}
++
++/// Seconds a caller needs to connect, and how many calls it made, when each way of the path is `ms` late and the caller
++/// isn't told (a gateway on a slow path, or a radio behind a network link).
++fn connect_over_a_late_path(ms: i64) -> Option<(f64, usize)> {
++    let mut air = pair(Bandwidth::Hz2300, true, 0.002, Lead { ms: [ms, ms], ..Lead::default() });
++    air.st[0].connect("N0CALL", "N1CALL", &[]);
++    let up = |a: &Air| a.events[0].iter().any(|(_, r)| matches!(r, Report::Host(HostEvent::Connected { .. })));
++    let calls = |a: &Air| {
++        let call = |r: &Report| matches!(r, Report::Trace(t) if t.starts_with("tx c") && t.ends_with("Calling"));
++        a.events[0].iter().filter(|(_, r)| call(r)).count()
++    };
++    air.run_until(60.0, up).then(|| (air.secs(), calls(&air)))
++}
++
++#[test]
++fn a_late_reply_is_heard_between_calls() {
++    for ms in [0, 50, 100, 150] {
++        let (secs, calls) = connect_over_a_late_path(ms).unwrap_or_else(|| panic!("{ms} ms each way: no link"));
++        assert_eq!(calls, 1, "{ms} ms each way: {secs:.1} s");
++    }
+ }
+diff -ruN a/crates/xara-arq/src/hf/session.rs b/crates/xara-arq/src/hf/session.rs
+--- a/crates/xara-arq/src/hf/session.rs
++++ b/crates/xara-arq/src/hf/session.rs
+@@ -5,8 +5,8 @@
+     queue_hint, queue_hint_text, start_level_cap,
+ };
+ use crate::hf::timing::{
+-    BREAK_BACKOFF_STEP, BREAK_SLACK, DISC_SLACK, FQ_WAIT_REPLIES, IDLE_DATA_WAIT, TICK, TICKS_PER_SEC, Timing,
+-    WATCHDOG_LINKED, WATCHDOG_UNLINKED, codeword_ticks, ctrl_ticks, lead_ticks,
++    BREAK_BACKOFF_STEP, BREAK_SLACK, CALL_GRACE, DISC_SLACK, FQ_WAIT_REPLIES, IDLE_DATA_WAIT, TICK, TICKS_PER_SEC,
++    Timing, WATCHDOG_LINKED, WATCHDOG_UNLINKED, codeword_ticks, ctrl_ticks, lead_ticks,
+ };
+ use crate::hf::turn::{HintOverride, TurnKind, TurnStart, TurnState, turn_start};
+ use crate::host::{HostEvent, HostSettings, LinkBw};
+@@ -664,7 +664,7 @@
+         }
+         let draw = self.carry.break_draw.take();
+         let w = match self.state {
+-            State::Calling => Some(self.carry.timing.reply_window(Fmt::F1)),
++            State::Calling => Some(self.carry.timing.reply_window(Fmt::F1) + CALL_GRACE),
+             State::HeaderSent | State::Sending => Some(match self.req_fmt {
+                 Some(_) => self.carry.timing.reply_window(Fmt::F0),
+                 None => {
+diff -ruN a/crates/xara-arq/src/hf/timing.rs b/crates/xara-arq/src/hf/timing.rs
+--- a/crates/xara-arq/src/hf/timing.rs
++++ b/crates/xara-arq/src/hf/timing.rs
+@@ -11,6 +11,9 @@
+ pub(crate) const DISC_SLACK: f64 = 1.25;
+ pub(crate) const BREAK_SLACK: f64 = 1.5;
+ pub(crate) const FQ_WAIT_REPLIES: i64 = 9;
++/// Extra listening time after each call (0.3 s). The base allowance leaves no room for the audio path between modem and
++/// radio, whose delay is only measured once a reply has been heard; without this the next call can cover a late reply.
++pub(crate) const CALL_GRACE: i64 = 225;
+ pub(crate) const IDLE_DATA_WAIT: i64 = 201;
+ pub(crate) const BREAK_BACKOFF_STEP: i64 = 1024;
+ 
+diff -ruN a/crates/xara-arq/tests/session.rs b/crates/xara-arq/tests/session.rs
+--- a/crates/xara-arq/tests/session.rs
++++ b/crates/xara-arq/tests/session.rs
+@@ -186,14 +186,14 @@
+     sim.s.connect(0, None, "N1CALL");
+     assert_eq!(sim.tx(), Tx::Ctrl { code: 26, fmt: Fmt::F0, extra: 9 });
+     let t0 = sim.now;
+-    sim.wait(1.26);
++    sim.wait(1.56);
+     sim.none();
+     sim.wait(0.02);
+     assert_eq!(sim.tx(), ctrl(26, 0));
+-    assert_eq!(sim.now - SECOND - t0, 950 * 64);
+-    sim.wait(1.3);
++    assert_eq!(sim.now - SECOND - t0, (950 + 225) * 64);
++    sim.wait(1.6);
+     assert_eq!(sim.tx(), ctrl(26, 0));
+-    sim.wait(1.3);
++    sim.wait(1.6);
+     assert!(matches!(sim.tx(), Tx::CwId { .. }));
+     sim.none();
+     assert!(sim.host.contains(&HostEvent::UnableToConnect));
+diff -ruN a/crates/xara-phy/src/hf/rx/ctrl.rs b/crates/xara-phy/src/hf/rx/ctrl.rs
+--- a/crates/xara-phy/src/hf/rx/ctrl.rs
++++ b/crates/xara-phy/src/hf/rx/ctrl.rs
+@@ -1,7 +1,7 @@
+ use super::FS3;
+ use super::snr::SNR_REF_DB;
+ use crate::dsp::{Hold, Track, Window};
+-use crate::hf::ctrl::{COMB, Codeword, Fmt, family, family_comb};
++use crate::hf::ctrl::{COMB, Codeword, Fmt, code, family, family_comb};
+ use crate::hf::level::Bandwidth;
+ use num_complex::Complex64;
+ 
+@@ -14,6 +14,9 @@
+ pub const HB_HZ: f64 = FS3 / NFFT as f64;
+ pub const MIN_SCORE: f64 = 0.15;
+ const REF_2500_DB: f64 = 13.8;
++/// Tones (of 15) that make an F1 connect reply; the other F1 frames need 13. A caller only looks for the few replies of the
++/// station it is calling, so noise still can't pass for one, and fading often takes 2-4 of the tones.
++pub const CONNECT_REPLY_MIN_HITS: usize = 11;
+ 
+ pub(super) fn clamp_bin(i: i64, n: usize) -> usize {
+     i.clamp(0, n as i64 - 1) as usize
+@@ -30,6 +33,7 @@
+ struct Entry {
+     code: u32,
+     tag: usize,
++    min_hits: usize,
+     tones: Vec<Vec<usize>>,
+     blocks: Vec<Vec<usize>>,
+     cells: Vec<(usize, i64, i64)>,
+@@ -45,7 +49,6 @@
+ struct Table {
+     symbols: usize,
+     tones: usize,
+-    min_hits: usize,
+     entries: Vec<Entry>,
+ }
+ 
+@@ -166,9 +169,13 @@
+                         .flat_map(|k| (0..tones[k].len()).map(move |i| (k, i)))
+                         .map(|(k, i)| (k, 2 * tones[k][i] as i64, 2 * blocks[k][i] as i64))
+                         .collect();
+-                    list.push(Entry { code: e.code, tag: e.tag, tones, blocks, cells });
++                    let min_hits = match f {
++                        Fmt::F1 if code::connect_reply_q(e.code).is_some() => CONNECT_REPLY_MIN_HITS,
++                        _ => fm.min_hits as usize,
++                    };
++                    list.push(Entry { code: e.code, tag: e.tag, min_hits, tones, blocks, cells });
+                 }
+-                Table { symbols: fm.nsym as usize - 1, tones: fm.ntones, min_hits: fm.min_hits as usize, entries: list }
++                Table { symbols: fm.nsym as usize - 1, tones: fm.ntones, entries: list }
+             })
+             .collect();
+         for (f, tb) in old.iter().enumerate() {
+@@ -221,7 +228,7 @@
+                             continue;
+                         }
+                         let (sc, hits, _) = score(&self.stft.spec, tb, j, offset, e);
+-                        if hits >= tb.min_hits && sc >= MIN_SCORE && best.is_none_or(|b| sc > b.0) {
++                        if hits >= e.min_hits && sc >= MIN_SCORE && best.is_none_or(|b| sc > b.0) {
+                             best = Some((sc, Held { offset, entry: index, hits }));
+                         }
+                     }
+@@ -268,7 +275,7 @@
+ }
+ 
+ fn enough_hits(rows: &[&Spectra], tb: &Table, offset: i64, e: &Entry) -> bool {
+-    let mut misses = (tb.symbols * tb.tones).saturating_sub(tb.min_hits);
++    let mut misses = (tb.symbols * tb.tones).saturating_sub(e.min_hits);
+     for &(k, t2, b2) in &e.cells {
+         let row = rows[k];
+         let v = row.power[clamp_bin(t2 + offset, NFFT)];
+diff -ruN a/crates/xara-phy/tests/faded_reply.rs b/crates/xara-phy/tests/faded_reply.rs
+--- a/crates/xara-phy/tests/faded_reply.rs
++++ b/crates/xara-phy/tests/faded_reply.rs
+@@ -0,0 +1,48 @@
++use xara_phy::call::call_hash;
++use xara_phy::hf::ctrl::{Codebook, Fmt, Role, SYMBOL_SAMPLES, synth};
++use xara_phy::hf::level::Bandwidth;
++use xara_phy::hf::rx::ctrl::{CONNECT_REPLY_MIN_HITS, CtrlEntry};
++use xara_phy::hf::rx::receiver::{Event, Receiver};
++
++const REPLY: u32 = 17;
++const GO_AHEAD: u32 = 14;
++
++/// What a caller of N1CALL hears: frame `code` with its first `lost` tones faded out, in noise.
++fn hear(code: u32, fmt: Fmt, lost: usize) -> Vec<(u32, usize)> {
++    let bw = Bandwidth::Hz2300;
++    let (caller, answerer) = (call_hash(b"N0CALL"), call_hash(b"N1CALL"));
++    let tx = Codebook::new(answerer, [answerer; 5], Role::Answerer, bw);
++    let rx = Codebook::new(answerer, [caller; 5], Role::Caller, bw);
++    let entry = |code| CtrlEntry { code, fmt, tag: 0, codeword: rx.rx(fmt, code).clone() };
++    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
++    let mut noise = || {
++        seed ^= seed << 13;
++        seed ^= seed >> 7;
++        seed ^= seed << 17;
++        (seed >> 11) as f64 / (1u64 << 53) as f64 - 0.5
++    };
++    let frame = synth(&[], tx.tx(fmt, code));
++    let mut x = vec![0.0; 24_000];
++    x.extend(frame.iter().enumerate().map(|(i, v)| if i < lost * SYMBOL_SAMPLES { 0.0 } else { 0.1 * v }));
++    x.extend([0.0; 24_000]);
++    x.iter_mut().for_each(|v| *v += 0.1 * noise());
++    let mut r = Receiver::new(bw, &[], 1, Some(&[entry(REPLY), entry(GO_AHEAD)]));
++    let heard = |e| if let Event::Ctrl(c) = e { Some((c.det.code, c.det.hits)) } else { None };
++    x.chunks(960).flat_map(|c| r.feed(c)).filter_map(heard).collect()
++}
++
++#[test]
++fn a_connect_reply_survives_four_faded_tones() {
++    assert_eq!(CONNECT_REPLY_MIN_HITS, 11);
++    for lost in [0, 2, 4] {
++        let got = hear(REPLY, Fmt::F1, lost);
++        assert!(matches!(got[..], [(REPLY, hits)] if hits >= 15 - lost), "{lost} lost: {got:?}");
++    }
++    assert_eq!(hear(REPLY, Fmt::F1, 8), []);
++}
++
++#[test]
++fn other_frames_still_need_thirteen_tones() {
++    assert_eq!(hear(GO_AHEAD, Fmt::F1, 0), [(GO_AHEAD, 15)]);
++    assert_eq!(hear(GO_AHEAD, Fmt::F1, 6), []);
++}

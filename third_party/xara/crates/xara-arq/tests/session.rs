@@ -186,14 +186,14 @@ fn connect_retries_then_gives_up() {
     sim.s.connect(0, None, "N1CALL");
     assert_eq!(sim.tx(), Tx::Ctrl { code: 26, fmt: Fmt::F0, extra: 9 });
     let t0 = sim.now;
-    sim.wait(1.26);
+    sim.wait(1.56);
     sim.none();
     sim.wait(0.02);
     assert_eq!(sim.tx(), ctrl(26, 0));
-    assert_eq!(sim.now - SECOND - t0, 950 * 64);
-    sim.wait(1.3);
+    assert_eq!(sim.now - SECOND - t0, (950 + 225) * 64);
+    sim.wait(1.6);
     assert_eq!(sim.tx(), ctrl(26, 0));
-    sim.wait(1.3);
+    sim.wait(1.6);
     assert!(matches!(sim.tx(), Tx::CwId { .. }));
     sim.none();
     assert!(sim.host.contains(&HostEvent::UnableToConnect));

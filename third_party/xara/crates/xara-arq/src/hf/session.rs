@@ -5,8 +5,8 @@ use crate::hf::frames::{
     queue_hint, queue_hint_text, start_level_cap,
 };
 use crate::hf::timing::{
-    BREAK_BACKOFF_STEP, BREAK_SLACK, DISC_SLACK, FQ_WAIT_REPLIES, IDLE_DATA_WAIT, TICK, TICKS_PER_SEC, Timing,
-    WATCHDOG_LINKED, WATCHDOG_UNLINKED, codeword_ticks, ctrl_ticks, lead_ticks,
+    BREAK_BACKOFF_STEP, BREAK_SLACK, CALL_GRACE, DISC_SLACK, FQ_WAIT_REPLIES, IDLE_DATA_WAIT, TICK, TICKS_PER_SEC,
+    Timing, WATCHDOG_LINKED, WATCHDOG_UNLINKED, codeword_ticks, ctrl_ticks, lead_ticks,
 };
 use crate::hf::turn::{HintOverride, TurnKind, TurnStart, TurnState, turn_start};
 use crate::host::{HostEvent, HostSettings, LinkBw};
@@ -664,7 +664,7 @@ impl Session {
         }
         let draw = self.carry.break_draw.take();
         let w = match self.state {
-            State::Calling => Some(self.carry.timing.reply_window(Fmt::F1)),
+            State::Calling => Some(self.carry.timing.reply_window(Fmt::F1) + CALL_GRACE),
             State::HeaderSent | State::Sending => Some(match self.req_fmt {
                 Some(_) => self.carry.timing.reply_window(Fmt::F0),
                 None => {

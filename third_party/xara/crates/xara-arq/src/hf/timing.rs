@@ -11,6 +11,9 @@ pub(crate) const WATCHDOG_UNLINKED: Time = 30 * SECOND;
 pub(crate) const DISC_SLACK: f64 = 1.25;
 pub(crate) const BREAK_SLACK: f64 = 1.5;
 pub(crate) const FQ_WAIT_REPLIES: i64 = 9;
+/// Extra listening time after each call (0.3 s). The base allowance leaves no room for the audio path between modem and
+/// radio, whose delay is only measured once a reply has been heard; without this the next call can cover a late reply.
+pub(crate) const CALL_GRACE: i64 = 225;
 pub(crate) const IDLE_DATA_WAIT: i64 = 201;
 pub(crate) const BREAK_BACKOFF_STEP: i64 = 1024;
 

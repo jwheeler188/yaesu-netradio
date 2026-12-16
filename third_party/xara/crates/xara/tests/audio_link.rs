@@ -138,8 +138,10 @@ fn ptt_lead_is_absorbed() {
             let lead = Lead { ms, lag: [0, 0], told };
             session_led(Bandwidth::Hz2300, true, 0.002, payload(8000, 77), payload(1500, 77), Compression::Text, lead)
         };
+        // (untold, the 0.3 s of CALL_GRACE covers the shorter ones)
         let before = led(false);
-        assert!(matches!(before, Err(Failure::NoLink(_))), "lead {ms:?} unaware: {:?}", before.map(|a| a.secs()));
+        let linked = !matches!(before, Err(Failure::NoLink(_)));
+        assert_eq!(linked, ms[0] + ms[1] <= 300, "lead {ms:?} unaware: {:?}", before.map(|a| a.secs()));
         let after = led(true).unwrap_or_else(|e| panic!("lead {ms:?}: {e:?}"));
         assert!(after.top_tx(0) >= 10 && after.secs() < 100.0, "lead {ms:?}: {:.1} s\n{}", after.secs(), after.trace());
     }
@@ -194,4 +196,25 @@ fn ssid_calls_link_over_audio() {
     air.st[1].send(&pb);
     assert!(air.run_until(90.0, |a| a.got[1].len() >= pa.len() && a.got[0].len() >= pb.len()), "{}", air.trace());
     assert_eq!((&air.got[1], &air.got[0]), (&pa, &pb));
+}
+
+/// Seconds a caller needs to connect, and how many calls it made, when each way of the path is `ms` late and the caller
+/// isn't told (a gateway on a slow path, or a radio behind a network link).
+fn connect_over_a_late_path(ms: i64) -> Option<(f64, usize)> {
+    let mut air = pair(Bandwidth::Hz2300, true, 0.002, Lead { ms: [ms, ms], ..Lead::default() });
+    air.st[0].connect("N0CALL", "N1CALL", &[]);
+    let up = |a: &Air| a.events[0].iter().any(|(_, r)| matches!(r, Report::Host(HostEvent::Connected { .. })));
+    let calls = |a: &Air| {
+        let call = |r: &Report| matches!(r, Report::Trace(t) if t.starts_with("tx c") && t.ends_with("Calling"));
+        a.events[0].iter().filter(|(_, r)| call(r)).count()
+    };
+    air.run_until(60.0, up).then(|| (air.secs(), calls(&air)))
+}
+
+#[test]
+fn a_late_reply_is_heard_between_calls() {
+    for ms in [0, 50, 100, 150] {
+        let (secs, calls) = connect_over_a_late_path(ms).unwrap_or_else(|| panic!("{ms} ms each way: no link"));
+        assert_eq!(calls, 1, "{ms} ms each way: {secs:.1} s");
+    }
 }

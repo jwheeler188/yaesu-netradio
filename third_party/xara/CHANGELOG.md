@@ -1,8 +1,21 @@
 # Changelog
 
-## Unreleased (yaesu-netradio, W5PL, 2026-12-08)
+## Unreleased (yaesu-netradio, W5PL, 2026-12-16)
 
-HF only; nothing changes in what xara sends. The version stays 0.1.4a until this is released.
+HF only. The version stays 0.1.4a until this is released. As a patch: `third_party/xara-0.1.4a-hf-calling.patch`.
+
+- HF callers accept a connect reply with 11 of its 15 tones; 13 were needed (`CONNECT_REPLY_MIN_HITS`). HF fading often
+  takes 2-4 tones. In a recording of a real gateway answering seven calls in a row, two replies passed with 13 and six
+  do with 11, the first 17 s earlier. A caller looks only for the replies of the station it is calling: one false reply
+  in four hours of simulated noise, none in recorded band noise. Every other frame keeps its limit, and what xara sends
+  is unchanged. Tests: `a_connect_reply_survives_four_faded_tones`, `other_frames_still_need_thirteen_tones`.
+- bugfix: HF calls leave 0.3 s more for the reply (`CALL_GRACE`). xara listened a fixed 1.27 s after each call, with no
+  allowance for the delay between modem and radio (known only once a reply has been heard). Through a network radio a
+  real gateway's reply was decoded 0.07 s before the next call was due; a slightly later one would have been covered by
+  our own call, every time. In the simulated link a caller now connects on its first call with the path 150 ms late each
+  way; before, 50 ms was too much. The calls are 0.3 s further apart; their audio, and the timing once connected
+  (measured from the reply), are unchanged. Tests: `a_late_reply_is_heard_between_calls`, `ptt_lead_is_absorbed`,
+  `connect_retries_then_gives_up`; the `hf_link.txt` golden transcript changes only in its times.
 
 - HF answerer logs the caller's header flags byte in full, e.g. `header from N0CALL: flags 81 (registered 1,
   compression 0, encryption 0, other bits 00)`. It goes to the trace/log file, not to the host. Its purpose is to

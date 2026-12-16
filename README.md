@@ -311,7 +311,7 @@ includes [RNNoise](https://github.com/xiph/rnnoise) 0.2 (BSD licence, `client/rn
 VARA-compatible modem (MIT licence, `third_party/xara/LICENSE`, with the Rust libraries it builds with; see
 `third_party/xara/ABOUT-THIS-COPY.md`). Our copy is 0.1.4a: x0rro's 0.1.3 with a fix to its FM busy-channel detection
 (an open squelch's hiss no longer reads as a busy channel; also as a patch anyone can apply to 0.1.3:
-`third_party/xara-0.1.4-fm-busy.patch`; 0.1.4a also relearns the hiss after a retune, once the radio has settled, `third_party/xara-0.1.4a-fm-retune.patch`) and its higher ("registered") speed levels on by default. It also includes ardopcf 1.0.4.1.3 by Rick Muething KN6KB, John Wiseman G8BPQ
+`third_party/xara-0.1.4-fm-busy.patch`; 0.1.4a also relearns the hiss after a retune, once the radio has settled, `third_party/xara-0.1.4a-fm-retune.patch`; HF callers hear faded connect replies, `third_party/xara-0.1.4a-hf-calling.patch`) and its higher ("registered") speed levels on by default. It also includes ardopcf 1.0.4.1.3 by Rick Muething KN6KB, John Wiseman G8BPQ
 and Peter LaRue AI7YN, the ARDOP modem (MIT licence, `third_party/ardopcf/LICENSE`, unmodified; see
 `third_party/ardopcf/ABOUT-THIS-COPY.md`). Thanks to its authors. Thanks to x0rro for xara. Repeater data, if you
 import it, comes from your own RepeaterBook.com export and stays on your Pi. Not affiliated with Yaesu or Digirig.

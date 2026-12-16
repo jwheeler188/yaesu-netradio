@@ -2,7 +2,7 @@
 
 xara is a VARA-compatible HF/FM modem by **x0rro**, released under the MIT licence (see `LICENSE`). Its original
 repository, github.com/x0rro/xara, was discontinued and emptied by its author on 2026-11-08. This is a copy
-of release **v0.1.3** (commit 09a9201381b00499ada9d9c816bd05bb8f175705) with four changes, the first three released here as
+of release **v0.1.3** (commit 09a9201381b00499ada9d9c816bd05bb8f175705) with six changes, the first three released here as
 **0.1.4a** (see `CHANGELOG.md`), kept here so yaesu-netradio's Winlink on the Pi
 can be built. Thanks to x0rro for writing it.
 
@@ -40,6 +40,16 @@ Differences from that release:
   `answerer_refuses_a_caller_asking_for_encryption`, `header_encryption_bits_round_trip`). When xara answers, it logs
   the caller's full header flags byte, and it refuses (REJECT) a caller whose flag bits 4-5 ask for encryption, which
   xara can't do. What xara sends is unchanged.
+
+- **Change 5, by yaesu-netradio (2026-12-16), not released yet: HF calls leave 0.3 s more for the reply**
+  (`crates/xara-arq/src/hf/timing.rs` `CALL_GRACE`, `crates/xara-arq/src/hf/session.rs` `on_tx_done`; test
+  `a_late_reply_is_heard_between_calls`). The fixed wait after each call had no room for the delay between modem and
+  radio, so the next call could cover a late reply. Only the spacing of the calls changes. See `CHANGELOG.md`.
+
+- **Change 6, by yaesu-netradio (2026-12-16), not released yet: an HF connect reply needs 11 of its 15 tones, not 13**
+  (`crates/xara-phy/src/hf/rx/ctrl.rs` `CONNECT_REPLY_MIN_HITS`; tests in `crates/xara-phy/tests/faded_reply.rs`).
+  Fading took 2-4 tones of most replies of a real gateway, and xara missed them. Only a caller looks for these replies,
+  and only for those of the station it is calling. See `CHANGELOG.md`.
 
 `pi/winlink-install.sh` builds it (`cargo build --release --offline -p xara --no-default-features --features alsa`).
 Problems with this copy belong to yaesu-netradio, not to xara's author.

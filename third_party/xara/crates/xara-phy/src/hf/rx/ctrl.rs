@@ -1,7 +1,7 @@
 use super::FS3;
 use super::snr::SNR_REF_DB;
 use crate::dsp::{Hold, Track, Window};
-use crate::hf::ctrl::{COMB, Codeword, Fmt, family, family_comb};
+use crate::hf::ctrl::{COMB, Codeword, Fmt, code, family, family_comb};
 use crate::hf::level::Bandwidth;
 use num_complex::Complex64;
 
@@ -14,6 +14,9 @@ pub const NBLK: usize = NFFT - 26;
 pub const HB_HZ: f64 = FS3 / NFFT as f64;
 pub const MIN_SCORE: f64 = 0.15;
 const REF_2500_DB: f64 = 13.8;
+/// Tones (of 15) that make an F1 connect reply; the other F1 frames need 13. A caller only looks for the few replies of the
+/// station it is calling, so noise still can't pass for one, and fading often takes 2-4 of the tones.
+pub const CONNECT_REPLY_MIN_HITS: usize = 11;
 
 pub(super) fn clamp_bin(i: i64, n: usize) -> usize {
     i.clamp(0, n as i64 - 1) as usize
@@ -30,6 +33,7 @@ pub struct CtrlEntry {
 struct Entry {
     code: u32,
     tag: usize,
+    min_hits: usize,
     tones: Vec<Vec<usize>>,
     blocks: Vec<Vec<usize>>,
     cells: Vec<(usize, i64, i64)>,
@@ -45,7 +49,6 @@ struct Held {
 struct Table {
     symbols: usize,
     tones: usize,
-    min_hits: usize,
     entries: Vec<Entry>,
 }
 
@@ -166,9 +169,13 @@ impl CtrlDetector {
                         .flat_map(|k| (0..tones[k].len()).map(move |i| (k, i)))
                         .map(|(k, i)| (k, 2 * tones[k][i] as i64, 2 * blocks[k][i] as i64))
                         .collect();
-                    list.push(Entry { code: e.code, tag: e.tag, tones, blocks, cells });
+                    let min_hits = match f {
+                        Fmt::F1 if code::connect_reply_q(e.code).is_some() => CONNECT_REPLY_MIN_HITS,
+                        _ => fm.min_hits as usize,
+                    };
+                    list.push(Entry { code: e.code, tag: e.tag, min_hits, tones, blocks, cells });
                 }
-                Table { symbols: fm.nsym as usize - 1, tones: fm.ntones, min_hits: fm.min_hits as usize, entries: list }
+                Table { symbols: fm.nsym as usize - 1, tones: fm.ntones, entries: list }
             })
             .collect();
         for (f, tb) in old.iter().enumerate() {
@@ -221,7 +228,7 @@ impl CtrlDetector {
                             continue;
                         }
                         let (sc, hits, _) = score(&self.stft.spec, tb, j, offset, e);
-                        if hits >= tb.min_hits && sc >= MIN_SCORE && best.is_none_or(|b| sc > b.0) {
+                        if hits >= e.min_hits && sc >= MIN_SCORE && best.is_none_or(|b| sc > b.0) {
                             best = Some((sc, Held { offset, entry: index, hits }));
                         }
                     }
@@ -268,7 +275,7 @@ impl CtrlDetector {
 }
 
 fn enough_hits(rows: &[&Spectra], tb: &Table, offset: i64, e: &Entry) -> bool {
-    let mut misses = (tb.symbols * tb.tones).saturating_sub(tb.min_hits);
+    let mut misses = (tb.symbols * tb.tones).saturating_sub(e.min_hits);
     for &(k, t2, b2) in &e.cells {
         let row = rows[k];
         let v = row.power[clamp_bin(t2 + offset, NFFT)];
