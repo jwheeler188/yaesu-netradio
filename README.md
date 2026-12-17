@@ -216,6 +216,9 @@ APRS has its own page (`/aprs`) with a map: APRS symbols, tracks, click-a-statio
 click-to-set your position, miles or kilometres. **Offline maps:** pick a radius, detail level and street-detail distance, see the size,
 and the Pi downloads USGS topo or imagery (public domain, US only) as MBTiles; the map uses them when there's no internet. Map library [Leaflet](https://leafletjs.com) (BSD-2, `pi/static/leaflet`); symbols
 [aprs-symbols](https://github.com/hessu/aprs-symbols) by OH7LZB (`pi/static/aprs-symbols`, see its COPYRIGHT.md). Manual section 5.15.
+APRS can also run over VARA HF (Settings, Link; new, not yet tried on the air): xara is the modem, 500 Hz wide, on 7.0835, 10.1482,
+14.0835 MHz or any dial frequency you enter (upper sideband). It waits for a clear channel, the digipeater and iGate stay off, it
+starts in Listen only (untick that to transmit), and the timed beacon is off until you choose one. Beacon, path, frequency and level are kept apart from FM's.
 
 **Repeaters and favorites:** one click sets frequency, mode, shift, offset and CTCSS or DCS. The list is kept on the Pi
 (`pi/repeaters.json`), so every panel shows the same one. Import the CSV you export from your own RepeaterBook account

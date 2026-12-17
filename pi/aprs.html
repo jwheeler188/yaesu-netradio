@@ -170,6 +170,7 @@ body.solo #wrap { grid-template-columns: 1fr; grid-template-rows: 1fr; }
     </div>
     <div class="pane" id="p-set">
       <div class="f"><label>Call sign</label><input id="s-call" style="text-transform:uppercase" placeholder="W5PL-10" autocomplete="off" spellcheck="false"></div>
+      <div class="f"><label>Link</label><select id="s-link" title="FM: ordinary APRS on 2 m, through Dire Wolf. VARA HF: APRS on the HF bands, through xara. Beacon, path, frequency and transmit level below are kept separately for each."><option value="fm">FM, 1200 baud (2 m)</option><option value="vara-hf">VARA HF (beta)</option></select></div>
       <div class="f"><label>Symbol</label><select id="s-sym"></select></div>
       <div class="f"><label>Grid square</label><input id="s-grid" placeholder="DM79mp" autocomplete="off" spellcheck="false"></div>
       <div class="f"><label>Latitude</label><input id="s-lat" inputmode="decimal"></div>
@@ -178,8 +179,10 @@ body.solo #wrap { grid-template-columns: 1fr; grid-template-rows: 1fr; }
       <div class="f"><label>Beacon</label><select id="s-beacon"><option value="0">off</option><option value="10">every 10 min</option><option value="20">every 20 min</option><option value="30">every 30 min</option><option value="60">every 60 min</option></select></div>
       <div class="f"><label>Path</label><select id="s-path"><option value="WIDE1-1,WIDE2-1">WIDE1-1,WIDE2-1 (mobile / portable)</option><option value="WIDE2-1">WIDE2-1 (fixed station)</option><option value="WIDE1-1">WIDE1-1</option><option value="">none (direct only)</option></select></div>
       <div class="f"><label>Frequency</label><select id="s-freq"><option value="144390000">144.390 (North America)</option><option value="144800000">144.800 (Europe)</option><option value="145175000">145.175 (Australia)</option><option value="144640000">144.640 (China)</option><option value="144660000">144.660 (Japan)</option></select></div>
+      <div class="f" id="s-lrow" hidden><label>Listen only</label><span><label style="color:var(--text)"><input type="checkbox" id="s-listen" style="width:auto"> receive, never transmit</label></span></div>
+      <div class="small" id="s-hfnote" style="margin:-2px 0 6px" hidden>VARA HF: the dial frequency, upper sideband; the signal is 500 Hz wide, centred 1500 Hz above it. The digipeater and iGate stay off on HF. A timed beacon transmits by itself while APRS runs: stay at the controls, or use a frequency where automatic control is allowed.</div>
       <div class="f"><label>Internet stations</label><span><label style="color:var(--text)"><input type="checkbox" id="s-is" style="width:auto"> show within</label> <select id="s-km" style="width:auto"></select></span></div>
-      <div class="f"><label>Transmit level</label><select id="s-drive" title="Dire Wolf always plays at full scale: this turns its audio down before the radio, so the FM deviation isn't too high. Lower it if stations can't decode you cleanly; raise it if nobody hears you."><option value="0">full scale (0 dB)</option><option value="-3">−3 dB</option><option value="-6">−6 dB</option><option value="-9">−9 dB</option><option value="-12">−12 dB</option><option value="-15">−15 dB</option><option value="-18">−18 dB</option><option value="-24">−24 dB</option></select></div>
+      <div class="f"><label>Transmit level</label><select id="s-drive" title="How loud the modem's audio goes to the radio. FM: lower it if stations can't decode you cleanly, raise it if nobody hears you. VARA HF: as high as it goes with little or no ALC."><option value="0">full scale (0 dB)</option><option value="-3">−3 dB</option><option value="-6">−6 dB</option><option value="-9">−9 dB</option><option value="-12">−12 dB</option><option value="-15">−15 dB</option><option value="-18">−18 dB</option><option value="-24">−24 dB</option></select></div>
       <div class="small" id="s-adv" style="margin:-2px 0 6px"></div>
       <div class="f"><label>Forget stations</label><select id="s-keep" title="Stations heard on the radio are remembered when APRS or the Pi restarts; ones not heard for this long are cleared out"><option value="1">not heard for 1 hour</option><option value="3">not heard for 3 hours</option><option value="6">not heard for 6 hours</option><option value="12">not heard for 12 hours</option><option value="24">not heard for 1 day</option><option value="72">not heard for 3 days</option><option value="168">not heard for 1 week</option><option value="720">not heard for 30 days</option><option value="0">never</option></select></div>
       <div class="f"><label>Units</label><select id="s-units"><option value="mi">miles, mph, feet</option><option value="km">kilometres, km/h, metres</option></select></div>
@@ -415,10 +418,21 @@ function drawPk() {
   $("pk").innerHTML = J.packets.slice(-150).map(p => `<span class="${p.src === "is" ? "is" : p.src === "tx" ? "tx" : p.src === "echo" ? "echo" : ""}">${new Date(p.t * 1000).toLocaleTimeString([], { hour12: false })} ${esc(p.line)}${p.src === "echo" ? "  ← your packet, " + (/,q[A-Z]{2},/.test(p.line) ? "gated by " : "repeated by ") + esc(p.via) : ""}</span>`).join("\n");
   if (end) pk.scrollTop = pk.scrollHeight;
 }
+// beacon, path, frequency and transmit level are kept per link: K("freq") is "freq" on FM, "hf_freq" on VARA HF
+const K = k => (J.settings.link === "vara-hf" ? "hf_" : "") + k;
+const FM_FREQS = $("s-freq").innerHTML;
+const HF_FREQS = [[7083500, "7.0835 (40 m)"], [10148200, "10.1482 (30 m)"], [14083500, "14.0835 (20 m)"], [14103000, "14.103 (20 m, used by some)"]];
+function drawLink(s) {
+  const hf = s.link === "vara-hf", f = $("s-freq"), v = s[K("freq")];
+  $("s-link").value = s.link; $("s-hfnote").hidden = $("s-lrow").hidden = !hf; $("s-listen").checked = s.hf_listen;
+  if (f.dataset.link !== s.link) { f.dataset.link = s.link; f.innerHTML = hf ? HF_FREQS.map(([h, t]) => `<option value="${h}">${t}</option>`).join("") + '<option value="other">other…</option>' : FM_FREQS; }
+  if (![...f.options].some(o => o.value === String(v))) { const o = document.createElement("option"); o.value = v; o.textContent = (v / 1e6).toFixed(4); f.insertBefore(o, f.firstChild); }
+  f.value = String(v); $("s-beacon").value = String(s[K("beacon")]); $("s-path").value = s[K("path")];
+}
 function drawSettings() {
   if (Date.now() - setAt < 1500) return; const s = J.settings, a = document.activeElement;
   for (const [id, v] of [["s-call", s.call], ["s-comment", s.comment], ["s-lat", s.lat ?? ""], ["s-lon", s.lon ?? ""]]) if (a !== $(id)) $(id).value = v;
-  $("s-sym").value = s.sym; $("s-beacon").value = String(s.beacon); $("s-path").value = s.path; $("s-freq").value = String(s.freq); $("s-is").checked = s.show_is; $("s-keep").value = $("m-keep").value = String(s.keep_h); { const el = $("s-drive"); if (![...el.options].some(o => +o.value === s.drive)) { const o = document.createElement("option"); o.value = s.drive; o.textContent = s.drive + " dB"; el.appendChild(o); } el.value = String(s.drive); }
+  $("s-sym").value = s.sym; drawLink(s); $("s-is").checked = s.show_is; $("s-keep").value = $("m-keep").value = String(s.keep_h); { const el = $("s-drive"); if (![...el.options].some(o => +o.value === s[K("drive")])) { const o = document.createElement("option"); o.value = s[K("drive")]; o.textContent = s[K("drive")] + " dB"; el.appendChild(o); } el.value = String(s[K("drive")]); }
   { const el = $("s-km"); if (![...el.options].some(o => +o.value === s.is_km)) { const o = document.createElement("option"); o.value = s.is_km; o.textContent = dist(s.is_km); el.appendChild(o); } el.value = String(s.is_km); }
 }
 const set = o => { setAt = Date.now(); post({ op: "set", ...o }).then(ok => { if (ok && !lastReply.note) msg("saved"); poll(); }); };
@@ -427,15 +441,19 @@ $("s-sym").onchange = () => set({ sym: $("s-sym").value });
 $("s-grid").onchange = () => { if ($("s-grid").value.trim()) set({ grid: $("s-grid").value.trim() }); };
 $("s-lat").onchange = $("s-lon").onchange = () => { if ($("s-lat").value && $("s-lon").value) set({ lat: +$("s-lat").value, lon: +$("s-lon").value }); };
 $("s-comment").onchange = () => set({ comment: $("s-comment").value });
-$("s-beacon").onchange = () => set({ beacon: +$("s-beacon").value });
-$("s-path").onchange = () => set({ path: $("s-path").value });
-$("s-freq").onchange = () => set({ freq: +$("s-freq").value });
+$("s-beacon").onchange = () => set({ [K("beacon")]: +$("s-beacon").value });
+$("s-path").onchange = () => set({ [K("path")]: $("s-path").value });
+$("s-link").onchange = () => { const link = $("s-link").value; set({ link }); J.settings.link = link; drawLink(J.settings); setAt = 0; };
+$("s-listen").onchange = () => set({ hf_listen: $("s-listen").checked });
+$("s-freq").onchange = () => { let v = $("s-freq").value;
+  if (v === "other") { v = Math.round(parseFloat(prompt("Dial frequency in MHz (upper sideband)", (J.settings.hf_freq / 1e6).toFixed(4))) * 1e6); if (!v) { drawLink(J.settings); return; } }
+  set({ [K("freq")]: +v }); };
 $("s-is").onchange = () => set({ show_is: $("s-is").checked });
 $("s-km").onchange = () => set({ is_km: +$("s-km").value });
 $("s-keep").onchange = () => set({ keep_h: +$("s-keep").value });
 $("m-keep").innerHTML = $("s-keep").innerHTML; $("m-keep").onchange = () => set({ keep_h: +$("m-keep").value });
-$("s-drive").onchange = () => set({ drive: +$("s-drive").value });
-$("s-adv").onclick = e => { const b = e.target.closest("button[data-adv]"); if (b) set({ drive: +b.dataset.adv }); };
+$("s-drive").onchange = () => set({ [K("drive")]: +$("s-drive").value });
+$("s-adv").onclick = e => { const b = e.target.closest("button[data-adv]"); if (b) set({ [K("drive")]: +b.dataset.adv }); };
 function drawAdv() {
   const ad = J.advice; let h = "";
   if (ad) h = `<span style="color:${ad.verdict === "lower" ? "var(--warn)" : ""}">Level check (${ad.n} transmission${ad.n === 1 ? "" : "s"} at ${ad.drive} dB): ${esc(ad.why)}.` +
@@ -498,13 +516,13 @@ $("beacon").onclick = async () => { if (await post({ op: "beacon" })) msg("posit
 $("clear").onclick = async () => { if (confirm("Empty the station list and the packet log? Messages stay.")) { await post({ op: "clear" }); poll(); } };
 function drawHeader() {
   const dg = { off: "digipeater off", fillin: "fill-in digipeater", wide: "wide-area digipeater" }[J.digi], ig = { off: "iGate off", rx: "iGate receive", rxtx: "iGate two-way" }[J.igate];
-  $("pstate").textContent = J.missing ? "not ready" : J.on ? "running · " + (J.settings.freq / 1e6).toFixed(3) : "off"; $("pstate").className = "pill " + (J.missing ? "bad" : J.on ? "on" : "off");
+  $("pstate").textContent = J.missing ? "not ready" : J.on ? "running · " + (J.link === "vara-hf" ? "VARA HF " + (J.freq / 1e6).toFixed(4) + (J.listen ? " · listen only" : "") : (J.freq / 1e6).toFixed(3)) : "off"; $("pstate").className = "pill " + (J.missing ? "bad" : J.on ? "on" : "off");
   $("pnet").textContent = J.net === null ? "internet ?" : J.net ? "internet" + (J.is_on ? " · showing stations" : "") : "no internet"; $("pnet").className = "pill " + (J.net ? "on" : J.net === false ? "bad" : "off");
   $("pdigi").textContent = dg; $("pdigi").className = "pill " + (J.digi === "off" ? "off" : "on");
   $("pig").textContent = ig; $("pig").className = "pill " + (J.igate === "off" ? "off" : J.net ? "on" : "bad");
   const e = J.echo; $("pecho").hidden = !e;
   if (e) { $("pecho").textContent = (e.src === "is" ? "gated to the internet by " : "heard back via ") + e.via + ", " + ago(e.age) + " ago"; $("pecho").className = "pill " + (e.age < 1800 ? "on" : "off"); }
-  $("go").hidden = J.on; $("stop").hidden = !J.on; $("beacon").disabled = !J.on;
+  $("go").hidden = J.on; $("stop").hidden = !J.on; $("beacon").disabled = !J.on || J.listen;
   if (J.missing) msg("Not ready: " + J.missing); else if (J.err) msg(J.err);
   $("ucount").hidden = !J.unread; $("ucount").textContent = J.unread;
 }

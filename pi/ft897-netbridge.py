@@ -2017,7 +2017,7 @@ def sched_taken(run):
     if run["what"] == "aprs" and not ap_running(): return "APRS was stopped"
     b = sched_busy()
     return "" if not b or b == "transmitting" else b
-def sched_hz(e): return apset["freq"] if e["what"] == "aprs" else int((e.get("khz") if e.get("khz") != "auto" else 0) or 0) * 1000
+def sched_hz(e): return apset["hf_freq" if apset["link"] == "vara-hf" else "freq"] if e["what"] == "aprs" else int((e.get("khz") if e.get("khz") != "auto" else 0) or 0) * 1000
 def ctl_call(): return (apset["call"] or "").split("-")[0]       # the control operator's call sign (the station's, without SSID)
 def sched_run_ok(e):
     """-> (why the entry may not run or "", how it runs: "" / "remote control" / "operator override")."""
@@ -4066,13 +4066,13 @@ adv_lock = threading.Lock()                         # a leaf lock: nothing else 
 ADV_MODES = ("fl", "kb", "cw", "sv")              # the Pi's own modes: fldigi, PSK/RTTY, CW keyer, SSTV (their Level settings)
 def adv_link():
     if wl_running() and wlset["link"] != "telnet": return wlset["link"]
-    if ap_running(): return "aprs"
+    if ap_running(): return ap_adv()
     for k in ADV_MODES:
         if st[k]: return k
     return None
 def adv_drive(L):
-    return float({"aprs": apset["drive"], "fl": flset["level"], "kb": kbset["level"], "cw": cwset["level"], "sv": svset["level"]}[L]) \
-        if L in ("aprs",) + ADV_MODES else wl_drive(L)
+    return float({"aprs": apset["drive"], "aprs-hf": apset["hf_drive"], "fl": flset["level"], "kb": kbset["level"], "cw": cwset["level"], "sv": svset["level"]}[L]) \
+        if L in ("aprs", "aprs-hf") + ADV_MODES else wl_drive(L)
 def adv_max(L): return FL_MAX_LEVEL if L == "fl" else 0.0
 def adv_add(rec, L=None):
     L = L or adv_link()
@@ -4146,6 +4146,9 @@ def wl_op(ip, j):
 # ---------------------------------------------------------------- APRS on the Pi: Dire Wolf (modem, digipeater, iGate) + this client
 # Dire Wolf sits on the loopback card like xara and keys the radio through the bridge's CAT port, so every lock applies. Its network
 # ports are off (they can't be limited to this Pi); the bridge talks KISS to it over a pseudo terminal only it can open.
+# Link "vara-hf" instead: xara on HF (VARA HF's KISS broadcasts, always 500 Hz wide), KISS over TCP on 127.0.0.1 only: KISS has no
+# password and whoever reaches it can key the radio. xara runs as --hf 500: with a wider setting it sends these without checking
+# for a clear channel. No digipeater and no iGate on HF, and the bridge sends the timed beacon itself.
 APRS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aprs.json")
 APRS_MSGS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aprs-messages.json")
 APRS_STNS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aprs-stations.json")   # stations heard on the radio, kept across restarts
@@ -4154,11 +4157,18 @@ KEEP_H = (0, 1, 3, 6, 12, 24, 72, 168, 720)       # forget stations not heard fo
 APRS_RUN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aprs-run") if a.dummy else os.path.expanduser("~/.local/state/ft897-aprs")
 TOCALL = "APZYNR"                                  # experimental software id: yaesu-netradio
 APDEF = {"call": "", "sym": "/-", "comment": "yaesu-netradio", "beacon": 30, "lat": None, "lon": None, "freq": 144_390_000,
-         "path": "WIDE1-1,WIDE2-1", "mode": "FM", "show_is": True, "is_km": 100, "keep_h": 24, "drive": -12}
+         "path": "WIDE1-1,WIDE2-1", "mode": "FM", "show_is": True, "is_km": 100, "keep_h": 24, "drive": -12,
+         "link": "fm", "hf_freq": 7_083_500, "hf_path": "", "hf_beacon": 0, "hf_drive": -12, "hf_listen": True}     # hf_listen: receive only; hf_freq: the dial (USB); the signal is centred 1500 Hz up
+AP_LINKS = {"fm": "FM 1200 baud", "vara-hf": "VARA HF"}
+AP_KISS = 18100 if a.dummy else 8100                # xara's KISS port (127.0.0.1) while APRS runs on VARA HF
+AP_FAKE = os.environ.get("FT897_AP_FAKE", "") if a.dummy else ""          # test mode only: a fake xara (KISS only)
 apset = dict(APDEF)
 ap = {"procs": {}, "by": None, "since": 0.0, "log": collections.deque(maxlen=80), "err": "", "stopping": False, "fd": None, "pty": None,
       "net": None, "net_at": 0.0, "stations": {}, "pk": collections.deque(maxlen=300), "msgs": [], "seq": 1, "bln": {}, "mybln": [], "bln_tx": 0.0, "is_on": False, "unread": 0,
-      "echo": None, "dirty": False}                 # echo: our own packet heard back: {"t", "via", "src"}; dirty: stations to save
+      "echo": None, "dirty": False, "link": "fm", "listen": False, "bcn_at": 0.0}                 # echo: our own packet heard back: {"t", "via", "src"}; dirty: stations to save
+def ap_link(): return ap["link"] if ap["procs"] else apset["link"]      # the link running now, else the one chosen
+def ap_hf(): return ap_link() == "vara-hf"
+def ap_val(k): return apset[("hf_" if ap_hf() else "") + k]       # freq, path, beacon or drive of that link
 def ap_echo(p, src):
     """Our own packet came back: repeated by a digipeater (rf), or gated to APRS-IS (is). Proof it got out; not a station."""
     path = p.get("path") or []
@@ -4179,7 +4189,11 @@ def ap_clean(j):
         else: bad.append("call sign (e.g. W5PL-10)")
     if isinstance(j.get("sym"), str) and len(j["sym"]) == 2 and all(33 <= ord(x) <= 126 for x in j["sym"]) and j["sym"][0] in "/\\0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ": apset["sym"] = j["sym"]
     if "comment" in j: apset["comment"] = re.sub(r"[|~\r\n]", " ", str(j["comment"] or ""))[:40]
-    if isinstance(j.get("beacon"), (int, float)) and not isinstance(j["beacon"], bool): apset["beacon"] = 0 if j["beacon"] <= 0 else int(max(10, min(120, j["beacon"])))
+    if "link" in j:
+        if j["link"] in AP_LINKS: apset["link"] = j["link"]
+        else: bad.append("link")
+    for k in ("beacon", "hf_beacon"):
+        if isinstance(j.get(k), (int, float)) and not isinstance(j[k], bool): apset[k] = 0 if j[k] <= 0 else int(max(10, min(120, j[k])))
     if "grid" in j and str(j["grid"] or "").strip():
         try: apset["lat"], apset["lon"] = aprs.grid_to_latlon(str(j["grid"]))
         except ValueError: bad.append("grid square (e.g. DM79mp)")
@@ -4192,15 +4206,22 @@ def ap_clean(j):
             except (TypeError, ValueError): bad.append(k)
     if isinstance(j.get("freq"), (int, float)) and 144_000_000 <= j["freq"] <= 148_000_000 or isinstance(j.get("freq"), (int, float)) and 420_000_000 <= j["freq"] <= 450_000_000: apset["freq"] = int(j["freq"])
     elif "freq" in j: bad.append("frequency (2 m or 70 cm)")
-    if "path" in j:
-        p = str(j["path"] or "").upper().replace(" ", "")
-        if p == "" or re.fullmatch(r"([A-Z0-9]{1,6}(-[0-9]{1,2})?)(,[A-Z0-9]{1,6}(-[0-9]{1,2})?){0,2}", p): apset["path"] = p
+    if "hf_freq" in j:
+        f = j["hf_freq"]
+        if isinstance(f, (int, float)) and not isinstance(f, bool) and 1_800_000 <= f <= 29_700_000: apset["hf_freq"] = int(f)
+        else: bad.append("HF frequency (1.8 to 29.7 MHz)")
+    for k in ("path", "hf_path"):
+        if k not in j: continue
+        p = str(j[k] or "").upper().replace(" ", "")
+        if p == "" or re.fullmatch(r"([A-Z0-9]{1,6}(-[0-9]{1,2})?)(,[A-Z0-9]{1,6}(-[0-9]{1,2})?){0,2}", p): apset[k] = p
         else: bad.append("path (e.g. WIDE1-1,WIDE2-1)")
     if j.get("mode") in ("FM", "PKT"): apset["mode"] = j["mode"]
+    if isinstance(j.get("hf_listen"), bool): apset["hf_listen"] = j["hf_listen"]
     if isinstance(j.get("show_is"), bool): apset["show_is"] = j["show_is"]
     if isinstance(j.get("is_km"), (int, float)) and not isinstance(j["is_km"], bool): apset["is_km"] = int(max(10, min(500, j["is_km"])))
     if j.get("keep_h") in KEEP_H and not isinstance(j["keep_h"], bool): apset["keep_h"] = int(j["keep_h"])
-    if isinstance(j.get("drive"), (int, float)) and not isinstance(j["drive"], bool): apset["drive"] = int(max(-30, min(0, j["drive"])))   # dB below Dire Wolf's full scale
+    for k in ("drive", "hf_drive"):
+        if isinstance(j.get(k), (int, float)) and not isinstance(j[k], bool): apset[k] = int(max(-30, min(0, j[k])))   # dB below the modem's full scale
     return ("check the " + ", ".join(bad)) if bad else ""
 def ap_prune(now=None):
     """Forgets stations not heard for longer than the setting (Settings, "Forget stations"). -> how many went"""
@@ -4261,7 +4282,10 @@ def ap_save_msgs():
 def ap_running():
     with ap_lock: return bool(ap["procs"])
 def ap_missing():
-    if not shutil.which("direwolf"): return "Dire Wolf is not installed (sudo apt install direwolf)"
+    if ap_hf():
+        if AP_FAKE: return ""
+        if not os.path.isfile(wl_xara()) or not os.access(wl_xara(), os.X_OK): return f"xara is not installed ({a.xara}): see the manual, Winlink on the Pi"
+    elif not shutil.which("direwolf"): return "Dire Wolf is not installed (sudo apt install direwolf)"
     if not a.dummy and not os.path.exists("/proc/asound/Loopback"): return "the loopback sound card is not there (pi/winlink-install.sh adds it)"
     return ""
 def ap_conf():
@@ -4338,8 +4362,8 @@ def ap_handle(p, src):
             with ap_lock:
                 dup = any(m["dir"] == "in" and m["from"] == p["src"] and m.get("msgno") == p.get("msgno") and p.get("msgno") and time.time() - m["t"] < 1800 for m in ap["msgs"])
                 if not dup: ap["msgs"].append({"id": os.urandom(4).hex(), "t": time.time(), "dir": "in", "from": p["src"], "to": me, "text": p.get("text", ""),
-                                               "msgno": p.get("msgno"), "src": src, "state": "new"}); ap["unread"] += 1
-            if p.get("msgno"): ap_send(aprs.ack_info(p["src"], p["msgno"]), log_as="ack")       # ack every copy: the first ack may have been lost
+                                               "msgno": p.get("msgno"), "src": src, "state": "new"}); ap["unread"] += 1        # (on HF only what was heard on the air is acked)
+            if p.get("msgno") and (src == "rf" or not ap_hf()): ap_send(aprs.ack_info(p["src"], p["msgno"]), log_as="ack")       # ack every copy: the first ack may have been lost
             if not dup: ap_save_msgs(); log(f"APRS message from {p['src']} ({src})")
         else:
             with ap_lock:
@@ -4350,23 +4374,35 @@ def ap_handle(p, src):
     if p["kind"] == "bulletin":
         with ap_lock: ap["bln"][f"{p['src']}:{p.get('to')}"] = {"t": time.time(), "from": p["src"], "id": p.get("to"), "text": p.get("text", ""), "src": src}
 def ap_send(info, log_as="send"):
-    """One frame out through Dire Wolf (it keys the radio)."""
+    """One frame out through Dire Wolf or xara (it keys the radio)."""
     c = apset["call"]
+    if ap["listen"]: return "APRS is in Listen only: turn it off in Settings and start APRS again to transmit"
     with ap_fd_lock:
         fd = ap["fd"]
         if fd is None or not c: return "APRS is not running"
         try:
-            path = [x for x in apset["path"].split(",") if x]
+            path = [x for x in ap_val("path").split(",") if x]
             f = aprs.ax25_encode(c, TOCALL, path, info); os.write(fd, aprs.kiss_wrap(f))
         except (OSError, ValueError) as e: return f"could not send: {e}"
     with ap_lock: ap["pk"].append({"t": time.time(), "src": "tx", "line": f"{c}>{TOCALL}" + "".join("," + x for x in path) + ":" + info, "kind": log_as})
     return ""
 def ap_kiss_loop():
-    """Frames from Dire Wolf (everything it hears) -> ap_handle; also resends messages that were not acknowledged."""
+    """Frames from Dire Wolf or xara (everything it hears) -> ap_handle; also resends messages that were not acknowledged."""
     rd = aprs.KissReader(); last = 0.0
     while True:
         if not ap_running(): time.sleep(0.5); continue
         fd = ap["fd"]                                   # (a stop sets ap["fd"] to None and closes it under ap_fd_lock: only this copy is used below)
+        if fd is None and ap_hf():
+            try:
+                c = socket.create_connection(("127.0.0.1", AP_KISS), timeout=2); c.settimeout(None)
+            except OSError as e:                        # (xara takes a moment to start)
+                if time.time() - ap["since"] > 15: ap["err"] = f"xara's KISS port: {e}"
+                time.sleep(0.5); continue
+            rd = aprs.KissReader()
+            with ap_fd_lock:
+                if not ap_running() or ap["stopping"] or not ap_hf(): c.close(); continue
+                fd = ap["fd"] = c.detach()              # a plain fd from here on, as with Dire Wolf's pty
+            ap["err"] = ""; log(f"APRS: talking to xara on port {AP_KISS}")
         if fd is None:
             pty = ap["pty"]
             if pty and os.path.exists(pty):
@@ -4393,17 +4429,24 @@ def ap_kiss_loop():
             for f in rd.feed(data):
                 p = aprs.ax25_decode(f)
                 if p: ap_handle(p, "rf")
-        if time.time() - last > 1: last = time.time(); ap_retry(); ap_bln_tick()
+        if time.time() - last > 1: last = time.time(); ap_retry(); ap_bln_tick(); ap_beacon_tick()
+def ap_beacon(): return ap_send(aprs.position_info(apset["lat"], apset["lon"], apset["sym"][0], apset["sym"][1], apset["comment"]), "position")
+def ap_beacon_tick():
+    """The timed beacon on VARA HF (on FM Dire Wolf sends it): the first a minute after the start. Off unless chosen."""
+    if not ap_hf() or not apset["hf_beacon"] or apset["lat"] is None or time.time() < ap["bcn_at"]: return
+    if not ap_beacon(): ap["bcn_at"] = time.time() + apset["hf_beacon"] * 60
 RETRY = (30, 60, 120, 240)                         # seconds before each resend of an unacknowledged message
+RETRY_HF = (90, 180, 360)                          # on VARA HF: a packet takes several seconds and the channel is shared
 def ap_retry():
-    now = time.time(); changed = False
-    with ap_lock: out = [m for m in ap["msgs"] if m["dir"] == "out" and m["state"] == "sent" and m.get("msgno")]
+    now = time.time(); changed = False; RT = RETRY_HF if ap_hf() else RETRY; L = ap_link()      # (a message is only resent on the link it was sent on)
+    with ap_lock: out = [m for m in ap["msgs"] if m["dir"] == "out" and m["state"] == "sent" and m.get("msgno") and m.get("link", "fm") == L]
     for m in out:
-        if now - m["at"] < RETRY[min(m["tries"] - 1, len(RETRY) - 1)]: continue
-        if m["tries"] > len(RETRY): m["state"] = "failed"; changed = True; continue
+        if now - m["at"] < RT[min(m["tries"] - 1, len(RT) - 1)]: continue
+        if m["tries"] > len(RT): m["state"] = "failed"; changed = True; continue
         if not ap_send(aprs.message_info(m["to"], m["text"], m["msgno"]), "message"): m["tries"] += 1; m["at"] = now; changed = True
     if changed: ap_save_msgs()
 BLN_MAX, BLN_GAP = 40, 20                          # bulletins kept; seconds between two of ours on the air
+BLN_GAP_HF = 60
 BLN_LATE = 120                                     # a send missed by more than this (APRS was off) is skipped, not sent late
 def ap_save_bln():
     try:
@@ -4417,13 +4460,13 @@ def bln_due(b, now):
     return aprs.bulletin_next(b, after)
 def ap_bln_tick():
     """Sends at most one of our bulletins per call, when due, and never two within BLN_GAP seconds."""
-    now = time.time(); changed = False
+    now = time.time(); changed = False; gap = BLN_GAP_HF if ap_hf() else BLN_GAP; L = ap_link()     # (a bulletin goes out only on the link it was scheduled for)
     with ap_lock:
-        items = [b for b in ap["mybln"] if b.get("state") == "on"]
+        items = [b for b in ap["mybln"] if b.get("state") == "on" and b.get("link", "fm") == L]
     for b in items:
         due = bln_due(b, now)
         if due is None: b["state"] = "done"; changed = True; continue
-        if due > now or now - ap["bln_tx"] < BLN_GAP: continue
+        if due > now or now - ap["bln_tx"] < gap: continue
         e = ap_send(aprs.bulletin_info(b["addr"], b["text"]), "bulletin")
         if e: break
         b["sent"] = int(b.get("sent") or 0) + 1; b["last"] = now; ap["bln_tx"] = now; changed = True
@@ -4456,7 +4499,7 @@ def bln_clean(j, old=None):
     if (daily or (every and not for_h)) and not end: return None, "say until when"
     if end and end < start: return None, "the end is before the start"
     if end and end > now + 31 * 86400: return None, "schedules can run up to 31 days"
-    b = dict(old or {}); b.update(addr=addr, text=text, start=start, every=every, for_h=for_h, daily=daily, end=end, state="on")
+    b = dict(old or {}); b.update(addr=addr, text=text, start=start, every=every, for_h=for_h, daily=daily, end=end, state="on", link=ap_link())
     if not old: b.update(id=os.urandom(4).hex(), made=now, sent=0, last=0.0)
     if old and any(old.get(k) != b[k] for k in ("start", "every", "for_h", "daily", "end")): b["last"] = 0.0     # new schedule: count from its start
     if aprs.bulletin_next(b, max(start - 1, now - BLN_LATE)) is None: return None, "that schedule never sends: check the times"
@@ -4505,7 +4548,8 @@ def ap_start(ip, stop_voice=False):
     if why: return 1, why
     if not apset["call"]: return 1, "enter your call sign (with an SSID, e.g. W5PL-10) first"
     if st["keyed"]: return 1, "transmitting"
-    if cfg["aprs"]["igate"] != "off" and not acc.aprs_pass(): return 1, "the iGate is on but no APRS-IS passcode is set (administration page)"
+    hf = apset["link"] == "vara-hf"; freq = apset["hf_freq" if hf else "freq"]
+    if not hf and cfg["aprs"]["igate"] != "off" and not acc.aprs_pass(): return 1, "the iGate is on but no APRS-IS passcode is set (administration page)"
     with lock: aud = st["audio"]; voice = bool(aud is not None and (st.get("client") or {}).get("voice") is not False)
     if aud is not None:
         if not stop_voice: return 1, "the voice client is connected: APRS needs the audio link (stop the voice client first)"
@@ -4521,10 +4565,10 @@ def ap_start(ip, stop_voice=False):
     if st["dv"]: dv_set(False, "APRS started")
     if st["sv"]: sv_set(False, "APRS started")
     if st["rx"]: rx_set(False, "APRS started")
-    for c in (f"F {apset['freq']}", "M FM 0"):
+    for c in (f"F {freq}", "M PKTUSB 0" if hf else "M FM 0"):
         r = rig.cmd(c)[0]
         if r != 0: return r, f"the radio refused \"{c}\" (RPRT {r})"
-    r, e = simplex()                                    # APRS is simplex: a repeater favorite's shift or tone would send it elsewhere
+    r, e = simplex("APRS") if hf else simplex()         # APRS is simplex: a repeater favorite's shift or tone would send it elsewhere
     if r != 0: return r, e
     os.makedirs(APRS_RUN, exist_ok=True); conf = os.path.join(APRS_RUN, "direwolf.conf")
     with os.fdopen(os.open(conf + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f: f.write(ap_conf())
@@ -4532,22 +4576,31 @@ def ap_start(ip, stop_voice=False):
     here = os.path.dirname(os.path.abspath(__file__))
     cmds = {"audio": [sys.executable, "-u", os.path.join(here, "ft897-winlink-audio.py"), "--port", str(a.audio_port), "--name", "APRS on the Pi (Dire Wolf)", "--gain-db", str(apset["drive"])],
             "direwolf": ["direwolf", "-c", conf, "-p", "-t", "0", "-q", "d"]}
+    if hf:                                              # the modem as for Winlink on VARA HF, but with its KISS port open (to this Pi only)
+        os.makedirs(XARA_STATE, exist_ok=True)
+        cmds = {"audio": [sys.executable, "-u", os.path.join(here, "ft897-winlink-audio.py"), "--port", str(a.audio_port), "--name", "APRS on the Pi (VARA HF)"],
+                "xara": [wl_xara(), "--call", apset["call"].split("-")[0], "--hf", "500", "--audio", "alsa", "--capture", LOOP_IN, "--playback", LOOP_OUT,
+                         "--radio", "--ptt", f"rigctld:127.0.0.1:{a.cat_port}", "--drive-db", f"{apset['hf_drive']:g}", "--addr", "127.0.0.1",
+                         "--kiss-port", str(AP_KISS), "--tx-buffer-ms", "120", "--state-dir", XARA_STATE, "--ui-port", str(XARA_UI), "--ui-addr", "0.0.0.0"]}
+        if apset["hf_listen"]:                          # receive only: no keying, and xara itself refuses any sound card but "null" without --radio
+            x = cmds["xara"]; x[x.index("--playback") + 1] = "null"; i = x.index("--radio"); del x[i:i + 3]
+        if AP_FAKE: cmds = {"audio": [sys.executable, "-u", AP_FAKE, "audio"], "xara": [sys.executable, "-u", AP_FAKE] + cmds["xara"][1:]}
     ap_net_check()
     with ap_lock:
-        ap.update(err="", stopping=False, by=ip, since=time.time(), pty=None, fd=None); ap["log"].clear()
-        for name in ("audio", "direwolf"):
+        ap.update(err="", stopping=False, by=ip, since=time.time(), pty=None, fd=None, link=apset["link"], listen=hf and apset["hf_listen"], bcn_at=time.time() + 60); ap["log"].clear()
+        for name in cmds:
             try: pr = subprocess.Popen(cmds[name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, cwd=APRS_RUN)
             except OSError as e: ap["err"] = f"{name} could not start: {e}"; break
             ap["procs"][name] = pr; threading.Thread(target=ap_reader, args=(name, pr), daemon=True).start()
     if ap["err"]: ap_stop(ap["err"]); return 1, ap["err"]
-    A = cfg["aprs"]
-    log(f"APRS on the Pi started by {label_of(ip)} ({apset['call']}, {apset['freq'] / 1e6:.3f} MHz, digipeater {A['digi']}, iGate {A['igate']}, internet {'yes' if ap['net'] else 'no'})")
+    A = {"digi": "off", "igate": "off"} if hf else cfg["aprs"]
+    log(f"APRS on the Pi started by {label_of(ip)} ({apset['call']}, {AP_LINKS[apset['link']]}, {freq / 1e6:.4f} MHz{', listen only' if ap['listen'] else ''}, digipeater {A['digi']}, iGate {A['igate']}, internet {'yes' if ap['net'] else 'no'})")
     return 0, ""
 def ap_stop(why=""):
     with ap_lock:
         if not ap["procs"]: return
         ap["stopping"] = True; procs = dict(ap["procs"])
-    for name in ("direwolf", "audio"):
+    for name in ("direwolf", "xara", "audio"):
         pr = procs.get(name)
         if pr and pr.poll() is None:
             try: pr.terminate()
@@ -4562,7 +4615,7 @@ def ap_stop(why=""):
             try: os.close(ap["fd"])
             except OSError: pass
         ap["fd"] = None
-    with ap_lock: ap["procs"].clear(); ap["by"] = None; ap["pty"] = None
+    with ap_lock: ap["procs"].clear(); ap["by"] = None; ap["pty"] = None; ap["listen"] = False
     ap_save_stns(); adv_save(); log("APRS on the Pi stopped" + (f" ({why})" if why else ""))
 # ---------------------------------------------------------------- offline maps (ft897_maps.py): areas around a position, as MBTiles
 MAPS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "maps") if a.dummy else os.path.expanduser("~/.local/share/yaesu-netradio/maps")
@@ -4591,14 +4644,15 @@ def maps_op(ip, j):
         log(f"offline maps: downloading \"{name}\" ({src}, {r} km, zoom {z}) for {label_of(ip)}"); return 0, {"id": aid}
     return 1, "unknown maps command"
 
+def ap_adv(): return "aprs-hf" if ap_hf() else "aprs"
 def ap_summary():
     by = ap["by"]; by = label_of(by) if by else None              # (not under ap_lock: label_of takes the main lock)
-    advice = adv_for("aprs")                                        # (nor this: it takes its own)
+    advice = adv_for(ap_adv())                                        # (nor this: it takes its own)
     with ap_lock:
         on = bool(ap["procs"])
         return {"on": on, "alive": {k: v.poll() is None for k, v in ap["procs"].items()}, "err": ap["err"], "call": apset["call"],
                 "net": ap["net"], "is_on": ap["is_on"], "heard": len(ap["stations"]), "unread": ap["unread"], "missing": ap_missing(),
-                "by": by, "ready": bool(apset["call"]) and not ap_missing(), "advice": advice}
+                "by": by, "ready": bool(apset["call"]) and not ap_missing(), "advice": advice, "link": ap_link(), "link_name": AP_LINKS[ap_link()], "freq": ap_val("freq"), "listen": ap["listen"]}
 def ap_full():
     """Everything the APRS tab shows (GET /api/aprs, polled only while the tab is open)."""
     now = time.time(); me = (apset["lat"], apset["lon"])
@@ -4611,8 +4665,8 @@ def ap_full():
             x["rf"] = s["rf_last"] > 0                # heard on the radio (kept until "Forget stations" drops it), not only seen on the internet
             if me[0] is not None and "lat" in s: x["km"], x["brg"] = aprs.dist_bearing(me[0], me[1], s["lat"], s["lon"])
             S.append(x)
-        j = {"settings": dict(apset), "stations": S, "packets": list(ap["pk"])[-150:], "msgs": ap["msgs"][-300:], "bulletins": sorted(ap["bln"].values(), key=lambda b: -b["t"])[:50], "bln_limits": {"every_min": aprs.BLN_EVERY_MIN, "every_max": aprs.BLN_EVERY_MAX, "gap_s": BLN_GAP},
-             "log": list(ap["log"])[-15:], "digi": cfg["aprs"]["digi"], "igate": cfg["aprs"]["igate"], "now": now,
+        j = {"settings": dict(apset), "stations": S, "packets": list(ap["pk"])[-150:], "msgs": ap["msgs"][-300:], "bulletins": sorted(ap["bln"].values(), key=lambda b: -b["t"])[:50], "bln_limits": {"every_min": aprs.BLN_EVERY_MIN, "every_max": aprs.BLN_EVERY_MAX, "gap_s": BLN_GAP_HF if ap_hf() else BLN_GAP},
+             "log": list(ap["log"])[-15:], "digi": "off" if ap_hf() else cfg["aprs"]["digi"], "igate": "off" if ap_hf() else cfg["aprs"]["igate"], "now": now,
              "echo": dict(ap["echo"], age=int(now - ap["echo"]["t"])) if ap["echo"] else None}
     j["my_bulletins"] = bln_view(now)
     j.update(ap_summary()); return j
@@ -4627,7 +4681,7 @@ def ap_op(ip, j):
             if old["show_is"] and not apset["show_is"]:          # internet stations off: drop the ones never heard on the radio
                 with ap_lock:
                     for k in [k for k, s in ap["stations"].items() if not s.get("rf_last")]: del ap["stations"][k]
-            if ap_running() and any(apset[k] != old[k] for k in ("call", "sym", "comment", "beacon", "lat", "lon", "path", "freq", "drive")):
+            if ap_running() and any(apset[k] != old[k] for k in ("call", "sym", "comment", "beacon", "lat", "lon", "path", "freq", "drive", "link", "hf_freq", "hf_drive", "hf_listen")):
                 return 0, "saved: stop and start APRS to use them"
         return 0, ""
     if op == "start": return ap_start(ip, j.get("stop_voice") is True)
@@ -4680,14 +4734,14 @@ def ap_op(ip, j):
         ap_save_bln(); return 0, ""
     if op == "beacon":
         if apset["lat"] is None: return 1, "set your position first"
-        e = ap_send(aprs.position_info(apset["lat"], apset["lon"], apset["sym"][0], apset["sym"][1], apset["comment"]), "position")
+        e = ap_beacon()
         return (1, e) if e else (0, "")
     if op == "send":
         to = str(j.get("to") or "").strip().upper(); text = str(j.get("text") or "").strip()
         if not re.fullmatch(r"[A-Z0-9]{1,6}(-[0-9]{1,2})?", to): return 1, "check the call sign to send to"
         if not text: return 1, "nothing to send"
         with ap_lock: no = str(ap["seq"]); ap["seq"] = ap["seq"] % 99999 + 1
-        m = {"id": os.urandom(4).hex(), "t": time.time(), "dir": "out", "from": apset["call"], "to": to, "text": text[:67], "msgno": no, "state": "sent", "tries": 1, "at": time.time()}
+        m = {"id": os.urandom(4).hex(), "t": time.time(), "dir": "out", "from": apset["call"], "to": to, "text": text[:67], "msgno": no, "state": "sent", "tries": 1, "at": time.time(), "link": ap_link()}
         e = ap_send(aprs.message_info(to, text, no), "message")
         if e: return 1, e
         with ap_lock: ap["msgs"].append(m)
