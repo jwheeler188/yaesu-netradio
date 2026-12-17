@@ -163,10 +163,14 @@ body.solo #wrap { grid-template-columns: 1fr; grid-template-rows: 1fr; }
       <div class="small" id="m-est" style="margin:6px 0">–</div>
       <div><button id="m-go" class="primary">Download</button> <button id="m-cancel" hidden>Cancel</button></div>
       <div id="m-prog" class="small" style="margin-top:6px"></div>
+      <h3 style="margin:14px 0 4px;font-size:14px">World map</h3>
+      <div class="f"><label>Detail</label><span><select id="m-wz" style="width:auto"><option value="5">zoom 5: countries</option><option value="6" selected>zoom 6: countries, terrain</option><option value="7">zoom 7: more terrain</option><option value="8">zoom 8: most</option></select> <button id="m-world">Download the world</button></span></div>
+      <div class="small" id="m-west">–</div>
+      <p class="small">Coastlines, borders and country names, for stations heard from far away (HF). It shows wherever the detailed areas end.</p>
       <h3 style="margin:14px 0 4px;font-size:14px">Saved on the Pi</h3>
       <div id="m-areas" class="small"></div>
       <p class="small">Towns and main roads (zoom 12) cover the whole radius; the zooms above that only the "street detail" distance, which keeps files small.
-        Maps: USGS The National Map (public domain, US only). They are kept on the Pi and work without internet.</p>
+        Maps: USGS The National Map (public domain; detail in the US only). They are kept on the Pi and work without internet.</p>
     </div>
     <div class="pane" id="p-set">
       <div class="f"><label>Call sign</label><input id="s-call" style="text-transform:uppercase" placeholder="W5PL-10" autocomplete="off" spellcheck="false"></div>
@@ -260,13 +264,21 @@ const osm = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZ
 const off = {}; let base = null, MP = null;
 function offLayer(src) {
   const nz = Math.max(...(MP ? MP.areas.filter(a => a.source === src).map(a => a.maxz) : [12]), 8);
-  if (!off[src] || off[src].options.maxNativeZoom !== nz) off[src] = L.tileLayer(`/tiles/${src}/{z}/{x}/{y}`, { maxZoom: 19, maxNativeZoom: nz, minZoom: 3, errorTileUrl: BLANK, attribution: MP ? esc(MP.sources[src].credit) + " (offline, on the Pi)" : "" });
+  if (!off[src] || off[src].options.maxNativeZoom !== nz) off[src] = L.tileLayer(`/tiles/${src}/{z}/{x}/{y}`, { maxZoom: 19, maxNativeZoom: nz, minZoom: 0, errorTileUrl: BLANK, attribution: MP ? esc(MP.sources[src].credit) + " (offline, on the Pi)" : "" });
   return off[src];
+}
+let under = null;                    // the world map, enlarged, under the detailed offline areas: shows wherever those have no tile
+function pickUnder() {
+  const w = MP && base !== osm ? MP.areas.find(a => a.world) : null;
+  if (under && (!w || under.options.maxNativeZoom !== w.maxz)) { map.removeLayer(under); under = null; }
+  if (w && !under) under = L.tileLayer(`/tiles/${w.source}/{z}/{x}/{y}`, { maxZoom: 19, maxNativeZoom: w.maxz, minZoom: 0, zIndex: -10, errorTileUrl: BLANK }).addTo(map);
 }
 function pickBase() {
   const want = store("ynr.layer") || "auto", have = MP ? [...new Set(MP.areas.map(a => a.source))] : [];
   let L2 = want === "osm" ? osm : want.startsWith("off:") ? offLayer(want.slice(4)) : (J && J.net === false && have.length ? offLayer(have[0]) : osm);
   if (L2 !== base) { if (base) map.removeLayer(base); base = L2.addTo(map); base.bringToBack(); }
+  if (under) under.setZIndex(-10);
+  pickUnder();
 }
 function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
 pickBase();
@@ -477,24 +489,30 @@ for (const id of ["m-centre", "m-r", "m-z", "m-d", "m-src"]) $(id).onchange = mE
 map.on("moveend", () => { if ($("m-centre").value === "map" && $("p-maps").classList.contains("show")) mEstimate(); });
 $("m-go").onclick = async () => { const q = mReq(); if (!confirm(`Download ${MP.sources[q.source].name} for ${dist(q.radius_km)} around ${q.lat}, ${q.lon}, up to zoom ${q.maxz}? ${$("m-est").textContent}`)) return;
   if (await postTo("/api/maps", { op: "download", ...q })) { msg("downloading: you can keep using the page"); mPoll(); } };
+async function wEstimate() { const j = await postTo("/api/maps", { op: "estimate", world: true, maxz: +$("m-wz").value }); if (!j) return;
+  const big = j.mb > j.limit_mb || j.mb > j.free_mb - 1000; $("m-world").disabled = big;
+  $("m-west").innerHTML = `About <b>${j.tiles.toLocaleString()}</b> tiles, <b>${Math.round(j.mb)} MB</b>, at least ${ago(Math.round(j.tiles / 10))} to download.` + (big ? " <span style='color:var(--warn)'>Too big for the limit or the free space.</span>" : ""); }
+$("m-wz").onchange = wEstimate;
+$("m-world").onclick = async () => { if (!confirm(`Download the world map? ${$("m-west").textContent}`)) return;
+  if (await postTo("/api/maps", { op: "download", world: true, maxz: +$("m-wz").value })) { msg("downloading: you can keep using the page"); mPoll(); } };
 $("m-cancel").onclick = () => postTo("/api/maps", { op: "cancel" }).then(mPoll);
 $("m-layer").onchange = () => { store("ynr.layer", $("m-layer").value); pickBase(); };
 $("m-areas").onclick = async e => { const b = e.target.closest("button[data-a]"); if (!b) return; const a = MP.areas.find(x => x.id === b.dataset.id); if (!a) return;
-  if (b.dataset.a === "show") { map.fitBounds(L.circle([a.lat, a.lon], { radius: a.radius_km * 1000 }).addTo(areaLayer).getBounds()); }
-  if (b.dataset.a === "update" && confirm("Fetch what is missing in \"" + a.name + "\"?")) await postTo("/api/maps", { op: "download", lat: a.lat, lon: a.lon, radius_km: a.radius_km, maxz: a.maxz, detail_km: a.detail_km || 0, source: a.source, name: a.name });
+  if (b.dataset.a === "show" && a.world) map.setView([20, 0], 2); else if (b.dataset.a === "show") { map.fitBounds(L.circle([a.lat, a.lon], { radius: a.radius_km * 1000 }).addTo(areaLayer).getBounds()); }
+  if (b.dataset.a === "update" && confirm("Fetch what is missing in \"" + a.name + "\"?")) await postTo("/api/maps", { op: "download", world: !!a.world, lat: a.lat, lon: a.lon, radius_km: a.radius_km, maxz: a.maxz, detail_km: a.detail_km || 0, source: a.source, name: a.name });
   if (b.dataset.a === "del" && confirm("Delete \"" + a.name + "\" (" + (a.size / 1e6).toFixed(0) + " MB) from the Pi?")) await postTo("/api/maps", { op: "delete", id: a.id });
   mPoll(); };
 async function mPoll() {
   try { MP = await (await fetch("/api/maps", { headers: headers(), cache: "no-store" })).json(); } catch (e) { return; }
-  if (!$("m-src").options.length) { for (const [k, v] of Object.entries(MP.sources)) { const o = document.createElement("option"); o.value = k; o.textContent = v.name; $("m-src").appendChild(o); } mEstimate(); }
+  if (!$("m-src").options.length) { for (const [k, v] of Object.entries(MP.sources)) { const o = document.createElement("option"); o.value = k; o.textContent = v.name; $("m-src").appendChild(o); } mEstimate(); wEstimate(); }
   const lay = $("m-layer"), want = store("ynr.layer") || "auto"; for (const k of [...new Set(MP.areas.map(a => a.source))]) if (![...lay.options].some(o => o.value === "off:" + k)) { const o = document.createElement("option"); o.value = "off:" + k; o.textContent = "Offline: " + MP.sources[k].name; lay.appendChild(o); }
   lay.value = [...lay.options].some(o => o.value === want) ? want : "auto";
   const j = MP.job, run = j && j.state === "running";
-  $("m-go").hidden = run; $("m-cancel").hidden = !run;
+  $("m-go").hidden = run; $("m-world").hidden = run; $("m-cancel").hidden = !run;
   $("m-prog").innerHTML = !j ? "" : `${esc(j.name)}: ${j.state === "running" ? "downloading" : j.state} · ${j.done.toLocaleString()} of ${j.total.toLocaleString()} tiles (${(j.bytes / 1e6).toFixed(1)} MB)` +
     (j.have ? `, ${j.have} already there` : "") + (j.failed ? `, <span style="color:var(--warn)">${j.failed} not available</span>` : "") + (j.eta != null ? ` · about ${ago(j.eta)} left` : "") + (j.err ? " · " + esc(j.err) : "") +
     `<div style="height:6px;background:var(--btn);border-radius:3px;margin-top:4px"><div style="height:6px;border-radius:3px;background:var(--accent);width:${Math.round(100 * j.done / Math.max(1, j.total))}%"></div></div>`;
-  $("m-areas").innerHTML = MP.areas.length ? "<table>" + MP.areas.map(a => `<tr><td><b>${esc(a.name)}</b><br>${esc(MP.sources[a.source] ? MP.sources[a.source].name : a.source)} · ${dist(a.radius_km)} · zoom ${a.maxz}${a.detail_km ? " (streets within " + dist(a.detail_km) + ")" : ""}<br>${(a.size / 1e6).toFixed(1)} MB · ${a.tiles.toLocaleString()} tiles · ${new Date(a.created * 1000).toLocaleDateString()}</td>` +
+  $("m-areas").innerHTML = MP.areas.length ? "<table>" + MP.areas.map(a => `<tr><td><b>${esc(a.name)}</b><br>${esc(MP.sources[a.source] ? MP.sources[a.source].name : a.source)} · ${a.world ? "the whole world" : dist(a.radius_km)} · zoom ${a.maxz}${a.detail_km ? " (streets within " + dist(a.detail_km) + ")" : ""}<br>${(a.size / 1e6).toFixed(1)} MB · ${a.tiles.toLocaleString()} tiles · ${new Date(a.created * 1000).toLocaleDateString()}</td>` +
     `<td style="white-space:nowrap"><button data-a="show" data-id="${esc(a.id)}">Show</button> <button data-a="update" data-id="${esc(a.id)}">Update</button> <button data-a="del" data-id="${esc(a.id)}">Delete</button></td></tr>`).join("") + "</table>" : "Nothing downloaded yet.";
   pickBase();
 }

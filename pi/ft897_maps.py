@@ -3,17 +3,20 @@
 An area is a circle (centre, radius) downloaded up to a maximum zoom from a tile source, stored as one MBTiles file (SQLite,
 the format EmComm Tools' map server reads too). The whole radius gets every zoom up to town level (12); street detail, the zooms
 above that, only within detail_km (all of it if detail_km is 0 or larger than the radius): what a map around a station needs, and
-much smaller. The bridge serves the tiles at /tiles/<source>/<z>/<x>/<y>, so the map works with no internet.
+much smaller. Or the whole world at low zoom (coastlines, borders, country names), for stations heard from far away on HF: the USGS topo
+map covers the world up to zoom 8, the US in detail above that. The bridge serves the tiles at /tiles/<source>/<z>/<x>/<y>, so the map works with no internet.
 """
 import json, math, os, re, sqlite3, threading, time, urllib.request
 
 SOURCES = {
-    "usgs-topo": {"name": "USGS topo (US only)", "url": "https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}",
+    "usgs-topo": {"name": "USGS topo (detail in the US only)", "url": "https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}",
                   "max": 16, "est": 25_000, "credit": "USGS The National Map"},
     "usgs-imagery": {"name": "USGS imagery (US only)", "url": "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}",
                      "max": 16, "est": 25_000, "credit": "USGS The National Map"},
 }
 MIN_Z = 3; TOWN_Z = 12
+WORLD_SRC = "usgs-topo"; WORLD_Z = (5, 6, 7, 8); WORLD_EST = 8_000        # (bytes a tile: much of it is sea)
+WORLD_ID = "world--" + WORLD_SRC                                           # (two dashes: no area name turns into this)
 
 
 def tile_xy(lat, lon, z):
@@ -31,6 +34,9 @@ def plan(lat, lon, radius_km, maxz, detail_km=0):
         x0, y0 = tile_xy(lat + dlat, lon - dlon, z); x1, y1 = tile_xy(lat - dlat, lon + dlon, z)
         out.append((z, x0, x1, y0, y1))
     return out
+
+
+def plan_world(maxz): return [(z, 0, 2 ** z - 1, 0, 2 ** z - 1) for z in range(0, maxz + 1)]
 
 
 def count(p): return sum((x1 - x0 + 1) * (y1 - y0 + 1) for _, x0, x1, y0, y1 in p)
@@ -81,7 +87,7 @@ class Store:
                     with sqlite3.connect(f"file:{os.path.join(self.dir, f)}?mode=ro", uri=True) as db:
                         r = db.execute("SELECT value FROM metadata WHERE name='ynr'").fetchone()
                     m = json.loads(r[0]) if r else {}
-                    L.append({"id": f[:-8], "source": m.get("source"), "maxz": m.get("maxz", 0)})
+                    L.append({"id": f[:-8], "source": m.get("source"), "maxz": m.get("maxz", 0), "minz": 0 if m.get("world") else MIN_Z})
                 except (sqlite3.Error, ValueError): continue
             self.idx = (time.time(), L)
         return L
@@ -89,7 +95,7 @@ class Store:
     def tile(self, source, z, x, y):
         """A tile from any downloaded area of this source, or None. (MBTiles rows count from the bottom: TMS.)"""
         for a in self.index():
-            if a.get("source") != source or not (MIN_Z <= z <= a.get("maxz", 0)): continue
+            if a.get("source") != source or not (a["minz"] <= z <= a.get("maxz", 0)): continue
             with self.tl:       # one connection per area, shared by the web threads: one query at a time, or a tile asked for
                 try:            # at the same moment can come back with a neighbour's data
                     db = self.dbs.get(a["id"])
@@ -101,20 +107,21 @@ class Store:
         return None
 
     # ---- downloading
-    def start(self, name, source, lat, lon, radius_km, maxz, detail_km, limit_mb):
+    def start(self, name, source, lat, lon, radius_km, maxz, detail_km, limit_mb, world=False):
         if source not in SOURCES: return "unknown map source", None
-        p = plan(lat, lon, radius_km, maxz, detail_km); n = count(p); est = n * SOURCES[source]["est"]
+        p = plan_world(maxz) if world else plan(lat, lon, radius_km, maxz, detail_km); n = count(p); est = n * (WORLD_EST if world else SOURCES[source]["est"])
         free = shutil_free(self.dir)
         if est > limit_mb * 1_000_000: return f"about {est / 1e6:.0f} MB: more than the {limit_mb} MB limit (administration page). Use a smaller radius or zoom.", None
         if est > free - 1_000_000_000: return f"about {est / 1e6:.0f} MB, but only {free / 1e9:.1f} GB is free on the Pi", None
         with self.l:
             if self.job and self.job["state"] == "running": return "another map download is running", None
             aid = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:30] or "area"
-            aid = f"{aid}-{source}"; path = os.path.join(self.dir, aid + ".mbtiles")
+            aid = WORLD_ID if world else f"{aid}-{source}"; path = os.path.join(self.dir, aid + ".mbtiles")
             self.job = {"id": aid, "name": name, "source": source, "total": n, "done": 0, "have": 0, "bytes": 0, "failed": 0, "state": "running",
                         "started": time.time(), "est_bytes": est, "err": ""}
             self.cancel = False
         meta = {"source": source, "lat": lat, "lon": lon, "radius_km": radius_km, "maxz": maxz, "detail_km": detail_km, "created": int(time.time())}
+        if world: meta["world"] = True
         threading.Thread(target=self._run, args=(path, name, meta, p), daemon=True).start()
         return "", aid
 
@@ -128,6 +135,7 @@ class Store:
             lat = meta["lat"]; r = meta["radius_km"]; dl = r / 111.32; dn = r / (111.32 * max(0.05, math.cos(math.radians(lat))))
             md = {"name": name, "format": "jpg", "type": "baselayer", "minzoom": str(MIN_Z), "maxzoom": str(meta["maxz"]), "attribution": src["credit"],
                   "bounds": f"{meta['lon'] - dn:.5f},{lat - dl:.5f},{meta['lon'] + dn:.5f},{lat + dl:.5f}", "ynr": json.dumps(meta)}
+            if meta.get("world"): md.update(minzoom="0", bounds="-180,-85.0511,180,85.0511")
             db.execute("DELETE FROM metadata"); db.executemany("INSERT INTO metadata VALUES (?, ?)", md.items()); db.commit()
             have = {(z, x, y) for z, x, y in db.execute("SELECT zoom_level, tile_column, tile_row FROM tiles")}
             k = 0
@@ -166,6 +174,10 @@ class Store:
 def shutil_free(path):
     import shutil
     return shutil.disk_usage(path).free
+
+
+def estimate_world(maxz):
+    n = count(plan_world(maxz)); return {"tiles": n, "mb": round(n * WORLD_EST / 1e6, 1)}
 
 
 def estimate(source, lat, lon, radius_km, maxz, detail_km=0):

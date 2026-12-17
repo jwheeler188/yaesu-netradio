@@ -4629,6 +4629,15 @@ def maps_op(ip, j):
     if op == "cancel": mapstore.cancel = True; return 0, ""
     if op == "delete":
         e = mapstore.delete(str(j.get("id") or "")); return (1, e) if e else (0, "")
+    if op in ("estimate", "download") and j.get("world"):              # the whole world at low zoom, under the detailed areas
+        try: z = int(j["maxz"])
+        except (KeyError, TypeError, ValueError): return 1, "give a zoom"
+        if z not in maps.WORLD_Z: return 1, "bad zoom"
+        if op == "estimate":
+            e = maps.estimate_world(z); e.update(limit_mb=cfg["maps_max_mb"], free_mb=int(maps.shutil_free(MAPS_DIR) / 1e6)); return 0, e
+        e, aid = mapstore.start("World map", maps.WORLD_SRC, 0, 0, 20000, z, 0, cfg["maps_max_mb"], world=True)
+        if e: return 1, e
+        log(f"offline maps: downloading the world map (zoom {z}) for {label_of(ip)}"); return 0, {"id": aid}
     if op in ("estimate", "download"):
         try:
             lat, lon = float(j["lat"]), float(j["lon"]); r = round(float(j["radius_km"]), 1); z = int(j["maxz"]); d = round(float(j.get("detail_km") or 0), 1); src = str(j["source"])

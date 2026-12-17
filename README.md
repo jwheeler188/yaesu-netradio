@@ -214,7 +214,8 @@ retries, bulletins, beacons and the packet log. Stations from the internet (APRS
 internet features switch off by themselves when there is no internet. Digipeater and iGate settings are on the administration page.
 APRS has its own page (`/aprs`) with a map: APRS symbols, tracks, click-a-station details and messaging, and
 click-to-set your position, miles or kilometres. **Offline maps:** pick a radius, detail level and street-detail distance, see the size,
-and the Pi downloads USGS topo or imagery (public domain, US only) as MBTiles; the map uses them when there's no internet. Map library [Leaflet](https://leafletjs.com) (BSD-2, `pi/static/leaflet`); symbols
+and the Pi downloads USGS topo or imagery (public domain, detail in the US only) as MBTiles; the map uses them when there's no internet. A
+**world map** at low zoom (coastlines, borders, country names) can be added the same way, for stations heard from far away on HF. Map library [Leaflet](https://leafletjs.com) (BSD-2, `pi/static/leaflet`); symbols
 [aprs-symbols](https://github.com/hessu/aprs-symbols) by OH7LZB (`pi/static/aprs-symbols`, see its COPYRIGHT.md). Manual section 5.15.
 APRS can also run over VARA HF (Settings, Link; new, not yet tried on the air): xara is the modem, 500 Hz wide, on 7.0835, 10.1482,
 14.0835 MHz or any dial frequency you enter (upper sideband). It waits for a clear channel, the digipeater and iGate stay off, it
