@@ -127,6 +127,9 @@ pub struct Busy {
     /// station is busy when the last FM_AVG blocks differ from the learned hiss by more than FM_DIST_DB on average across
     /// the band: a station quietens the hiss and puts its own shape in its place. (yaesu-netradio change, 2026-11-27.)
     floor: Option<[f64; 128]>,
+    /// FM: the hiss as it was when the channel went busy. `floor` creeps towards a long signal, and then the hiss itself
+    /// reads busy once the signal ends; a channel that sounds like `held` again is clear.
+    held: Option<[f64; 128]>,
     floor_n: u32,
     settle: u32,
     recent: VecDeque<[f64; 128]>,
@@ -174,6 +177,7 @@ impl Busy {
             on: false,
             hits: [0; 2],
             floor: None,
+            held: None,
             floor_n: 0,
             settle: 0,
             recent: VecDeque::with_capacity(16),
@@ -192,6 +196,7 @@ impl Busy {
     pub fn relearn(&mut self) {
         if let Some(fl) = self.floor.as_mut() {
             *fl = [f64::NAN; 128];
+            self.held = None;
             self.floor_n = 0;
             self.settle = SETTLE_BLOCKS;
             self.recent.clear();
@@ -286,16 +291,29 @@ impl Busy {
         self.recent.push_back(p);
         // the last FM_AVG blocks against the learned hiss, bin by bin, in dB; the mean distance over the band
         let n = self.recent.len() as f64;
-        let d = (lo..=hi)
-            .map(|k| {
-                // fl is the mean of 10 log10(power): for noise that is 2.51 dB under 10 log10 of the mean power
-                let avg = self.recent.iter().map(|r| r[k]).sum::<f64>() / n;
-                (10.0 * avg.max(1e-30).log10() - (fl[k] + EXP_LOG_BIAS_DB)).abs()
-            })
-            .sum::<f64>()
-            / (hi - lo + 1) as f64;
+        let recent = &self.recent;
+        let dist = |f: &[f64; 128]| {
+            (lo..=hi)
+                .map(|k| {
+                    // f is the mean of 10 log10(power): for noise that is 2.51 dB under 10 log10 of the mean power
+                    let avg = recent.iter().map(|r| r[k]).sum::<f64>() / n;
+                    (10.0 * avg.max(1e-30).log10() - (f[k] + EXP_LOG_BIAS_DB)).abs()
+                })
+                .sum::<f64>()
+                / (hi - lo + 1) as f64
+        };
+        let mut d = dist(fl);
+        if let Some(h) = self.held.filter(|h| d > FM_DIST_DB && dist(h) <= FM_DIST_DB) {
+            *fl = h;
+            d = dist(fl);
+        }
         self.fm_dist = d;
         let hit = self.floor_n > FLOOR_LEARN && d > FM_DIST_DB;
+        if !hit {
+            self.held = None;
+        } else if self.held.is_none() {
+            self.held = Some(*fl);
+        }
         let a = if self.floor_n <= FLOOR_LEARN { 1.0 / self.floor_n as f64 } else if hit { FLOOR_ALPHA / 20.0 } else { FLOOR_ALPHA };
         for k in 0..128 {
             fl[k] += a * (db[k] - fl[k]).clamp(-FLOOR_STEP_DB, FLOOR_STEP_DB);

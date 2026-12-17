@@ -2,7 +2,11 @@
 
 ## Unreleased (yaesu-netradio, W5PL, 2026-12-16)
 
-HF only. The version stays 0.1.4a until this is released. As a patch: `third_party/xara-0.1.4a-hf-calling.patch`.
+The version stays 0.1.4a until this is released. The HF changes as a patch: `third_party/xara-0.1.4a-hf-calling.patch`.
+
+- bugfix: the FM busy detector no longer sticks on busy after a long signal. The learned hiss crept towards a long
+  signal, so the hiss itself read busy for up to about a minute once the signal ended. The hiss from before the signal
+  is now kept, and a channel that sounds like it again is clear. Test: `fm_hiss_after_a_long_signal_is_clear_again`.
 
 - HF callers accept a connect reply with 11 of its 15 tones; 13 were needed (`CONNECT_REPLY_MIN_HITS`). HF fading often
   takes 2-4 tones. In a recording of a real gateway answering seven calls in a row, two replies passed with 13 and six
