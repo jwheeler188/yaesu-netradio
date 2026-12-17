@@ -217,7 +217,7 @@ click-to-set your position, miles or kilometres. **Offline maps:** pick a radius
 and the Pi downloads USGS topo or imagery (public domain, detail in the US only) as MBTiles; the map uses them when there's no internet. A
 **world map** at low zoom (coastlines, borders, country names) can be added the same way, for stations heard from far away on HF. Map library [Leaflet](https://leafletjs.com) (BSD-2, `pi/static/leaflet`); symbols
 [aprs-symbols](https://github.com/hessu/aprs-symbols) by OH7LZB (`pi/static/aprs-symbols`, see its COPYRIGHT.md). Manual section 5.15.
-APRS can also run over VARA HF (Settings, Link; new, not yet tried on the air): xara is the modem, 500 Hz wide, on 7.0835, 10.1482,
+APRS can also run over VARA HF (Settings, Link; new: tried on the air on 40 m, where stations were decoded and messages acknowledged by another station): xara is the modem, 500 Hz wide, on 7.0835, 10.1482,
 14.0835 MHz or any dial frequency you enter (upper sideband). It waits for a clear channel, the digipeater and iGate stay off, it
 starts in Listen only (untick that to transmit), and the timed beacon is off until you choose one. Beacon, path, frequency and level are kept apart from FM's.
 
