@@ -4586,7 +4586,8 @@ def ap_start(ip, stop_voice=False):
         cmds = {"audio": [sys.executable, "-u", os.path.join(here, "ft897-winlink-audio.py"), "--port", str(a.audio_port), "--name", "APRS on the Pi (VARA HF)"],
                 "xara": [wl_xara(), "--call", apset["call"].split("-")[0], "--hf", "500", "--audio", "alsa", "--capture", LOOP_IN, "--playback", LOOP_OUT,
                          "--radio", "--ptt", f"rigctld:127.0.0.1:{a.cat_port}", "--drive-db", f"{apset['hf_drive']:g}", "--addr", "127.0.0.1",
-                         "--kiss-port", str(AP_KISS), "--tx-buffer-ms", "120", "--state-dir", XARA_STATE, "--ui-port", str(XARA_UI), "--ui-addr", "0.0.0.0"]}
+                         "--kiss-port", str(AP_KISS), "--tx-buffer-ms", "120", "--state-dir", XARA_STATE, "--ui-port", str(XARA_UI), "--ui-addr", "0.0.0.0",
+                         "--ptt-max-s", "60"]}            # xara's 30 s default cuts the last fragment of a 7-fragment frame (~31.5 s), e.g. a Reticulum announce
         if apset["hf_listen"]:                          # receive only: no keying, and xara itself refuses any sound card but "null" without --radio
             x = cmds["xara"]; x[x.index("--playback") + 1] = "null"; i = x.index("--radio"); del x[i:i + 3]
         if AP_FAKE: cmds = {"audio": [sys.executable, "-u", AP_FAKE, "audio"], "xara": [sys.executable, "-u", AP_FAKE] + cmds["xara"][1:]}

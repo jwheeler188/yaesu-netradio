@@ -220,7 +220,7 @@ and the Pi downloads USGS topo or imagery (public domain, detail in the US only)
 APRS can also run over VARA HF (Settings, Link; new: tried on the air on 40 m, where stations were decoded and messages acknowledged by another station): xara is the modem, 500 Hz wide, on 7.0835, 10.1482,
 14.0835 MHz or any dial frequency you enter (upper sideband). It waits for a clear channel, the digipeater and iGate stay off, it
 starts in Listen only (untick that to transmit), and the timed beacon is off until you choose one. Beacon, path, frequency and level are kept apart from FM's.
-xara's own lines (what it heard, the SN of each frame, busy) are kept on the Pi in `~/.local/state/xara/aprs-xara.log`; past 2 MB the old one is kept as `aprs-xara.log.1`.
+xara's own lines (what it heard, the SN of each frame, busy) are kept on the Pi in `~/.local/state/xara/aprs-xara.log`; past 2 MB the old one is kept as `aprs-xara.log.1`. xara runs here with a 60 s PTT limit (its own default is 30 s, which cut the last fragment of a long frame such as a Reticulum announce).
 
 **Repeaters and favorites:** one click sets frequency, mode, shift, offset and CTCSS or DCS. The list is kept on the Pi
 (`pi/repeaters.json`), so every panel shows the same one. Import the CSV you export from your own RepeaterBook account
