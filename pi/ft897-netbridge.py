@@ -2876,16 +2876,20 @@ def wl_xara(): return os.path.expanduser(a.xara)
 XARA_STATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "xara-state") if a.dummy else os.path.expanduser("~/.local/state/xara")
 XARA_UI = 8090                                      # xara's read-only web page while Winlink runs over xara: http://<pi>:8090/
 WL_LOG = os.path.join(XARA_STATE, "winlink.log"); WL_LOG_MAX = 2_000_000; wl_log_lock = threading.Lock()
+AP_XARA_LOG = os.path.join(XARA_STATE, "aprs-xara.log")    # xara's own lines while APRS runs over VARA HF: what it heard, SN, busy
+def log_file(path, line):
+    """Append a dated line to a log on the Pi; at 2 MB the old one is kept as <name>.1."""
+    with wl_log_lock:
+        try:
+            os.makedirs(XARA_STATE, exist_ok=True)
+            if os.path.exists(path) and os.path.getsize(path) > WL_LOG_MAX: os.replace(path, path + ".1")
+            with open(path, "a", encoding="utf-8") as f: f.write(time.strftime("%Y-%m-%d ") + line + "\n")
+        except OSError: pass
 def wl_note(line):
     """A Winlink log line: kept for the panel (last 60) and in WL_LOG on the Pi (the whole run: xara's busy reports,
     Pat, the modem; 2 MB, then the old one is kept as winlink.log.1)."""
     wl["log"].append(line)
-    with wl_log_lock:
-        try:
-            os.makedirs(XARA_STATE, exist_ok=True)
-            if os.path.exists(WL_LOG) and os.path.getsize(WL_LOG) > WL_LOG_MAX: os.replace(WL_LOG, WL_LOG + ".1")
-            with open(WL_LOG, "a", encoding="utf-8") as f: f.write(time.strftime("%Y-%m-%d ") + line + "\n")
-        except OSError: pass
+    log_file(WL_LOG, line)
 def wl_missing():
     """What is not installed for Winlink on the Pi ("" = all there)."""
     L = wlset["link"]
@@ -4314,6 +4318,7 @@ def ap_reader(name, pr):
         m = re.search(r"Virtual KISS TNC is available on (/dev/pts/\d+)", t)
         if m and name == "direwolf": ap["pty"] = m[1]
         ap["log"].append(f"{time.strftime('%H:%M:%S')} {name}: {t[:200]}")
+        if name == "xara": log_file(AP_XARA_LOG, f"{time.strftime('%H:%M:%S')} xara: {t[:200]}")
     rc = pr.wait()
     with ap_lock: mine = ap["procs"].get(name) is pr; stopping = ap["stopping"]
     if mine and not stopping:

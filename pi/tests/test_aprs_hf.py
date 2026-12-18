@@ -57,6 +57,7 @@ r=ap(op="beacon"); t("beacon now",r[0]==200 and waitfor(lambda: any(l.startswith
 r=ap(op="set",hf_beacon=10); n=len([l for l in sent() if ":=39" in l])
 t("a timed beacon turned on: sent by the bridge",r[0]==200 and waitfor(lambda: len([l for l in sent() if ":=39" in l])>n,70),sent())
 n=len([l for l in sent() if ":=39" in l]); time.sleep(4); t("... once, not again until its time",len([l for l in sent() if ":=39" in l])==n)
+xl=open("xara-state/aprs-xara.log").read() if os.path.exists("xara-state/aprs-xara.log") else ""; t("xara's own lines are kept in xara-state/aprs-xara.log",re.search(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d xara: KISS",xl,re.M) is not None,xl[-300:])
 r=ap(op="set",link="fm"); t("link changed while running: applies at the next start",r[0]==200 and S()["aprs"]["link"]=="vara-hf" and "stop and start" in str(r[1]),r)
 r=ap(op="stop"); t("stop: all gone",waitfor(lambda: not S()["aprs"]["on"]) and S()["aprs"]["link"]=="fm" and subprocess.run(["pgrep","-f","ap_fake.py"],capture_output=True).stdout.strip()==b"")
 log=open("log_test_aprs_hf.txt").read(); t("no tracebacks",log.count("Traceback")==0)
