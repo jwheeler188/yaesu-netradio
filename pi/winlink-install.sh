@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 # W5PL FT-897D network radio - set up Winlink on the Pi: xara (VARA modem), ardopcf (ARDOP modem) and Pat (mail); also Dire
-# Wolf for APRS and packet.
+# Wolf for APRS and packet, and sox for the VARA page's receive filter.
 #   pi/winlink-install.sh       builds the copy of xara in third_party/xara (no internet needed for that part)
 #   A newer xara source archive (xara*.zip, xara*.tar.gz or xara*.tgz) or Pat's own package (pat_*_linux_arm64.deb from
 #   github.com/la5nta/pat/releases) put in winlink/ next to pi/ is used instead. ./install.sh asks whether to run this.
 #   Steps already done are skipped, so it is safe to run again.
 #   Builds ardopcf (third_party/ardopcf, plain C: make) as ~/.local/bin/ardopcf.
-#   Builds xara with Rust (1.85 or newer; offers to install it with rustup if missing), installs it as ~/.local/bin/xara,
-#   adds the loopback sound card (snd-aloop) at every boot, and installs Pat.
+#   Builds xara with Rust (1.85 or newer; offers to install it with rustup if missing), installs it as ~/.local/bin/xara
+#   with its monitor for the VARA page (~/.local/bin/xara-monitor), adds the loopback sound card (snd-aloop) at every boot, and installs Pat.
 set -e
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DROP="$(cd "$HERE/.." && pwd)/winlink"; BUNDLED="$(cd "$HERE/.." && pwd)/third_party/xara"
 say() { printf '\033[36m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[31mWinlink setup stopped:\033[0m %s\n' "$*"; exit 1; }
-need_pkgs=(); for p in libasound2-dev build-essential pkg-config direwolf; do dpkg -s "$p" >/dev/null 2>&1 || need_pkgs+=("$p"); done
+need_pkgs=(); for p in libasound2-dev build-essential pkg-config direwolf sox; do dpkg -s "$p" >/dev/null 2>&1 || need_pkgs+=("$p"); done
 
 SRC=$(ls -t "$DROP"/xara*.zip "$DROP"/xara*.tar.gz "$DROP"/xara*.tgz 2>/dev/null | head -1 || true)
 PATDEB=$(ls -t "$DROP"/pat_*_linux_arm64.deb "$DROP"/pat_*_linux_*.deb 2>/dev/null | head -1 || true)
@@ -103,8 +103,12 @@ OFF=(); [[ -d "$ROOT/vendor" && -f "$ROOT/.cargo/config.toml" ]] && OFF=(--offli
 say "Building xara (a few minutes on a Pi 4)${OFF:+, offline from the bundled crates}"
 (cd "$ROOT" && "$CARGO" build --release "${OFF[@]}" -p xara --no-default-features --features alsa,registered)
 mkdir -p "$HOME/.local/bin"; install -m 755 "$ROOT/target/release/xara" "$HOME/.local/bin/xara"
+MONI=""; if [[ -x "$ROOT/target/release/xara-monitor" ]]; then      # built with xara; an older archive may not have it
+  install -m 755 "$ROOT/target/release/xara-monitor" "$HOME/.local/bin/xara-monitor"; MONI=1
+fi
 rm -rf "$B"
-say "Installed $("$HOME/.local/bin/xara" --version) as ~/.local/bin/xara"
+say "Installed $("$HOME/.local/bin/xara" --version) as ~/.local/bin/xara${MONI:+, and xara-monitor next to it}"
+[[ -n "$MONI" ]] || say "This xara source has no xara-monitor: the VARA page works without its monitor"
 
 # ---- optional: VOACAP (voacapl) so Pat can rank gateways by predicted link quality. Downloaded and built here (not bundled:
 # its licence isn't stated); in /usr/local/bin because the bridge service's PATH has no ~/.local/bin. Pat finds it by itself.

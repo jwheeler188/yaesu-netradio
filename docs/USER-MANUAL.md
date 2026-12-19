@@ -169,7 +169,8 @@ licence, included in `third_party/xara`), ardopcf (the ARDOP modem, MIT licence,
   It installs the build tools and Pat, adds the loopback sound card that joins xara and the bridge (card 10, so the
   other sound cards keep their numbers), offers to install Rust with rustup if Rust 1.85 or newer isn't there (about
   250 MB in your home folder, no sudo, checked against its published checksum), builds xara with no internet (about
-  3 minutes on a Pi 4) and installs it as `~/.local/bin/xara`. Steps already done are skipped.
+  3 minutes on a Pi 4) and installs it as `~/.local/bin/xara`, with `xara-monitor` next to it. It also installs `sox`;
+  the VARA page's monitor and receive filter need these two. Steps already done are skipped.
 - **VOACAP (optional):** at the end it offers to install [voacapl](https://github.com/jawatson/voacapl), the propagation
   predictor. With it, Pat's gateway list can sort by predicted link quality. It is downloaded from GitHub (checked against its
   checksum), built on the Pi (a few minutes, needs `gfortran`, `autoconf` and `automake`, which it installs) and goes in

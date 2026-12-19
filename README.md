@@ -227,9 +227,10 @@ Reticulum: packet type, destination, an announce's name; anything else as readab
 send through Xara's KISS port: the bridge now listens on 8100 itself and passes every byte unchanged to Xara on 8109, so APRStac or a
 Reticulum interface connect as before. Also Xara's and Winlink's live log; a receive filter for the modem (a passband and two notches,
 run by sox before Xara for APRS over VARA HF, Winlink over VARA HF and ARDOP; it doesn't change what you hear); and a monitor:
-xara-monitor (installed next to xara) listens to the receive audio and shows VARA HF sessions between other stations and CQ calls.
+xara-monitor listens to the receive audio and shows VARA HF sessions between other stations and CQ calls.
 For Winlink it shows the B2F lines and each message's subject; for VarAC only the text that is readable as it arrives. At 500 Hz it
 uses about half a core of a Pi 4; at 2300 Hz finding unknown stations falls behind on a Pi 4 (the page says so; known call signs only keeps up).
+`pi/winlink-install.sh` installs both sox and xara-monitor; if you set up Winlink before they were added, run it again.
 
 **Repeaters and favorites:** one click sets frequency, mode, shift, offset and CTCSS or DCS. The list is kept on the Pi
 (`pi/repeaters.json`), so every panel shows the same one. Import the CSV you export from your own RepeaterBook account
