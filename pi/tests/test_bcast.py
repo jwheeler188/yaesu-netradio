@@ -117,6 +117,24 @@ r=rx(op="bc_scan",band="AM"); time.sleep(2); r2=rx(op="bc_tune",band="FM",khz=10
 t("a station picked during a scan: the scan stops, the station is tuned",r[0]==200 and r2[0]==200 and not x["band"] and x["pos"]<118 and raw("f")=="101500000" and raw("m").split()[0]=="WFM",(r2,x,raw("f")))
 r=rx(op="bc_scan",band="AM"); time.sleep(2); rx(op="bc_scan_stop"); time.sleep(1.5); x=R()["bc"]["scan"]
 t("... Stop scan stops it, back on the station",not x["band"] and raw("f")=="101500000",(x,raw("f")))
+# Wide listening: the radio is left alone (its CAT line ticks into the raw audio), read once a minute
+class Ear:
+    def __init__(self,full):
+        self.go=True; self.c=http.client.HTTPConnection("127.0.0.1",W,timeout=10,source_address=(A,0)); self.c.request("GET","/api/audio"+("?full=1" if full else ""),headers={"Host":"127.0.0.1"}); self.r=self.c.getresponse()
+        self.th=threading.Thread(target=self.run,daemon=True); self.th.start()
+    def run(self):
+        while self.go and self.r.read(960): pass
+        self.r.close(); self.c.close()
+    def stop(self): self.go=False; self.th.join(5)
+def ages(sec):
+    L=[]; t0=time.time()
+    while time.time()-t0<sec: L.append(st(A)["rig_age"]); time.sleep(.25)
+    return L
+time.sleep(2.5); e=Ear(False); time.sleep(2); g=ages(5); t("Standard listening on Broadcast: read as before",max(g)<2 and st(A)["rig_quiet"] is False,g); e.stop()
+e=Ear(True); time.sleep(2); g=ages(13); t("Wide listening on Broadcast: the radio is left alone",st(A)["rig_quiet"] is True and g[-1]>12 and sorted(g)==g,g)
+cmd(a="smeter",on=True); time.sleep(2); g=ages(4); t("... Live S-meter: read twice a second again",max(g)<2 and not st(A)["rig_quiet"],g); cmd(a="smeter",on=False); time.sleep(3)
+r=rx(op="bc_tune",band="FM",khz=88300); time.sleep(1); t("... a station picked meanwhile is tuned and shown",r[0]==200 and raw("f")=="88300000" and st(A)["rig"]["freq"]==88300000,(r,raw("f")))
+time.sleep(4); e.stop(); time.sleep(4); g=ages(3); t("... listening stopped: read as before",max(g)<2 and not st(A)["rig_quiet"],g)
 cmd(a="mode",mode="USB"); time.sleep(.8); t("another mode chosen: receive mode off",not R()["on"])
 srv.shutdown()
 print(f"{ok} passed, {bad} failed")

@@ -1108,7 +1108,7 @@ def sv_list_read():
 def sv_heard(rx):
     lines = len(rx.rows)
     if lines >= 16:
-        n = sv_store(rx.rows, rx.mode); log(f"SSTV: {svm.MODES[rx.mode][3]} picture received ({lines} of {rx.hgt} lines)" + (f": {n}" if n else ""))
+        n = sv_store(rx.rows, rx.mode); log(f"SSTV: {svm.MODES[rx.mode][3]} picture received ({lines} of {rx.hgt} lines{', header missed' if rx.joined else ''})" + (f": {n}" if n else ""))
 sv_rx = svm.SstvRx(on_done=sv_heard)
 SVL_FILE = "/dev/shm/ft897-svl.json" if RADIO.caps["lsb"] and os.path.isdir("/dev/shm") and not a.dummy else ""   # SSTV in LSB: the dial is 3 kHz low
 def svl_mark(on):
@@ -1400,6 +1400,7 @@ def sv_op(ip, j, admin=False):
         if len(px) != w * h * 3: return 1, f"the picture must be {w} x {h}"
         rows = [[tuple(px[(y * w + x) * 3:(y * w + x) * 3 + 3]) for x in range(w)] for y in range(h)]
         tx = svm.SstvTx(mode, rows, a.rate)
+        if tx.total + 2 > cfg["tx_timeout"]: return 1, f"{tx.label} takes {tx.total:.0f} s, and the longest transmission allowed is {cfg['tx_timeout']} s (administration page)"
         with sv_lock:
             if svq["tx"]: return 1, "a picture is being sent"
             svq.update(tx=tx, want=True, who=host_name(ip), ip=ip, err="", sent=sv_store(rows, mode, sent=True))
@@ -4997,11 +4998,17 @@ def alive_check():
     if st["cat_fail"] == 2 and not st["cat_dead"]: st["cat_dead"] = True; log("the radio does not answer CAT any more: is it switched off? (power, APO timer, CAT cable)")
     elif ok and st["cat_dead"]: st["cat_dead"] = False; log("the radio answers again")
 
+def bc_quiet():
+    """Broadcast radio played in a browser in Wide (the raw 48 kHz stream, CAT ticks and all): the radio is left alone, read
+    once a minute, unless Live S-meter is on."""
+    return bool(RADIO.ticks and st["rx"] and rxset["kind"] == "bcast" and not st["smeter_live"] and not st["keyed"] and any(list(taps.values())))
+
 def poller():
     """Reads the radio for the web panel, only while a panel is open (WSJT-X etc. poll it as well), and always while
     it transmits, for the high-SWR shutdown and the transmit locks.
     The CAT data leaks faint ticks into the receive audio (shared Digirig cable), so while someone is listening it reads
     only the frequency and mode, every 10 s. The panel's "Live S-meter" box brings back 2 reads a second.
+    Broadcast radio in Wide: once a minute (bc_quiet).
     Full speed while transmitting (meters, and no receive audio to disturb) and for 1.5 s after a panel command."""
     n = kn = 0; key_ts = 0
     while True:
@@ -5011,7 +5018,7 @@ def poller():
         if st["keyed"]:
             kn = kn + 1 if st["key_ts"] == key_ts else 0; key_ts = st["key_ts"]
         quiet = (RADIO.ticks or not st["smeter_live"]) and (st["audio"] is not None or taps) and not st["keyed"] and time.time() - st.get("cmd_at", 0) > 1.5
-        silent = quiet and st["audio"] is not None and not st.get("smeter_live")    # keep the CAT line quiet
+        bcq = quiet and bc_quiet(); silent = bcq or quiet and st["audio"] is not None and not st.get("smeter_live")    # keep the CAT line quiet
         if st["keyed"] and kn % 4 != 1: pass       # transmitting: mostly the meters
         elif not quiet or silent or st["audio"] is None or n % 20 == 0:
             c, v = rig.cmd("f")
@@ -5062,7 +5069,7 @@ def poller():
         r["ts"] = time.time()
         with lock: st["rig"].update(r)
         if quiet:                                  # wait 10 s (0.5 s), less if the radio is keyed or a panel command comes in
-            while time.time() - t0 < (1.6 if st["stuck"] else 10 if silent else 0.5) and not (silent and st.get("smeter_live")) and not st["keyed"] and time.time() - st.get("cmd_at", 0) > 1.5: time.sleep(0.02)
+            while time.time() - t0 < (1.6 if st["stuck"] else 60 if bcq else 10 if silent else 0.5) and not (bcq and not bc_quiet()) and not (silent and st.get("smeter_live")) and not st["keyed"] and time.time() - st.get("cmd_at", 0) > 1.5: time.sleep(0.02)
         else: time.sleep(max(0.03, 0.2 - (time.time() - t0)))
 
 # ---------------------------------------------------------------- takeover
@@ -5441,7 +5448,7 @@ def state_for(ip, role=""):
                 for v in st["cat_clients"].values() if v["ip"] != "127.0.0.1"]
         panels = [{"ip": k, "name": v["name"]} for k, v in st["panels"].items() if now - v["seen"] < 5]
         return {"bridge": VERSION, "release": RELEASE, "radio": {"key": RADIO.key, "name": RADIO.name, "min": RADIO.min_hz, "max": RADIO.max_hz, "caps": RADIO.caps, "ticks": RADIO.ticks, "problem": radio.check()}, "you": ip, "rig_ok": st["rig_ok"] and not st["cat_dead"], "rig": {**st["rig"], "freq": hz, "mode": "DLSB" if st["lsb"] else "DCW", "dial": st["rig"].get("freq")} if st["lsb"] or st["cw"] else {**st["rig"], "freq": hz, "mode": "DKB" if st["kb"] else "DSV" if st["sv"] else "DRX" if st["rx"] else "DFL" if st["fl"] else "DDV", "dial": st["rig"].get("freq")} if (st["kb"] or st["sv"] or st["rx"] or st["fl"] or st["dv"]) and st["rig"].get("mode") == "PKTUSB" or st["rx"] and st["rig"].get("mode") == rx_mode() else dict(st["rig"]), "lsb": st["lsb"], "cw": cw_state(), "kb": kb_state(), "sv": sv_state(), "rx": rx_state(), "fl": fl_state(), "dv": dv_state(), "wf": wf_state(), "packet": pk_state_all(), "sched": sched_state(), "winlink": wl_state(), "drive_advice": {k: adv_for(k) for k in ADV_MODES}, "aprs": ap_summary(), "rpt": {**st["rpt"], "tx": tx_freq(hz, st["rig"].get("mode")) if hz else 0},
-                "rig_age": round(now - st["rig"].get("ts", 0), 1), "rit": st["rit"], "smeter_live": st.get("smeter_live", False),
+                "rig_age": round(now - st["rig"].get("ts", 0), 1), "rit": st["rit"], "smeter_live": st.get("smeter_live", False), "rig_quiet": bc_quiet(),
                 "rep_v": rep["v"], "dcs_codes": DCS, "listening": st["audio"] is not None,
                 "client": st.get("client") if st["audio"] is not None and now - st.get("client_ts", 0) < 5 else None,
                 "keyed": st["keyed"], "keyed_by": st["keyed_by"], "keyed_for": round(now - st["key_ts"], 1),

@@ -57,6 +57,25 @@ t("what went to the radio decodes as the picture",got and err(got[0],card)<12,(l
 t("the sent picture is in the gallery, marked sent",any(p["sent"] for p in SV()["pictures"]))
 pk=max(map(abs,pcm)) if pcm else 0; t("... at the level set (-6 dBFS)",15000<pk<17500,pk)
 
+# PD290: the timing of the standard, its own picture back through the decoder (a short one: the first 40 lines), and the time limit
+pd=V.Sstv("pd290"); L=V.LINES["pd290"]; t("PD290: 800 x 616, 937.28 ms for two lines, 290 s",(pd.vis,pd.w,pd.h)==(94,800,616) and abs(L[0]-937.28)<.001 and 289<pd.seconds()<290.5 and SV()["modes"]["pd290"][:2]==[800,616],(L,pd.seconds()))
+c2=V.test_card(800,616); tx2=V.SstvTx("pd290",c2,12000); rx2=V.SstvRx(); t0=time.time(); sec=0
+while len(rx2.rows)<40 and sec<30: rx2.feed(array.array("h",tx2.frame(240,0.5))); sec+=.02
+t("... decodes its own picture",rx2.mode=="pd290" and len(rx2.rows)>=40 and err(rx2.rows[:40],c2[:40])<12,(rx2.mode,len(rx2.rows),err(rx2.rows[:40],c2[:40]) if rx2.rows else None)); print("   PD290: %.1f s of sound made and decoded in %.1f s"%(sec,time.time()-t0))
+r=sv(op="send",mode="pd290",rgb=base64.b64encode(bytes(800*616*3)).decode()); t("... accepted under the 300 s limit",r[0]==200 and r[1].get("seconds")==290,r)
+w=waitfor(lambda: st(A)["keyed"],10); sv(op="stop"); t("... and starts and stops",w is not None and waitfor(lambda: not st(A)["keyed"],3) is not None)
+
+# the header missed: every mode starts from its sync pulses, with the lines already heard, and ends with the signal; noise starts nothing
+import random
+rnd=random.Random(1); NZ=[rnd.gauss(0,3000) for _ in range(48000)]
+for m in V.MODES:
+    s_=V.Sstv(m); tj=V.SstvTx(m,V.test_card(s_.w,s_.h),12000); tj.frame(int(12000*(1.2 if m=="robot36" else 20)),0.3); per=V.LINES[m][0]*(1 if m in V.PD else 2)/2000; G=[]      # (seconds per line)
+    rj=V.SstvRx(on_done=lambda r: G.append((r.mode,r.joined,[list(x) for x in r.rows]))); n=0; want=min(30,tj.total-20 if m!="robot36" else 30)
+    for k in range(int((4+want+22)*50)):
+        z=NZ[(k*240)%47760:][:240]; u=array.array("h",tj.frame(240,0.3)) if 200<=k<(4+want)*50 else [0]*240; rj.feed([a+b for a,b in zip(z,u)])
+    exp=want/per; t(f"{m}: header missed, started from the sync pulses",len(G)==1 and G[0][0]==m and G[0][1] and abs(len(G[0][2])-exp)<=8,([(g[0],g[1],len(g[2])) for g in G],exp,rj.state))
+rn=V.SstvRx(); [rn.feed([rnd.gauss(0,3000) for _ in range(240)]) for _ in range(3000)]; t("... 60 s of noise starts nothing",rn.state=="vis" and not rn.rows)
+
 # stop
 sv(op="send",mode="robot36",rgb=rgb); waitfor(lambda: st(A)["keyed"],5); time.sleep(1)
 sv(op="stop"); w=waitfor(lambda: not st(A)["keyed"],3); t("Stop lets go at once",w is not None,w)

@@ -430,10 +430,15 @@ it needs a keying line the Digirig doesn't provide here.)
 
 The **SSTV** mode button puts the radio in DIG on the dial shown. The Pi decodes the pictures it hears and keeps them, and sends
 a picture from your camera or a file. Modes: **Scottie S1** (most used in the US, 110 s; the default), **Martin M1** (Europe,
-114 s), **Robot 36** (quick, 36 s) and **PD120** (sharper, 640 × 496, 126 s). The usual calling frequencies are 14.230,
-21.340 and 28.680 MHz (USB). On 40 and 80 m SSTV is sent in LSB (usually 7.171 and 3.845 MHz): the **sideband** choice next to the mode does
+114 s), **Robot 36** (quick, 36 s), **PD120** (sharper, 640 × 496, 126 s) and **PD290** (sharpest, 800 × 616, 290 s: nearly
+five minutes of full carrier, so turn the power down; it needs "Longest transmission" at 292 s or more). The usual calling frequencies are 14.230,
+21.340 and 28.680 MHz (USB); the **SSTV frequencies** list next to the sideband tunes to them with one click. On 40 and 80 m SSTV is sent in LSB (usually 7.171 and 3.845 MHz): the **sideband** choice next to the mode does
 that, **Auto** (the default) picking LSB below 10 MHz. In LSB the radio's dial sits 3 kHz below the frequency shown and the Pi
 turns the audio over both ways, as for LSB voice; receive, send and the waterfall all work as in USB.
+
+A picture starts by itself when its header (the tones before it) is heard. When a fade or noise hid the header, or you tuned in late,
+it starts from the sync pulses instead, after about 12 to 20 seconds, and goes back over the lines it already heard (up to about 20 s);
+such a picture ends when the signal has been gone for 15 s, and the part nobody heard is simply missing. The modes are the ones listed here.
 
 **Cards:** pictures you send often (a CQ picture, "thanks for the QSO", 73) kept on the Pi by name. Show a picture (camera,
 file or test card), press **Save as card…** and name it; choose it from **Cards** next time. The card chosen comes up by itself
@@ -469,7 +474,9 @@ listen (a connected voice client stops them), and nothing can be sent from it. I
 it: the volume (in this browser only) and the quality: **Standard** is 8 kHz with the CAT ticks removed on the Pi;
 **Wide** is the 48 kHz stream, cut at 9 kHz: the FT-897's data jack gives FM broadcast audio up to about 8–10 kHz
 (above that there is only hiss and the edges of the CAT ticks), about three times what Standard or the voice client carry; **Auto** (the default) is Wide for FM
-broadcast and Standard for the rest. The sound is about 0.3 s behind the radio. Listening stops when you leave Receive.
+broadcast and Standard for the rest. On **Broadcast**, while Wide plays, the Pi reads the radio only once a minute, so there
+are no CAT ticks in the sound: the S-meter shows "off", and turning the dial by hand can take up to a minute to show.
+**Live S-meter** brings the meter back, and the ticks with it. The sound is about 0.3 s behind the radio. Listening stops when you leave Receive.
 If it says the browser hasn't allowed sound yet, press Stop listening and then Listen here again.
 
 - **Weather fax:** the NOAA / US Coast Guard HF stations (Boston NMF, New Orleans NMG, Point Reyes NMC, Kodiak NOJ, Honolulu

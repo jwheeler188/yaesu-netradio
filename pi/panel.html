@@ -442,7 +442,7 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
       </div>
       <div id="svbox" hidden>
         <div class="row"><label class="t">SSTV</label>
-          <select id="svmode" title="Scottie S1 is the most used in the US; Martin M1 in Europe; Robot 36 is quick; PD120 is sharper"></select><select id="svside" title="Sideband. Auto: LSB below 10 MHz (the custom on 160, 80 and 40 m), USB above. In LSB the radio's dial sits 3 kHz below the frequency shown and the Pi turns the audio over, both ways"><option value="auto">Auto sideband</option><option value="USB">USB</option><option value="LSB">LSB</option></select><span class="small" id="svinfo"></span>
+          <select id="svmode" title="Scottie S1 is the most used in the US; Martin M1 in Europe; Robot 36 is quick; PD120 is sharper; PD290 is the sharpest and takes almost 5 minutes"></select><select id="svside" title="Sideband. Auto: LSB below 10 MHz (the custom on 160, 80 and 40 m), USB above. In LSB the radio's dial sits 3 kHz below the frequency shown and the Pi turns the audio over, both ways"><option value="auto">Auto sideband</option><option value="USB">USB</option><option value="LSB">LSB</option></select><select id="svfreq" title="The usual SSTV frequencies: choosing one tunes the radio there. The sideband follows the Sideband choice (Auto: LSB below 10 MHz, USB above)"></select><span class="small" id="svinfo"></span>
           <span class="small">Level</span><input type="range" id="svlevel" min="-30" max="0" step="1" style="width:90px" aria-label="Level" title="How hard the picture drives the radio: SSTV is one tone at a time, a little ALC is fine"><span id="svlevelv" class="v"></span>
           <span class="small">Keep</span><select id="svkeep" title="How many pictures the Pi keeps (received and sent); the oldest go"><option>10</option><option>25</option><option>50</option><option>100</option><option>200</option></select>
         </div>
@@ -467,7 +467,7 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
       <div id="rxbox" hidden>
         <div class="row"><label class="t">Receive</label><span class="rxtabs"><button data-k="fax">Weather fax</button> <button data-k="navtex">NAVTEX</button> <button data-k="clock">Radio clock</button> <button data-k="wspr">WSPR</button> <button data-k="bcast">Broadcast</button></span>
           <span class="lirow"><button id="rxlisten" class="li" title="Plays the radio in this browser: no voice client needed, and scheduled runs still work while you listen. Receive only: nothing can be sent from here.">▶ Listen here</button><span id="rxlctl" hidden><input type="range" id="rxlvol" class="li" min="0" max="100" step="1" style="width:90px" aria-label="Listening volume" title="Volume in this browser">
-            <select id="rxlq" class="li" style="width:auto" title="Auto: wide for FM broadcast, standard for the rest. Standard: 8 kHz, the CAT ticks removed. Wide: everything the radio's data jack gives (48 kHz), ticks and all."><option value="auto">Auto</option><option value="std">Standard</option><option value="wide">Wide</option></select></span><span class="small" id="rxheard"></span></span>
+            <select id="rxlq" class="li" style="width:auto" title="Auto: wide for FM broadcast, standard for the rest. Standard: 8 kHz, the CAT ticks removed. Wide: everything the radio's data jack gives (48 kHz); on Broadcast the radio is then read only once a minute, so it doesn't tick (S-meter off; Live S-meter brings both back)."><option value="auto">Auto</option><option value="std">Standard</option><option value="wide">Wide</option></select></span><span class="small" id="rxheard"></span></span>
           <span class="small">Nothing is transmitted in this mode.</span></div>
         <div id="rxfax">
           <div class="drow"><select id="rxst"></select><select id="rxfk"></select><button id="rxtune" title="Put the radio there (the dial goes 1.9 kHz lower)">Tune</button>
@@ -1427,6 +1427,10 @@ $("svcdel").onclick = async () => { const n = $("svcard").value; if (!n) return 
 $("svtext").value = store("ft897.svtext") || ""; $("svtext").oninput = () => { store("ft897.svtext", $("svtext").value); svDraw(); };
 $("svpos").value = store("ft897.svpos") || "top"; $("svpos").onchange = () => { store("ft897.svpos", $("svpos").value); svDraw(); };
 $("svmode").onchange = () => { svSet({ mode: $("svmode").value }); svDraw(); };
+// the usual SSTV frequencies (MHz as shown on the dial display; the sideband is the Sideband choice's)
+const SVF = [["3.730", "80 m, Europe"], ["3.845", "80 m"], ["7.171", "40 m"], ["14.230", "20 m, the busiest"], ["14.233", "20 m"], ["21.340", "15 m"], ["28.680", "10 m"]].map(([f, t]) => [Math.round(f * 1e6), `${f} · ${t}`]);
+$("svfreq").innerHTML = '<option value="">SSTV frequencies…</option>' + SVF.map(([hz, t]) => `<option value="${hz}">${t}</option>`).join("");
+$("svfreq").onchange = () => { const hz = +$("svfreq").value; $("svfreq").blur(); if (!hz) return; if (S.keyed) return msg("not while transmitting"); setFreq(hz, true); };
 $("svside").onchange = () => svSet({ side: $("svside").value });
 $("svlevel").oninput = () => { $("svlevelv").textContent = $("svlevel").value + " dBFS"; svSet({ level: +$("svlevel").value }); };
 $("svkeep").onchange = () => svSet({ keep: +$("svkeep").value });
@@ -1458,7 +1462,8 @@ function svRender(on) {
   }
   const m = v.modes[v.mode]; $("svinfo").textContent = `${m[0]} × ${m[1]}, ${m[3]} s`;
   $("svhttps").hidden = !!window.isSecureContext || !$("svhttps").dataset.shown; if (!window.isSecureContext) $("svcamb").title = "The camera needs the secure page (https): click for the link";
-  $("sverr").textContent = v.err || ""; $("svsend").disabled = v.sending || S.keyed; $("svmode").disabled = v.sending; $("svside").disabled = v.sending;
+  $("sverr").textContent = v.err || ""; $("svsend").disabled = v.sending || S.keyed; $("svmode").disabled = v.sending; $("svside").disabled = v.sending; $("svfreq").disabled = v.sending || S.keyed;
+  if (document.activeElement !== $("svfreq")) { const f = pending && Date.now() - pending.t < 3000 ? pending.hz : S.rig.freq; $("svfreq").value = SVF.some(x => x[0] === f) ? f : ""; }
   $("svprog").innerHTML = v.sending ? `<b>sending ${esc(v.tx_mode)}: ${Math.round(v.progress * 100)} %</b>` : "";
   const rx = v.rx; $("svab").hidden = !rx.lines;
   $("svrxst").textContent = rx.lines ? `· ${rx.mode}, line ${rx.lines} of ${rx.of}` : v.keyed ? "· (not while sending)" : "· waiting for a picture";
@@ -1546,7 +1551,7 @@ $("rxblang").onchange = () => rxPost({ op: "set", bc_lang: $("rxblang").value })
 $("rxbam").onchange = () => rxPost({ op: "set", bc_americas: $("rxbam").checked });
 // listening in this browser: the receive audio the Pi already streams for the waterfall (/api/audio), played here. It is
 // not the voice client's link, so the scheduler still runs while you listen, and nothing can be sent from it.
-// Standard: 8 kHz, CAT ticks removed on the Pi. Wide: the full 48 kHz, raw (for FM broadcast). A short buffer (0.3 s)
+// Standard: 8 kHz, CAT ticks removed on the Pi. Wide: the full 48 kHz, raw (for FM broadcast; the Pi then leaves the CAT line quiet). A short buffer (0.3 s)
 // smooths the network; more than 1 s behind and it skips ahead
 const LI = { on: false, gen: 0, ctx: null, gain: null, hp: null, next: 0, rate: 0, wide: false, ctl: null, why: "" };
 const liWide = () => { const q = $("rxlq").value; return q === "wide" || q === "auto" && !!(S && S.rx && S.rx.kind === "bcast" && S.rx.bc_band === "FM" && S.rx.bc_khz); };
@@ -1817,7 +1822,7 @@ function render() {
   dcsList(S.dcs_codes); document.querySelectorAll("[data-dcs]").forEach(b => b.classList.toggle("on", dcsOn === b.dataset.dcs));
   // meters
   $("meters").className = "lmeters " + (tx ? "tx" : "idle");
-  const sOff = S.listening && !S.smeter_live;                  // the bridge keeps the CAT line quiet while you listen
+  const sOff = S.listening && !S.smeter_live || S.rig_quiet;                  // the bridge keeps the CAT line quiet while you listen
   $("slive").checked = !!S.smeter_live;
   if (!tx && sOff) { bar("ms", 0); $("vs").textContent = "off"; }
   else if (!tx && r.smeter !== undefined) { bar("ms", r.smeter / 15); $("vs").textContent = sLabel(r.smeter); }
@@ -1858,10 +1863,10 @@ async function poll() {
   } catch (e) { }
   try { renderAudio(); repSync(); } catch (e) { console.error(e); }
   const age = (Date.now() - lastOk) / 1000;
-  const radio = S && S.rig_ok && S.rig_age < 16;
+  const radio = S && S.rig_ok && S.rig_age < (S.rig_quiet ? 75 : 16);      // (rig_quiet: broadcast radio in Wide, read once a minute)
   $("dot").className = "dot " + (age > 3 ? "down" : radio ? "ok" : "stale");
   $("conn").textContent = age > 3 ? "no connection to the Pi" : !S.rig_ok ? "radio not answering CAT" :
-    S.rig_age > 16 ? "waiting for the radio…" : S.release ? "v" + S.release : "bridge " + S.bridge;
+    S.rig_age > (S.rig_quiet ? 75 : 16) ? "waiting for the radio…" : S.release ? "v" + S.release : "bridge " + S.bridge;
   $("conn").title = S && S.bridge ? "bridge build " + S.bridge : "";
   setTimeout(poll, 250);
 }

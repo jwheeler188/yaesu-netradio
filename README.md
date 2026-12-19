@@ -191,7 +191,7 @@ dummy radio.
 (via digipeaters), type commands, read the replies, with a monitor of packets heard. Nothing is sent but what the operator does,
 and nobody can connect to you. Tested with a stand-in BBS, and with the real Dire Wolf keying a dummy radio.
 
-**SSTV** (mode button): pictures decoded into a gallery (Robot 36, Martin M1, Scottie S1, PD120, from their VIS header, with slant
+**SSTV** (mode button): pictures decoded into a gallery (Robot 36, Martin M1, Scottie S1, PD120, PD290, from their VIS header, or from the sync pulses when the header was missed, with slant
 correction), and sent from the computer's camera or a picture file with your call sign on it. The camera needs the HTTPS page,
 which the bridge also serves on port 8443 with a certificate it makes for itself.
 
