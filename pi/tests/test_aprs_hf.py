@@ -41,7 +41,7 @@ t("starts on VARA HF, KISS connected",r[0]==200 and ok1 and x["aprs"]["on"] and 
 t("radio on 14.0835 in DIG",waitfor(lambda: S()["rig"].get("freq")==14083500 and S()["rig"].get("mode")=="PKTUSB",15),S()["rig"])
 o=json.load(open("ap_args.json")); g=lambda k:o[o.index(k)+1]
 t("xara: 500 Hz (so it waits for a clear channel), KISS on this Pi only, our call without SSID, through the bridge's CAT port, 60 s PTT limit",
-  g("--hf")=="500" and g("--addr")=="127.0.0.1" and g("--kiss-port")=="18100" and g("--call")=="W5PL" and g("--ptt")==f"rigctld:127.0.0.1:{CAT}" and g("--drive-db")=="-9" and g("--ptt-max-s")=="60" and "--radio" in o and "--ui-control" not in o,o)
+  g("--hf")=="500" and g("--addr")=="127.0.0.1" and g("--kiss-port")=="18109" and g("--call")=="W5PL" and g("--ptt")==f"rigctld:127.0.0.1:{CAT}" and g("--drive-db")=="-9" and g("--ptt-max-s")=="60" and "--radio" in o and "--ui-control" not in o,o)
 req(A,"/api/winlink",{"op":"set","call":"w5pl"}); t("Winlink refused meanwhile",req(A,"/api/winlink",{"op":"start"})[0]==409)
 f=full(); t("digipeater and iGate shown off",f["digi"]=="off" and f["igate"]=="off")
 time.sleep(3); t("nothing sent by itself: no beacon, and the FM bulletin waits for FM",sent()==[],sent())

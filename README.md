@@ -222,6 +222,15 @@ APRS can also run over VARA HF (Settings, Link; new: tried on the air on 40 m, w
 starts in Listen only (untick that to transmit), and the timed beacon is off until you choose one. Beacon, path, frequency and level are kept apart from FM's.
 xara's own lines (what it heard, the SN of each frame, busy) are kept on the Pi in `~/.local/state/xara/aprs-xara.log`; past 2 MB the old one is kept as `aprs-xara.log.1`. xara runs here with a 60 s PTT limit (its own default is 30 s, which cut the last fragment of a long frame such as a Reticulum announce).
 
+**VARA page** (`/vara`, panel link "VARA page"): every packet through Xara while APRS runs over VARA HF, decoded (APRS, AX.25,
+Reticulum: packet type, destination, an announce's name; anything else as readable text and bytes). That includes what other programs
+send through Xara's KISS port: the bridge now listens on 8100 itself and passes every byte unchanged to Xara on 8109, so APRStac or a
+Reticulum interface connect as before. Also Xara's and Winlink's live log; a receive filter for the modem (a passband and two notches,
+run by sox before Xara for APRS over VARA HF, Winlink over VARA HF and ARDOP; it doesn't change what you hear); and a monitor:
+xara-monitor (installed next to xara) listens to the receive audio and shows VARA HF sessions between other stations and CQ calls.
+For Winlink it shows the B2F lines and each message's subject; for VarAC only the text that is readable as it arrives. At 500 Hz it
+uses about half a core of a Pi 4; at 2300 Hz finding unknown stations falls behind on a Pi 4 (the page says so; known call signs only keeps up).
+
 **Repeaters and favorites:** one click sets frequency, mode, shift, offset and CTCSS or DCS. The list is kept on the Pi
 (`pi/repeaters.json`), so every panel shows the same one. Import the CSV you export from your own RepeaterBook account
 (personal use; digital-only, off-air and out-of-band entries are skipped) or a CHIRP CSV, or use Add current. Data courtesy

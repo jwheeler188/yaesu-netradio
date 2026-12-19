@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """A stand-in for xara's KISS port in the APRS over VARA HF test: ap_fake.py <xara's options>, or "ap_fake.py audio" for the audio link.
-Frames from the bridge are written to ap_sent.txt (one TNC2 line each); lines put in ap_hear.txt are sent to it as heard on the air."""
+Frames from the bridge are written to ap_sent.txt (one TNC2 line each); lines put in ap_hear.txt are sent to it as heard on the air
+("RAW <hex>": a raw data frame, KISS type 2, as Reticulum's frames are)."""
 import json, os, select, socket, sys, time
 os.chdir(os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0, os.getcwd()); import ft897_aprs as aprs
 if sys.argv[1] == "audio":
@@ -21,5 +22,8 @@ while True:
     if os.path.exists("ap_hear.txt") and C:
         os.replace("ap_hear.txt", "ap_hear.now")
         for ln in open("ap_hear.now"):
+            if ln.startswith("RAW "):
+                for s in C: s.sendall(aprs.kiss_wrap(bytes.fromhex(ln[4:].strip()), 0).replace(b"\xc0\x00", b"\xc0\x02", 1))
+                continue
             p = aprs.parse_tnc2(ln.strip())
             for s in C: s.sendall(aprs.kiss_wrap(aprs.ax25_encode(p["src"], p["dst"], [x.rstrip("*") for x in p["path"]], p["info"])))

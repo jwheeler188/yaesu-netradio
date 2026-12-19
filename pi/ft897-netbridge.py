@@ -45,6 +45,7 @@ import ft897_wfid as wfm
 import ft897_agw as agw
 import ft897_pkdir as pkd
 import ft897_mail as mailm
+import ft897_vmon as vmon
 import xmlrpc.client
 import ft897_aprs as aprs
 import ft897_varac
@@ -78,6 +79,7 @@ p.add_argument("--stall", type=float, default=1.5, help="un-key if TX audio from
 p.add_argument("--no-audio-check", action="store_true", help="allow keying with no laptop audio link (e.g. CW keyer "
                "apps); the disconnect and --tx-timeout checks still apply")
 p.add_argument("--xara", default="~/.local/bin/xara", help="xara, the VARA-compatible modem for Winlink on the Pi")
+p.add_argument("--xara-monitor", default="~/.local/bin/xara-monitor", help="xara-monitor, Xara's passive VARA HF monitor (the VARA page)")
 p.add_argument("--ardop", default="~/.local/bin/ardopcf", help="ardopcf, the ARDOP modem for Winlink on the Pi")
 p.add_argument("--fldigi", default="fldigi", help="fldigi, the modem engine for Olivia, MT63, Thor, MFSK, Hell (run headless under Xvfb)")
 p.add_argument("--pat", default="", help="Pat, the Winlink mail program (default: pat, or pat-winlink as Ubuntu's own package names it)")
@@ -2876,6 +2878,8 @@ def wl_xara(): return os.path.expanduser(a.xara)
 XARA_STATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "xara-state") if a.dummy else os.path.expanduser("~/.local/state/xara")
 XARA_UI = 8090                                      # xara's read-only web page while Winlink runs over xara: http://<pi>:8090/
 WL_LOG = os.path.join(XARA_STATE, "winlink.log"); WL_LOG_MAX = 2_000_000; wl_log_lock = threading.Lock()
+VM = vmon.Hub()                                     # the VARA page: packets through xara, decoded, and the log lines of the modes using it
+VM_FILTER = os.path.join(XARA_STATE, "modem-filter.json")   # the receive filter for the modem (ft897-winlink-audio.py reads it)
 AP_XARA_LOG = os.path.join(XARA_STATE, "aprs-xara.log")    # xara's own lines while APRS runs over VARA HF: what it heard, SN, busy
 def log_file(path, line):
     """Append a dated line to a log on the Pi; at 2 MB the old one is kept as <name>.1."""
@@ -2889,7 +2893,7 @@ def wl_note(line):
     """A Winlink log line: kept for the panel (last 60) and in WL_LOG on the Pi (the whole run: xara's busy reports,
     Pat, the modem; 2 MB, then the old one is kept as winlink.log.1)."""
     wl["log"].append(line)
-    log_file(WL_LOG, line)
+    log_file(WL_LOG, line); VM.log("winlink", line)
 def wl_missing():
     """What is not installed for Winlink on the Pi ("" = all there)."""
     L = wlset["link"]
@@ -3056,6 +3060,7 @@ def wl_modem_start(L):
     fk = [sys.executable, "-u", os.environ["FT897_WL_FAKE"]] if a.dummy and os.environ.get("FT897_WL_FAKE") else None
     os.makedirs(XARA_STATE, exist_ok=True); env = None
     audio = [sys.executable, "-u", os.path.join(HERE, "ft897-winlink-audio.py"), "--port", str(a.audio_port)]
+    if L in ("hf", "ardop"): audio += ["--filter-file", VM_FILTER]          # the receive filter for the modem (VARA page)
     if L == "packet":                               # Dire Wolf plays at full scale: Drive turns it down here (xara has its own)
         audio += ["--name", "Winlink on the Pi (Dire Wolf)", "--gain-db", f"{wl_drive(L):g}"]
         conf = os.path.join(XARA_STATE, "direwolf-winlink.conf")
@@ -4165,6 +4170,7 @@ APDEF = {"call": "", "sym": "/-", "comment": "yaesu-netradio", "beacon": 30, "la
          "link": "fm", "hf_freq": 7_083_500, "hf_path": "", "hf_beacon": 0, "hf_drive": -12, "hf_listen": True}     # hf_listen: receive only; hf_freq: the dial (USB); the signal is centred 1500 Hz up
 AP_LINKS = {"fm": "FM 1200 baud", "vara-hf": "VARA HF"}
 AP_KISS = 18100 if a.dummy else 8100                # xara's KISS port (127.0.0.1) while APRS runs on VARA HF
+AP_KISS_IN = 18109 if a.dummy else 8109           # xara's own KISS port while APRS runs over VARA HF: the bridge listens on AP_KISS and passes clients on
 AP_FAKE = os.environ.get("FT897_AP_FAKE", "") if a.dummy else ""          # test mode only: a fake xara (KISS only)
 apset = dict(APDEF)
 ap = {"procs": {}, "by": None, "since": 0.0, "log": collections.deque(maxlen=80), "err": "", "stopping": False, "fd": None, "pty": None,
@@ -4319,6 +4325,7 @@ def ap_reader(name, pr):
         if m and name == "direwolf": ap["pty"] = m[1]
         ap["log"].append(f"{time.strftime('%H:%M:%S')} {name}: {t[:200]}")
         if name == "xara": log_file(AP_XARA_LOG, f"{time.strftime('%H:%M:%S')} xara: {t[:200]}")
+        if ap_hf() and name in ("xara", "audio"): VM.log(name, t)
     rc = pr.wait()
     with ap_lock: mine = ap["procs"].get(name) is pr; stopping = ap["stopping"]
     if mine and not stopping:
@@ -4389,25 +4396,26 @@ def ap_send(info, log_as="send"):
             path = [x for x in ap_val("path").split(",") if x]
             f = aprs.ax25_encode(c, TOCALL, path, info); os.write(fd, aprs.kiss_wrap(f))
         except (OSError, ValueError) as e: return f"could not send: {e}"
+    if ap_hf(): VM.frame("tx", "this Pi (APRS page)", 0, f)
     with ap_lock: ap["pk"].append({"t": time.time(), "src": "tx", "line": f"{c}>{TOCALL}" + "".join("," + x for x in path) + ":" + info, "kind": log_as})
     return ""
 def ap_kiss_loop():
     """Frames from Dire Wolf or xara (everything it hears) -> ap_handle; also resends messages that were not acknowledged."""
-    rd = aprs.KissReader(); last = 0.0
+    rd = aprs.KissReader(); vk = vmon.Kiss(); last = 0.0
     while True:
         if not ap_running(): time.sleep(0.5); continue
         fd = ap["fd"]                                   # (a stop sets ap["fd"] to None and closes it under ap_fd_lock: only this copy is used below)
         if fd is None and ap_hf():
             try:
-                c = socket.create_connection(("127.0.0.1", AP_KISS), timeout=2); c.settimeout(None)
+                c = socket.create_connection(("127.0.0.1", AP_KISS_IN), timeout=2); c.settimeout(None)
             except OSError as e:                        # (xara takes a moment to start)
                 if time.time() - ap["since"] > 15: ap["err"] = f"xara's KISS port: {e}"
                 time.sleep(0.5); continue
-            rd = aprs.KissReader()
+            rd = aprs.KissReader(); vk = vmon.Kiss()
             with ap_fd_lock:
                 if not ap_running() or ap["stopping"] or not ap_hf(): c.close(); continue
                 fd = ap["fd"] = c.detach()              # a plain fd from here on, as with Dire Wolf's pty
-            ap["err"] = ""; log(f"APRS: talking to xara on port {AP_KISS}")
+            ap["err"] = ""; log(f"APRS: talking to xara on port {AP_KISS_IN} (others reach it on {AP_KISS} through the bridge)")
         if fd is None:
             pty = ap["pty"]
             if pty and os.path.exists(pty):
@@ -4431,6 +4439,8 @@ def ap_kiss_loop():
                     try: os.close(fd)
                     except OSError: pass
                     ap["fd"] = None; continue
+            if ap_hf():
+                for kind, f in vk.feed(data): VM.frame("rx", "heard by Xara", kind, f)
             for f in rd.feed(data):
                 p = aprs.ax25_decode(f)
                 if p: ap_handle(p, "rf")
@@ -4583,10 +4593,10 @@ def ap_start(ip, stop_voice=False):
             "direwolf": ["direwolf", "-c", conf, "-p", "-t", "0", "-q", "d"]}
     if hf:                                              # the modem as for Winlink on VARA HF, but with its KISS port open (to this Pi only)
         os.makedirs(XARA_STATE, exist_ok=True)
-        cmds = {"audio": [sys.executable, "-u", os.path.join(here, "ft897-winlink-audio.py"), "--port", str(a.audio_port), "--name", "APRS on the Pi (VARA HF)"],
+        cmds = {"audio": [sys.executable, "-u", os.path.join(here, "ft897-winlink-audio.py"), "--port", str(a.audio_port), "--name", "APRS on the Pi (VARA HF)", "--filter-file", VM_FILTER],
                 "xara": [wl_xara(), "--call", apset["call"].split("-")[0], "--hf", "500", "--audio", "alsa", "--capture", LOOP_IN, "--playback", LOOP_OUT,
                          "--radio", "--ptt", f"rigctld:127.0.0.1:{a.cat_port}", "--drive-db", f"{apset['hf_drive']:g}", "--addr", "127.0.0.1",
-                         "--kiss-port", str(AP_KISS), "--tx-buffer-ms", "120", "--state-dir", XARA_STATE, "--ui-port", str(XARA_UI), "--ui-addr", "0.0.0.0",
+                         "--kiss-port", str(AP_KISS_IN), "--tx-buffer-ms", "120", "--state-dir", XARA_STATE, "--ui-port", str(XARA_UI), "--ui-addr", "0.0.0.0",
                          "--ptt-max-s", "60"]}            # xara's 30 s default cuts the last fragment of a 7-fragment frame (~31.5 s), e.g. a Reticulum announce
         if apset["hf_listen"]:                          # receive only: no keying, and xara itself refuses any sound card but "null" without --radio
             x = cmds["xara"]; x[x.index("--playback") + 1] = "null"; i = x.index("--radio"); del x[i:i + 3]
@@ -4598,14 +4608,20 @@ def ap_start(ip, stop_voice=False):
             try: pr = subprocess.Popen(cmds[name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, cwd=APRS_RUN)
             except OSError as e: ap["err"] = f"{name} could not start: {e}"; break
             ap["procs"][name] = pr; threading.Thread(target=ap_reader, args=(name, pr), daemon=True).start()
+    if hf and not ap["err"]:                            # other programs reach xara through the bridge (VARA page: what they send)
+        px = vmon.KissProxy(VM, AP_KISS, AP_KISS_IN, lambda: ap["listen"], log)
+        try: px.start(); ap["proxy"] = px
+        except OSError as e: ap["err"] = f"port {AP_KISS} is in use: {e}"
     if ap["err"]: ap_stop(ap["err"]); return 1, ap["err"]
+    if hf: VM.log("bridge", f"APRS over VARA HF started on {freq / 1e6:.4f} MHz{' (listen only)' if ap['listen'] else ''}")
     A = {"digi": "off", "igate": "off"} if hf else cfg["aprs"]
     log(f"APRS on the Pi started by {label_of(ip)} ({apset['call']}, {AP_LINKS[apset['link']]}, {freq / 1e6:.4f} MHz{', listen only' if ap['listen'] else ''}, digipeater {A['digi']}, iGate {A['igate']}, internet {'yes' if ap['net'] else 'no'})")
     return 0, ""
 def ap_stop(why=""):
     with ap_lock:
         if not ap["procs"]: return
-        ap["stopping"] = True; procs = dict(ap["procs"])
+        ap["stopping"] = True; procs = dict(ap["procs"]); px = ap.pop("proxy", None)
+    if px: px.stop(); VM.log("bridge", "APRS over VARA HF stopped")
     for name in ("direwolf", "xara", "audio"):
         pr = procs.get(name)
         if pr and pr.poll() is None:
@@ -4623,6 +4639,90 @@ def ap_stop(why=""):
         ap["fd"] = None
     with ap_lock: ap["procs"].clear(); ap["by"] = None; ap["pty"] = None; ap["listen"] = False
     ap_save_stns(); adv_save(); log("APRS on the Pi stopped" + (f" ({why})" if why else ""))
+# ---------------------------------------------------------------- the VARA page (ft897_vmon.py): packets, log, receive filter, monitor
+VARA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vara.json")
+vmset = {"filter": dict(vmon.FDEF), "mon_bw": 500, "mon_blind": True, "mon_calls": ""}
+MON = vmon.Monitor(VM, os.path.expanduser(a.xara_monitor), log)
+MON_CALLS = os.path.join(XARA_STATE, "monitor-calls.txt")
+def vm_load():
+    try:
+        with open(VARA_FILE) as f: j = json.load(f)
+        vmset["filter"] = vmon.filter_clean(j.get("filter"))
+        if j.get("mon_bw") in (500, 2300, 2750): vmset["mon_bw"] = j["mon_bw"]
+        if isinstance(j.get("mon_blind"), bool): vmset["mon_blind"] = j["mon_blind"]
+        vmset["mon_calls"] = vm_calls_clean(j.get("mon_calls"))
+    except (OSError, ValueError, TypeError, AttributeError): pass
+    vm_filter_write()
+def vm_save():
+    try:
+        with open(VARA_FILE + ".tmp", "w") as f: json.dump(vmset, f)
+        os.replace(VARA_FILE + ".tmp", VARA_FILE)
+    except OSError as e: log(f"vara.json not saved: {e}")
+def vm_filter_write():
+    """The file the modem's audio link reads (it notices the change within a second)."""
+    try:
+        os.makedirs(XARA_STATE, exist_ok=True)
+        with open(VM_FILTER + ".tmp", "w") as f: json.dump(vmset["filter"], f)
+        os.replace(VM_FILTER + ".tmp", VM_FILTER)
+    except OSError as e: log(f"receive filter for the modem not saved: {e}")
+def vm_calls_clean(s):
+    return " ".join(sorted({c for c in re.split(r"[\s,;]+", str(s or "").upper()) if re.fullmatch(r"[A-Z0-9]{1,3}[0-9][A-Z0-9]{0,4}(-[0-9]{1,2})?", c)}))[:2000]
+def vm_calls_file():
+    """Call signs the monitor knows from the start: Winlink gateways (Pat's list) and the ones typed on the page."""
+    calls = set(vmset["mon_calls"].split())
+    try:
+        with open(PK_RMS) as f: j = json.load(f)
+        L = j if isinstance(j, list) else (j.get("Gateways") or j.get("gateways") or j.get("List") or [])
+        for g in L:
+            c = str(g.get("Callsign") or g.get("callsign") or "").split("-")[0].upper()
+            if c: calls.add(c)
+    except (OSError, ValueError, AttributeError, TypeError): pass
+    try:
+        os.makedirs(XARA_STATE, exist_ok=True)
+        with open(MON_CALLS, "w") as f: f.write("\n".join(sorted(c.split("-")[0] for c in calls)) + "\n")
+        return MON_CALLS
+    except OSError: return None
+def vm_tap():
+    """The receive audio (8 kHz) to xara-monitor while it runs; as a waterfall viewer does, so it never slows the radio's audio."""
+    q = queue.Queue(maxsize=100); taps[q] = False
+    try:
+        while MON.running():
+            try: d = q.get(timeout=1)
+            except queue.Empty: continue
+            if d[:1] == b"R": MON.feed(d[3:])
+    finally: taps.pop(q, None)
+def vm_op(ip, j):
+    op = j.get("op")
+    if op == "filter":
+        old = vmset["filter"]; vmset["filter"] = vmon.filter_clean(j.get("filter"), old)
+        if vmset["filter"] != old:
+            vm_save(); vm_filter_write(); fx = vmon.filter_fx(vmset["filter"])
+            VM.log("bridge", f"receive filter for the modem set by {label_of(ip)}: " + (" ".join(fx) if fx else "off"))
+        return 0, ""
+    if op == "mon_start":
+        if not os.access(MON.exe, os.X_OK): return 1, f"xara-monitor is not installed ({a.xara_monitor})"
+        bw = j.get("bw", vmset["mon_bw"]); blind = j.get("blind", vmset["mon_blind"])
+        if bw not in (500, 2300, 2750) or not isinstance(blind, bool): return 1, "bad bandwidth"
+        if "calls" in j: vmset["mon_calls"] = vm_calls_clean(j["calls"])
+        vmset.update(mon_bw=bw, mon_blind=blind); vm_save()
+        if len(taps) >= TAP_MAX: return 1, "too many waterfall viewers: close one"
+        e = MON.start(bw, blind, vm_calls_file())
+        if e: return 1, e
+        threading.Thread(target=vm_tap, daemon=True).start(); log(f"VARA monitor started by {label_of(ip)} ({bw} Hz)")
+        return 0, ""
+    if op == "mon_stop": MON.stop(); log(f"VARA monitor stopped by {label_of(ip)}"); return 0, ""
+    if op == "clear": VM.clear(); return 0, ""
+    return 1, "unknown command"
+VM_BOOT = f"{time.time():.3f}"                                  # changes when the bridge restarts: an open page then fetches everything again
+def vm_view(since):
+    px = ap.get("proxy")
+    with lock: rg = dict(st.get("rig") or {})
+    return {**VM.since(since), "boot": VM_BOOT, "filter": vmset["filter"], "fx": vmon.filter_fx(vmset["filter"]), "mon": MON.view(),
+            "mon_set": {"bw": vmset["mon_bw"], "blind": vmset["mon_blind"], "calls": vmset["mon_calls"]},
+            "mon_ok": os.access(MON.exe, os.X_OK), "clients": px.clients() if px else [],
+            "aprs": {"on": ap_running(), "hf": ap_hf(), "listen": ap["listen"], "freq": ap_val("freq") if ap_hf() else None},
+            "winlink": {"on": bool(wl["procs"]), "link": wlset["link"]}, "freq": rg.get("freq"), "mode": rg.get("mode"), "keyed": bool(st["keyed"])}
+vm_load()
 # ---------------------------------------------------------------- offline maps (ft897_maps.py): areas around a position, as MBTiles
 MAPS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "maps") if a.dummy else os.path.expanduser("~/.local/share/yaesu-netradio/maps")
 mapstore = maps.Store(MAPS_DIR, f"yaesu-netradio/{RELEASE} (offline maps for APRS; https://github.com/jwheeler188/yaesu-netradio)",
@@ -5405,6 +5505,15 @@ class Web(BaseHTTPRequestHandler):
             try:
                 with open(os.path.join(os.path.dirname(PANEL), "aprs.html"), "rb") as f: return self.reply(200, f.read(), "text/html; charset=utf-8")
             except OSError: return self.reply(404, b"aprs.html missing", "text/plain")
+        if self.path.split("?")[0] == "/vara":
+            try:
+                with open(os.path.join(os.path.dirname(PANEL), "vara.html"), "rb") as f: return self.reply(200, f.read(), "text/html; charset=utf-8")
+            except OSError: return self.reply(404, b"vara.html missing", "text/plain")
+        if self.path.split("?")[0] == "/api/vara":
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            try: since = int(q.get("since", ["0"])[0])
+            except ValueError: since = 0
+            return self.reply(200, vm_view(since))
         if self.path.split("?")[0] == "/varac":
             try:
                 with open(os.path.join(os.path.dirname(PANEL), "varac.html"), "rb") as f: return self.reply(200, f.read(), "text/html; charset=utf-8")
@@ -5556,6 +5665,8 @@ class Web(BaseHTTPRequestHandler):
                 if c == 0 and err: return self.reply(200, {"ok": True, "note": err})
             elif self.path == "/api/winlink":
                 c, err = wl_op(ip, j)
+            elif self.path == "/api/vara":
+                c, err = vm_op(ip, j)
             elif self.path == "/api/rx":
                 c, err = rx_op(ip, j, admin)
             elif self.path == "/api/sched":

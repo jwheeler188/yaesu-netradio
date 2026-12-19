@@ -17,12 +17,13 @@ loop_busy() {   # who has the loopback card open now (a live APRS, Winlink, fldi
     p=$(awk '/^Tgid:/{print $2}' /proc/$p/status 2>/dev/null || echo $p)              # (the owner can be a thread of the program)
     [[ $who == *" $p,"* ]] || who+="$(cat /proc/$p/comm 2>/dev/null || echo ?) $p, "
   done; echo "${who%, }"; }
-for t in ${TESTS:-test_stuck_tx test_lsb test_dead_radio test_repeater_state test_access test_cw test_kb test_freedv test_rade_lib test_fldigi test_packet test_sstv test_wfid test_rx test_bcast test_wspr test_sched test_varac test_winlink test_mail test_aprs test_aprs_local test_aprs_hf test_aprs_bln test_aprs_keep test_maps}; do
-  rm -f settings.json passwords.json repeaters.json cw.json winlink.json aprs.json aprs-messages.json aprs-stations.json aprs-bulletins.json aprs-secret.json log_test_aprs_keep_2.txt noshim tx.raw rx.raw kb.json sstv.json receive.json fax-log.jsonl bcast.json navtex.json drive-advice.json wspr.json schedule.json fldigi.json dv.json wfid.json packet.json packet-heard.json rmslist.json; rm -f flany xara-state/fake-mbox.json xara-state/winlink.log xara-state/winlink.log.1 xara-state/aprs-xara.log xara-state/aprs-xara.log.1 pat-mail-config.json; rm -rf maps sstv sstv-cards wefax wspr-run voacap-run fldigi-state; echo '{"swr":0}' > meters.json
+for t in ${TESTS:-test_stuck_tx test_lsb test_dead_radio test_repeater_state test_access test_cw test_kb test_freedv test_rade_lib test_fldigi test_packet test_sstv test_wfid test_rx test_bcast test_wspr test_sched test_varac test_winlink test_mail test_aprs test_aprs_local test_aprs_hf test_vara test_aprs_bln test_aprs_keep test_maps}; do
+  rm -f vara.json settings.json passwords.json repeaters.json cw.json winlink.json aprs.json aprs-messages.json aprs-stations.json aprs-bulletins.json aprs-secret.json log_test_aprs_keep_2.txt noshim tx.raw rx.raw kb.json sstv.json receive.json fax-log.jsonl bcast.json navtex.json drive-advice.json wspr.json schedule.json fldigi.json dv.json wfid.json packet.json packet-heard.json rmslist.json; rm -f flany xara-state/fake-mbox.json xara-state/winlink.log xara-state/winlink.log.1 xara-state/aprs-xara.log xara-state/aprs-xara.log.1 pat-mail-config.json; rm -rf maps sstv sstv-cards wefax wspr-run voacap-run fldigi-state; echo '{"swr":0}' > meters.json
   if [[ $LOOP_TESTS == *" $t "* ]]; then b=$(loop_busy)
     if [[ -n $b ]]; then echo "== $t: SKIPPED: the loopback sound card is in use ($b): run it when APRS, Winlink, fldigi and packet are off"; skipped+=" $t"; continue; fi; fi
   X=""; [[ $t == test_winlink || $t == test_mail ]] && X="--xara $D/wl_fake.py --ardop $D/wl_fake.py --pat python3 --pat-port 18092"
-  F=""; [[ $t == test_aprs_hf ]] && F="$D/ap_fake.py"
+  [[ $t == test_vara ]] && X="--xara-monitor $D/not-there"
+  F=""; [[ $t == test_aprs_hf || $t == test_vara ]] && F="$D/ap_fake.py"
   FT897_AP_FAKE="$F" FT897_WL_FAKE="$D/wl_fake.py" FT897_WL_CAT=14633 setsid python3 nb.py --dummy -v --cat-port 14633 --audio-port 14634 --web-port 18080 --tls-port 18443 --rigctld-port 14635 $X > "log_$t.txt" 2>&1 < /dev/null & B=$!
   for _ in $(seq 60); do (exec 3<>/dev/tcp/127.0.0.1/18080) 2>/dev/null && break; sleep 0.5; done; sleep 1; echo "== $t"   # (a busy Pi can take over 5 s to start the bridge)
   timeout 600 python3 "$t.py" 2>&1 | grep -v '^pass' | tee "out_$t.txt" || true

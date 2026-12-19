@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VARA · yaesu-netradio</title>
+<style>
+:root {
+  --bg: #12151a; --card: #1b2027; --edge: #2a313b; --text: #e6e9ee; --dim: #8a94a3; --faint: #4a5361;
+  --accent: #5fb3ff; --good: #4cc38a; --warn: #f0b429; --bad: #ef5350; --btn: #252c36; --btnhover: #2f3844; --on: #1f4f7a; --mon: #c58cff;
+}
+@media (prefers-color-scheme: light) {
+  :root { --bg: #eef1f5; --card: #fff; --edge: #d5dbe3; --text: #1b2027; --dim: #5d6775; --faint: #b4bcc8; --btn: #e9edf2; --btnhover: #dde3ea; --on: #cfe6fb; --mon: #7b3fc4; }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 -apple-system, "Segoe UI", system-ui, sans-serif; display: flex; flex-direction: column; }
+header { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; padding: 8px 12px; border-bottom: 1px solid var(--edge); background: var(--card); }
+header h1 { font-size: 17px; margin: 0; }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--faint); display: inline-block; }
+.dot.ok { background: var(--good); } .dot.down { background: var(--bad); }
+.small { font-size: 12px; color: var(--dim); } .dim { color: var(--dim); }
+.pill { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--edge); white-space: nowrap; }
+.pill.on { border-color: var(--good); color: var(--good); } .pill.off { color: var(--dim); } .pill.bad { border-color: var(--warn); color: var(--warn); }
+.spacer { flex: 1; }
+button, select, input, textarea { font: inherit; color: var(--text); background: var(--btn); border: 1px solid var(--edge); border-radius: 6px; padding: 5px 10px; }
+button { cursor: pointer; } button:hover { background: var(--btnhover); } button.primary { background: var(--on); border-color: var(--accent); }
+button:disabled { opacity: .45; cursor: default; }
+a { color: var(--accent); }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 12px 0; border-bottom: 1px solid var(--edge); background: var(--card); }
+.tabs button { border-radius: 6px 6px 0 0; border-bottom: 0; }
+.tabs button.on { background: var(--on); border-color: var(--accent); }
+.pane { display: none; flex: 1; overflow: auto; padding: 8px 12px; min-height: 0; }
+.pane.show { display: block; }
+.bar { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; margin-bottom: 6px; font-size: 13px; }
+.bar label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
+.pk { border-bottom: 1px solid var(--edge); padding: 4px 2px; cursor: pointer; }
+.pk:hover { background: var(--btn); }
+.pk .h { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.pk .t { font: 12px ui-monospace, Menlo, Consolas, monospace; color: var(--dim); }
+.way { font-weight: 700; width: 1.2em; display: inline-block; text-align: center; }
+.way.rx { color: var(--good); } .way.tx { color: var(--warn); } .way.heard { color: var(--mon); }
+.proto { font-size: 11px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--edge); }
+.proto.APRS, .proto.AX\.25 { border-color: var(--accent); color: var(--accent); }
+.proto.Reticulum { border-color: var(--good); color: var(--good); }
+.proto.VARA { border-color: var(--mon); color: var(--mon); }
+.who { font-size: 12px; color: var(--dim); }
+.note { font-size: 12px; color: var(--warn); }
+.txt { white-space: pre-wrap; font: 13px/1.35 ui-monospace, Menlo, Consolas, monospace; margin: 2px 0 0 1.6em; }
+.hex { display: none; white-space: pre-wrap; word-break: break-all; font: 11px ui-monospace, Menlo, Consolas, monospace; color: var(--dim); margin: 3px 0 0 1.6em; }
+.pk.open .hex { display: block; }
+pre.log { margin: 0; font: 12px/1.35 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-word; }
+pre.log .xara { color: var(--text); } pre.log .monitor { color: var(--mon); } pre.log .bridge { color: var(--accent); } pre.log .winlink { color: var(--good); } pre.log .audio { color: var(--dim); }
+.sess { border: 1px solid var(--edge); border-radius: 8px; padding: 6px 10px; margin: 6px 0; background: var(--card); }
+.sess h3 { margin: 0 0 2px; font-size: 14px; }
+.sess .m { margin: 3px 0; } .sess .m b { font-size: 12px; }
+.sess pre { margin: 2px 0 0; white-space: pre-wrap; font: 12px/1.35 ui-monospace, Menlo, Consolas, monospace; }
+.f { display: grid; grid-template-columns: 140px 1fr; gap: 6px; align-items: center; margin: 6px 0; max-width: 620px; }
+.f label { color: var(--dim); font-size: 13px; }
+.f input[type=number] { width: 90px; }
+.box { border: 1px solid var(--edge); border-radius: 8px; padding: 8px 12px; margin: 8px 0; background: var(--card); max-width: 760px; }
+.box h3 { margin: 0 0 4px; font-size: 15px; }
+#msg { color: var(--warn); font-size: 12px; min-height: 16px; padding: 2px 12px; }
+</style>
+</head>
+<body>
+<header>
+  <span class="dot" id="dot"></span><h1>yaesu-netradio</h1><b>VARA</b>
+  <span class="pill off" id="paprs">APRS over VARA HF: off</span><span class="pill off" id="pwl">Winlink: off</span>
+  <span class="pill off" id="pmon">monitor: off</span><span class="pill off" id="pfilt">filter: off</span><span class="pill off" id="pfreq"></span>
+  <span class="spacer"></span><a href="/aprs" target="_blank" rel="noopener">APRS page</a><a href="/">Radio panel</a>
+</header>
+<div class="tabs"><button data-t="pk" class="on">Packets</button><button data-t="ses">Sessions</button><button data-t="log">Log</button><button data-t="set">Filter and monitor</button></div>
+<div id="msg"></div>
+<div class="pane show" id="p-pk">
+  <div class="bar">
+    <span class="small"><span class="way rx">↓</span> heard by Xara · <span class="way tx">↑</span> given to Xara to send · <span class="way heard">◆</span> heard by the monitor. Click a packet for its bytes.</span>
+  </div>
+  <div class="bar" id="pkf">
+    <label><input type="checkbox" data-p="APRS" checked> APRS</label><label><input type="checkbox" data-p="AX.25" checked> AX.25</label>
+    <label><input type="checkbox" data-p="Reticulum" checked> Reticulum</label><label><input type="checkbox" data-p="VARA" checked> VARA sessions, CQ</label>
+    <label><input type="checkbox" data-p="data" checked> other</label>
+    <input id="pkfind" placeholder="Find (call sign, text)" style="width:190px">
+    <label><input type="checkbox" id="pause"> pause</label><button id="clear" title="Empty the packet list and the log (on the Pi too)">Clear</button>
+  </div>
+  <div id="pks"></div>
+</div>
+<div class="pane" id="p-ses">
+  <p class="small">VARA HF connections between other stations, as the monitor hears them (Filter and monitor tab). Winlink: the B2F lines and
+    each message's subject (the message itself is compressed). VarAC: the text where it is readable as it arrives. Both sides are shown only when both are heard.</p>
+  <div id="sess"></div>
+</div>
+<div class="pane" id="p-log">
+  <div class="bar" id="lgf"><label><input type="checkbox" data-s="xara" checked> Xara</label><label><input type="checkbox" data-s="winlink" checked> Winlink</label>
+    <label><input type="checkbox" data-s="monitor" checked> monitor</label><label><input type="checkbox" data-s="bridge" checked> bridge</label><label><input type="checkbox" data-s="audio"> audio link</label>
+    <label><input type="checkbox" id="busy"> show Xara's BUSY ON / OFF</label><label><input type="checkbox" id="follow" checked> follow</label></div>
+  <pre class="log" id="log"></pre>
+</div>
+<div class="pane" id="p-set">
+  <div class="box"><h3>Receive filter for the modem</h3>
+    <p class="small">Filters the radio's audio before Xara (APRS over VARA HF, Winlink over VARA HF and ARDOP) gets it. It doesn't change what you hear in the panel.
+      Use a notch on a steady whistle inside Xara's channel, the passband against a strong signal right next to it. Xara's 500 Hz channel is 1250 to 1750 Hz.</p>
+    <div class="f"><label>Filter</label><span><label><input type="checkbox" id="fon"> on</label></span></div>
+    <div class="f"><label>Passband, Hz</label><span><input type="number" id="flow" min="100" max="3000" step="10"> to <input type="number" id="fhigh" min="300" max="3400" step="10">
+      <button data-pre="1150,1850">500 Hz channel</button> <button data-pre="300,2700">2300 Hz channel</button></span></div>
+    <div class="f"><label>Notch 1</label><span><label><input type="checkbox" id="n1"> on</label> at <input type="number" id="n1f" min="100" max="3300" step="5"> Hz, <input type="number" id="n1w" min="10" max="400" step="5"> Hz wide</span></div>
+    <div class="f"><label>Notch 2</label><span><label><input type="checkbox" id="n2"> on</label> at <input type="number" id="n2f" min="100" max="3300" step="5"> Hz, <input type="number" id="n2w" min="10" max="400" step="5"> Hz wide</span></div>
+    <div><button id="fsave" class="primary">Use these</button> <span class="small" id="fnow"></span></div>
+    <p class="small">The panel's waterfall shows where a whistle is (its scale is in Hz). Changes take effect within a second, also while Xara runs.</p>
+  </div>
+  <div class="box"><h3>Monitor (other stations' VARA HF sessions)</h3>
+    <p class="small">xara-monitor listens to the receive audio and decodes VARA HF connections between other stations (Winlink, VarAC chats) and CQ calls.
+      It never transmits. It runs beside APRS, Winlink or nothing at all, but it only hears the frequency the radio is on, at one bandwidth.</p>
+    <div class="f"><label>Bandwidth</label><select id="mbw"><option value="500">500 Hz (VarAC calling, narrow Winlink)</option><option value="2300">2300 Hz (most Winlink)</option><option value="2750">2750 Hz</option></select></div>
+    <div class="f"><label>Stations</label><span><label><input type="checkbox" id="mblind"> also find unknown stations (VarAC)</label>
+      <span class="small" id="mcpu"></span></span></div>
+    <div class="f"><label>Known call signs</label><input id="mcalls" placeholder="extra call signs, e.g. a VarAC friend (Winlink gateways are known already)"></div>
+    <div><button id="mgo" class="primary">Start the monitor</button><button id="mstop" hidden>Stop the monitor</button> <span class="small" id="mst"></span></div>
+  </div>
+  <div class="box"><h3>Programs using Xara's KISS port</h3><div class="small" id="cl"></div></div>
+</div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const headers = () => ({ "Content-Type": "application/json", "X-Panel": "1" });
+const esc = x => String(x ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const hm = t => new Date(t * 1000).toLocaleTimeString([], { hour12: false });
+const ago = s => s < 60 ? Math.round(s) + " s" : s < 3600 ? Math.floor(s / 60) + " min" : Math.floor(s / 3600) + " h";
+function msg(t) { $("msg").textContent = t || ""; if (t) setTimeout(() => { if ($("msg").textContent === t) $("msg").textContent = ""; }, 6000); }
+async function post(body) {
+  try { const r = await fetch("/api/vara", { method: "POST", headers: headers(), body: JSON.stringify(body) }); const j = await r.json().catch(() => ({}));
+    if (!r.ok) { msg(j.error || "error " + r.status); return false; } return true; } catch (e) { msg("no connection to the Pi"); return false; }
+}
+document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
+  document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x === b));
+  document.querySelectorAll(".pane").forEach(p => p.classList.toggle("show", p.id === "p-" + b.dataset.t));
+});
+let last = 0, J = null, PK = [], LG = [], filled = false, fSeen = "", boot = "";
+const KEEP = 1500;
+const shownP = () => new Set([...document.querySelectorAll("#pkf input[data-p]")].filter(x => x.checked).map(x => x.dataset.p));
+const shownS = () => new Set([...document.querySelectorAll("#lgf input[data-s]")].filter(x => x.checked).map(x => x.dataset.s));
+function pkHtml(p) {
+  const w = p.way === "rx" ? ["rx", "↓"] : p.way === "tx" ? ["tx", "↑"] : ["heard", "◆"];
+  return `<div class="pk" data-n="${p.n}"><div class="h"><span class="t">${hm(p.t)}</span><span class="way ${w[0]}">${w[1]}</span>` +
+    `<span class="proto ${esc(p.proto)}">${esc(p.proto)}</span><span>${esc(p.sum)}</span><span class="who">${esc(p.who || "")}${p.len ? " · " + p.len + " B" : ""}</span>` +
+    (p.note ? `<span class="note">${esc(p.note)}</span>` : "") + `</div>` +
+    (p.text ? `<div class="txt">${esc(p.text)}</div>` : "") + (p.name ? `<div class="txt">name: ${esc(p.name)}</div>` : "") +
+    (p.hex ? `<div class="hex">${p.dest ? "destination " + esc(p.dest) + (p.via ? " · via " + esc(p.via) : "") + "\n" : ""}${esc(p.hex)}</div>` : "") + `</div>`;
+}
+function drawPk() {
+  if ($("pause").checked) return;
+  const S = shownP(), f = $("pkfind").value.trim().toUpperCase();
+  const L = PK.filter(p => S.has(p.proto) && (!f || (p.sum + " " + (p.text || "") + " " + (p.name || "") + " " + (p.who || "")).toUpperCase().includes(f)));
+  const open = new Set([...document.querySelectorAll(".pk.open")].map(e => e.dataset.n));
+  $("pks").innerHTML = L.length ? L.slice(-400).reverse().map(pkHtml).join("") : "<p class=small>Nothing yet. Packets show here while APRS runs over VARA HF (also those from APRStac and Reticulum on the station), and what the monitor hears.</p>";
+  for (const n of open) { const e = document.querySelector(`.pk[data-n="${n}"]`); if (e) e.classList.add("open"); }
+}
+$("pks").onclick = e => { const d = e.target.closest(".pk"); if (d) d.classList.toggle("open"); };
+function drawLog() {
+  const S = shownS(), busy = $("busy").checked;
+  const L = LG.filter(l => S.has(l.src) && (busy || !/BUSY (ON|OFF)|IAMALIVE/.test(l.text)));
+  $("log").innerHTML = L.slice(-800).map(l => `<span class="${esc(l.src)}">${hm(l.t)} ${esc(l.src)}: ${esc(l.text)}</span>`).join("\n");
+  if ($("follow").checked) $("p-log").scrollTop = $("p-log").scrollHeight;
+}
+function drawSess() {
+  const S = J.mon.sessions || [];
+  $("sess").innerHTML = S.length ? S.map(s => `<div class="sess"><h3>${esc(s.caller)} → ${esc(s.answerer)} ${s.kind ? `<span class="proto VARA">${esc(s.kind)}</span>` : ""}</h3>` +
+    `<div class="small">${hm(s.start)}${s.ended ? " to " + hm(s.ended) + (s.why ? " (" + esc(s.why) + ")" : "") : " · going on, last heard " + ago(J.now - s.last) + " ago"} · ` +
+    `${s.bytes[0]} B from ${esc(s.caller)}, ${s.bytes[1]} B from ${esc(s.answerer)}</div>` +
+    (s.subjects.length ? `<div class="m"><b>Messages (subject)</b><pre>${s.subjects.map(esc).join("\n")}</pre></div>` : "") +
+    (s.b2f.length ? `<div class="m"><b>Winlink protocol</b><pre>${s.b2f.map(esc).join("\n")}</pre></div>` : "") +
+    (s.msgs.length ? `<div class="m"><b>What was sent</b>${s.msgs.slice(-60).map(m => `<pre><span class="dim">${hm(m.t)} ${esc(m.who)}:</span> ${esc(m.text)}</pre>`).join("")}</div>` : "") +
+    `</div>`).join("") : `<p class="small">No sessions heard yet${J.mon.on ? "" : ": start the monitor on the Filter and monitor tab"}.</p>`;
+}
+function drawHead() {
+  const a = J.aprs, w = J.winlink, m = J.mon;
+  $("paprs").textContent = "APRS over VARA HF: " + (a.on && a.hf ? (a.listen ? "listen only" : "on") : "off"); $("paprs").className = "pill " + (a.on && a.hf ? "on" : "off");
+  $("pwl").textContent = "Winlink: " + (w.on ? "on" : "off"); $("pwl").className = "pill " + (w.on ? "on" : "off");
+  $("pmon").textContent = "monitor: " + (m.on ? m.opts.bw + " Hz" : m.err ? "stopped" : "off"); $("pmon").className = "pill " + (m.on ? "on" : m.err ? "bad" : "off");
+  $("pfilt").textContent = "filter: " + (J.filter.on ? J.filter.low + "-" + J.filter.high + " Hz" + (J.filter.n1 || J.filter.n2 ? " + notch" : "") : "off"); $("pfilt").className = "pill " + (J.filter.on ? "on" : "off");
+  $("pfreq").textContent = J.freq ? (J.freq / 1e6).toFixed(4) + " MHz " + (J.mode || "") + (J.keyed ? " · TX" : "") : ""; $("pfreq").className = "pill " + (J.keyed ? "bad" : "off");
+}
+function drawSet() {
+  const F = J.filter, M = J.mon_set, m = J.mon;
+  const fs = JSON.stringify(F), editing = document.activeElement && document.activeElement.closest && document.activeElement.closest(".box");
+  if (fs !== fSeen && !editing) { fSeen = fs; $("fon").checked = F.on; $("flow").value = F.low; $("fhigh").value = F.high; $("n1").checked = F.n1; $("n1f").value = F.n1_f; $("n1w").value = F.n1_w;
+    $("n2").checked = F.n2; $("n2f").value = F.n2_f; $("n2w").value = F.n2_w; }
+  if (!filled) {
+    filled = true; $("fon").checked = F.on; $("flow").value = F.low; $("fhigh").value = F.high; $("n1").checked = F.n1; $("n1f").value = F.n1_f; $("n1w").value = F.n1_w;
+    $("n2").checked = F.n2; $("n2f").value = F.n2_f; $("n2w").value = F.n2_w; $("mbw").value = M.bw; $("mblind").checked = M.blind; $("mcalls").value = M.calls; mcpu();
+  }
+  $("fnow").textContent = J.fx.length ? "now: sox " + J.fx.join(" ") : "now: off (the audio goes to the modem untouched)";
+  $("mgo").hidden = m.on; $("mstop").hidden = !m.on; $("mgo").disabled = !J.mon_ok;
+  $("mst").textContent = !J.mon_ok ? "xara-monitor is not installed on the Pi" : m.on ? `running since ${hm(m.since)} (${m.opts.bw} Hz${m.opts.blind ? ", finds unknown stations" : ""})` +
+    (m.stats.frames != null ? ` · ${m.stats.tx || 0} transmissions, ${m.stats.frames_ok}/${m.stats.frames} frames decoded, ${m.stats.cq || 0} CQ` : "") + (m.lag ? ` · fell behind ${m.lag} times (audio dropped)` : "") : (m.err || "");
+  $("cl").innerHTML = J.clients.length ? J.clients.map(c => `${esc(c.name)}, connected ${ago(J.now - c.since)} ago`).join("<br>") : (J.aprs.on && J.aprs.hf ? "Only this Pi's APRS." : "APRS over VARA HF is off: Xara's KISS port is closed.");
+}
+function mcpu() { const b = +$("mbw").value, bl = $("mblind").checked;
+  $("mcpu").textContent = b === 500 ? "(about half of one of the Pi's 4 cores)" : bl ? "(at 2300 Hz this falls behind on the Pi: some audio is skipped)" : "(about one of the Pi's 4 cores)"; }
+$("mbw").onchange = $("mblind").onchange = mcpu;
+document.querySelectorAll("[data-pre]").forEach(b => b.onclick = () => { const [l, h] = b.dataset.pre.split(","); $("flow").value = l; $("fhigh").value = h; });
+$("fsave").onclick = async () => { const n = id => +$(id).value;
+  if (await post({ op: "filter", filter: { on: $("fon").checked, low: n("flow"), high: n("fhigh"), n1: $("n1").checked, n1_f: n("n1f"), n1_w: n("n1w"), n2: $("n2").checked, n2_f: n("n2f"), n2_w: n("n2w") } })) { msg("filter set"); filled = false; poll(); } };
+$("mgo").onclick = async () => { if (await post({ op: "mon_start", bw: +$("mbw").value, blind: $("mblind").checked, calls: $("mcalls").value })) poll(); };
+$("mstop").onclick = async () => { if (await post({ op: "mon_stop" })) poll(); };
+$("clear").onclick = async () => { if (confirm("Empty the packet list and the log?")) { if (await post({ op: "clear" })) { PK = []; LG = []; drawPk(); drawLog(); } } };
+document.querySelectorAll("#pkf input, #pause").forEach(x => x.onchange = drawPk); $("pkfind").oninput = drawPk;
+document.querySelectorAll("#lgf input").forEach(x => x.onchange = drawLog);
+async function poll() {
+  try {
+    J = await (await fetch("/api/vara?since=" + last, { headers: headers(), cache: "no-store" })).json(); J.now = Date.now() / 1000;
+    if (boot && J.boot !== boot) { boot = J.boot; last = 0; PK = []; LG = []; drawPk(); drawLog(); return poll(); }     // the bridge was restarted: numbers start again
+    boot = J.boot;
+    if (J.last < last) { PK = []; LG = []; }
+    last = J.last; $("dot").className = "dot ok";
+    if (J.items.length) { PK.push(...J.items); PK = PK.slice(-KEEP); drawPk(); }
+    if (J.logs.length) { LG.push(...J.logs); LG = LG.slice(-KEEP); drawLog(); }
+    drawHead(); drawSess(); drawSet();
+  } catch (e) { $("dot").className = "dot down"; }
+}
+poll(); setInterval(poll, 1500);
+</script>
+</body>
+</html>
