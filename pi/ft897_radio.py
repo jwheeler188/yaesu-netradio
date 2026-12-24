@@ -1,6 +1,9 @@
 """W5PL network radio - what differs between radios (used by ft897-netbridge.py).
 
 FT-897D (also FT-897, FT-857): Hamlib does the everyday commands, raw 5-byte CAT (read only) the meters and the status checks.
+It runs as Hamlib's plain FT-897 (1023), never as FT-897D (1043) or FT-857 (1022). Those two swap VFO A and B to read both each
+time rigctld opens the port, which it also does after every missed answer; once a read of the VFO has failed they no longer swap
+back, and the radio is left on the other VFO (seen 2026-12-23). 1023 never swaps by itself; line() below does A/B and split.
 FT-891: the bridge talks CAT text to it directly, through rigctld's raw command. Hamlib 4.5.5 can't do RIT, the repeater offset
 or split off on it, and copies VFO A to VFO B at every mode change. Apps (WSJT-X...) still go through Hamlib.
 Commands from Yaesu's "FT-891 CAT Operation Reference Book". Menu settings are only ever read, never written.
@@ -8,7 +11,7 @@ Commands from Yaesu's "FT-891 CAT Operation Reference Book". Menu settings are o
 import re, threading, time
 
 class FT897:
-    key = "ft897d"; name = "FT-897D"; model = 1043; models = (1043, 1023, 1022)
+    key = "ft897d"; name = "FT-897D"; model = 1023; models = (1043, 1023, 1022)
     baud = 38400; ptt = "RTS"; serial_hint = "the Digirig's CP2102 serial port"; baud_menu = "019 (CAT RATE)"
     min_hz, max_hz = 100_000, 470_000_000
     modes = ["LSB", "USB", "CW", "CWR", "AM", "FM", "WFM", "RTTY", "PKTUSB", "DLSB", "DCW", "DKB", "DSV", "DRX", "DFL", "DDV"]        # DLSB = software LSB through DIG, DCW = CW keyer through DIG, DKB = PSK31 / RTTY through DIG, DDV = FreeDV through DIG
@@ -17,7 +20,7 @@ class FT897:
     rigctld_args = []
     caps = {"vfo": True, "swap": False, "dcs": ["dcs", "dsql"], "offset": True, "reports": False, "power": None, "lsb": True, "voice": ["PKTUSB", "FM", "WFM", "AM", "DLSB", "DDV"]}
     problem = ""
-    def __init__(self, link): self.link = link
+    def __init__(self, link): self.link = link; self.vl = threading.RLock(); self.last_vfo = None
     def raw(self, cmd, n): return parse_raw(self.link.cmd(f"W \\0x00\\0x00\\0x00\\0x00\\0x{cmd:02X} {n}", raw=True), n)
     def tx_status(self):
         """0xF7 TX status: bit 7 = receiving. "rx", "tx", or None = no answer"""
@@ -45,6 +48,44 @@ class FT897:
         """The DIG menu (038), from the radio's memory, read only: 5 = USER-U, 4 = USER-L. None = could not be read."""
         b = parse_raw(self.link.cmd("W \\0x00\\0x78\\0x00\\0x00\\0xBB 2", raw=True), 2)
         return b[0] >> 5 if b else None
+    def vfo(self):
+        """"VFOA" / "VFOB" from the radio's memory (read only), None = no answer. Always asked, never remembered."""
+        for _ in range(2):
+            b = parse_raw(self.link.cmd("W \\0x00\\0x68\\0x00\\0x00\\0xBB 2", raw=True), 2)
+            if b: self.last_vfo = "VFOB" if b[0] & 1 else "VFOA"; return self.last_vfo
+        return None
+    def set_vfo(self, want):
+        """The radio can only swap A and B. So: at most one swap, only after it has said where it is, and checked afterwards."""
+        with self.vl:
+            cur = self.vfo()
+            if not cur: return -5
+            if cur == want: return 0
+            c = self.link.cmd("G TOGGLE")[0]
+            for _ in range(4):
+                time.sleep(0.05); cur = self.vfo()
+                if cur == want: return 0
+            return c or (-9 if cur else -5)
+    def line(self, line):
+        """VFO and split -> (code, values) like Hamlib's extended answers; None = a line left to Hamlib."""
+        t = line.split(); c = t[0] if t else ""
+        if c == "v": v = self.vfo(); return (0, {"VFO": v}) if v else (-5, {})
+        if c == "V": return (self.set_vfo(t[1]) if len(t) > 1 and t[1] in ("VFOA", "VFOB") else -1), {}
+        if c == "s":
+            r, v = self.link.cmd("s")
+            if r: return r, {}
+            on = v.get("Split") == "1"; cur = self.vfo() if on else self.last_vfo or "VFOA"
+            if not cur: return -5, {}
+            return 0, {"Split": "1" if on else "0", "TX VFO": self.other(cur) if on else cur}
+        if c == "S":                                      # split on: the VFO not on the display transmits. Off: the display stays where it is
+            if len(t) < 2 or t[1] not in ("0", "1"): return -1, {}
+            if t[1] == "1":
+                r = self.set_vfo(self.other(t[2])) if len(t) > 2 and t[2] in ("VFOA", "VFOB") else 0
+                if r: return r, {}
+            self.link.cmd("s")                            # (Hamlib skips the command if it thinks split is so already: let it look first)
+            return self.link.cmd("S 1 VFOB" if t[1] == "1" else "S 0 VFOA")[0], {}      # (this model only takes these two, whatever the display shows)
+        return None
+    @staticmethod
+    def other(v): return "VFOA" if v == "VFOB" else "VFOB"
 
 class Other(FT897):
     """A Hamlib model this program knows nothing about: no meters, no un-key check, no high-SWR shutdown."""

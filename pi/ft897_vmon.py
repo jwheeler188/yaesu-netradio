@@ -235,6 +235,8 @@ class KissProxy:
                     self.hub.frame("tx", name, kind, d, "not sent: APRS is in Listen only" if self.listen_only() else "")
         except OSError: pass
         for x in (c, up):
+            try: x.shutdown(socket.SHUT_RDWR)                      # (on Linux close() alone leaves it open while back() waits in recv: Xara takes 10 at most)
+            except OSError: pass
             try: x.close()
             except OSError: pass
         with self.l: self.conns.pop(k, None)

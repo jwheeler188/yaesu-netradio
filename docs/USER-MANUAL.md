@@ -264,7 +264,13 @@ Connected). On a narrow window the columns stack.
 - **LSB through the Digirig:** the radio stays in DIG with its dial 3 kHz below the carrier, and the Pi flips the audio. It is
   real LSB on the air. The panel shows the true LSB frequency, and the radio's own display shows 3 kHz less. It needs
   the voice client, and doesn't work with split or VFO A/B.
-- **VFO A/B, Split, Lock** are under Tune. **RIT** shows below the deck in SSB, CW and DIG; it can be set but not
+- **VFO A/B, Split, Lock** are under Tune. The bridge asks the radio which VFO it is on before each change and checks it
+  afterwards; if the radio doesn't answer, nothing is changed. With Split on, the VFO that isn't on the display transmits. An app
+  that sets a split frequency makes the radio go to its other VFO and back for a moment, so in WSJT-X "Fake It" is the better choice.
+- **If the frequency changes and nobody did it:** the bridge's log (`journalctl -u ft897-netbridge`) has a line "the dial changed
+  from ... to ..., not by a command through the bridge", and a "CAT: no answer" line for answers the radio missed. Changes are
+  noticed only while a panel or an app reads the frequency.
+- **RIT** shows below the deck in SSB, CW and DIG; it can be set but not
   read back (the 897 can't report it).
 - **FM** (this row replaces RIT in FM): repeater shift, offset, CTCSS tone, Tone/TSQL, DCS/DSQL, and **Simplex** (turns shift and tones off). The
   897 can't report these either, so the panel shows what was last set over CAT, and "?" until something sets them.

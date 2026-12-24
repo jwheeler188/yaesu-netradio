@@ -312,7 +312,7 @@ Service: `ft897-netbridge`. Remove: `pi/install.sh --remove`. Update: `git pull`
 ## FT-891 (since bridge 2026.11.25, not yet tried on a real one)
 
 `--radio ft891` (installer: `./install.sh --radio ft891`). What differs between radios is in `pi/ft897_radio.py`; the guide for testers is
-`START-HERE-FT-891.md`. Tests: `pi/tests/run_ft891.sh` runs the
+`START-HERE-FT-891.md`. Tests: `pi/tests/run_ft897.sh` runs the whole bridge against a pretend FT-897D (VFO, split, lost answers), `pi/tests/run_ft891.sh` runs the
 whole bridge and the real rigctld against `sim_ft891.py`, a pretend FT-891 made from Yaesu's CAT book (76 checks, Hamlib 4.5.5; the driver also with 4.7.2).
 The bridge speaks CAT text to the 891 itself (raw command through rigctld), because Hamlib 4.5.5 can't do RIT, the repeater offset or split off on it and
 copies VFO A to B at every mode change. PTT is CAT by default, so the radio's TX TOT menu is the backstop. Also for both radios: a radio that comes back

@@ -69,7 +69,7 @@ p.add_argument("--serial", default="", help="CAT serial device (default: FT-897D
 p.add_argument("--baud", type=int, default=0, help="CAT baud rate: must match the radio's CAT RATE menu (0 = FT-897D 38400; FT-891: found by asking)")
 p.add_argument("--ptt", default="", choices=["", "RTS", "DTR", "CAT"], help="how to key the radio (default: FT-897D with Digirig RTS, FT-891 CAT)")
 p.add_argument("--ptt-serial", default="", help="serial device for RTS / DTR keying, if it is not the CAT device")
-p.add_argument("--model", type=int, default=0, help="Hamlib rig model, only if it is not the usual one (1023 = FT-897, 1022 = FT-857)")
+p.add_argument("--model", type=int, default=0, help="Hamlib rig model, only if it is not the usual one (the FT-897, 897D and 857 all run as 1023)")
 p.add_argument("--rigctld", default="rigctld", help="rigctld program")
 p.add_argument("--rigctld-port", type=int, default=14533, help="internal rigctld port (127.0.0.1 only)")
 p.add_argument("--card", default="", help="ALSA device for the Digirig's sound card (default: first USB sound card, "
@@ -92,7 +92,7 @@ TX_RAW = os.environ.get("FT897_TX_RAW", "") if a.dummy else ""        # test mod
 FAKE = os.environ.get("FT897_FAKE_METERS", "") if a.dummy else ""      # test mode only: a file with {"freq", "split", "swr", "hi_swr"}
 RADIO = radios.pick(a.radio, a.model)
 VARAC = ft897_varac.Reader(a.varac_db)
-if not a.model: a.model = RADIO.model
+if not a.model or RADIO.key == "ft897d": a.model = RADIO.model      # (1043 and 1022 swap the VFOs by themselves: ft897_radio.py)
 if not a.ptt: a.ptt = RADIO.ptt
 if a.dummy: a.model = 1; a.card = a.card or "null"
 if RADIO.swr_level: acc.DEFAULT["swr"]["level"] = cfg["swr"]["level"] = RADIO.swr_level
@@ -2407,6 +2407,88 @@ def watchdog():
         if why: st["safety"] = {"why": why, "at": time.time()}; safety_unkey(why)
         request_step()
 
+# ---------------------------------------------------------------- CAT watch: missed answers and a dial that moves by itself
+# rigctld closes and reopens the serial port after a missed answer (RPRT -5, -6). Both are only logged: they are what one
+# needs to find out why a radio was somewhere else in the morning.
+MISS = {-5: "no answer from the radio", -6: "serial port error", -8: "garbled answer"}
+watch = {"l": threading.Lock(), "miss_at": 0.0, "missed": 0, "dial": 0, "dial_log": 0.0, "moved_at": 0.0, "moving": False}
+def cat_miss(code, cmd, who, waited=0.0):
+    if code not in MISS and not waited: return
+    now = time.time()
+    with watch["l"]:
+        watch["missed"] += 1
+        if now - watch["miss_at"] < 10: return             # an outage: one line every 10 s, with the count
+        n = watch["missed"]; watch["missed"] = 0; watch["miss_at"] = now
+    tx = "transmitting now" if st["keyed"] else f"last transmission ended {now - st['unkey_at']:.0f} s ago" if st["unkey_at"] else "no transmission yet"
+    what = f"gave up after {waited:.1f} s without an answer" if waited else MISS[code]
+    log(f"CAT: {what} to {cmd[:40]!r} for {who} ({n} since the last such line; {tx})")
+def dial_moving():
+    """Called before a command that changes the dial: what the radio shows next is no surprise."""
+    watch["moved_at"] = time.time(); watch["moving"] = True
+def dial_seen(hz):
+    """Every frequency read from the radio, by the panel or an app."""
+    now = time.time()
+    if st["keyed"] or now - st["unkey_at"] < 1: return     # (with split or a repeater shift it shows the transmit frequency then)
+    with watch["l"]:
+        was = watch["dial"]; ours = watch["moving"] or now - watch["moved_at"] < 3; watch["moving"] = False
+        if hz < 30_000 or hz == was: return
+        if not was or ours: watch["dial"] = hz; return
+        if now - watch["dial_log"] < 10: return            # someone turns the dial: one line every 10 s
+        watch["dial"] = hz; watch["dial_log"] = now
+    log(f"the dial changed from {was / 1e6:.5f} to {hz / 1e6:.5f} MHz, not by a command through the bridge (turned or pressed at the radio, or a fault)")
+
+# Work that needs the radio on its other VFO for a moment holds this; everything else waits at pass_gate(), except un-keying.
+vfo_gate = threading.RLock()
+def pass_gate():
+    with vfo_gate: pass
+def split_tx(hz=None, md=None):
+    """Frequency and / or mode of the VFO that transmits in split, which the radio can only set by going there and back."""
+    with vfo_gate:
+        time.sleep(0.25)                                   # let a command that is under way finish
+        if st["keyed"]: return -9
+        c, v = rig.cmd("s")
+        if c: return c
+        if v["Split"] != "1": return -9
+        tx = v["TX VFO"]; home = radio.other(tx); dial_moving(); c = radio.set_vfo(tx)
+        if not c:
+            if md: c = rig.cmd(f"M {md} 0")[0]
+            if hz and not c:
+                c = rig.cmd(f"F {hz}")[0]
+                if not c: st["vfo_freq"][tx] = hz
+        for _ in range(5):                                 # back, whatever happened
+            dial_moving(); b = radio.set_vfo(home)
+            if not b: break
+            time.sleep(0.5)
+        if b: log(f"CAT: could not return to {home} after setting the split frequency: check the radio's display")
+        return c or b
+VFO_CMDS = {"V": "V", "\\set_vfo": "V", "v": "v", "\\get_vfo": "v", "S": "S", "\\set_split_vfo": "S", "s": "s", "\\get_split_vfo": "s", "I": "I", "\\set_split_freq": "I",
+            "i": "i", "\\get_split_freq": "i", "X": "X", "\\set_split_mode": "X", "x": "x", "\\get_split_mode": "x", "K": "K", "\\set_split_freq_mode": "K", "k": "k", "\\get_split_freq_mode": "k"}
+VFO_NAMES = {"V": "set_vfo", "v": "get_vfo", "S": "set_split_vfo", "s": "get_split_vfo", "I": "set_split_freq", "i": "get_split_freq", "X": "set_split_mode", "x": "get_split_mode",
+             "K": "set_split_freq_mode", "k": "get_split_freq_mode"}
+def vfo_answer(text):
+    """An app's VFO or split command on the FT-897, answered by the bridge instead of Hamlib. None = not one of those."""
+    s = text.strip(); ext = s[:1] if s[:1] in "+;|," else ""; t = s.lstrip("+;|,").split(); k = VFO_CMDS.get(t[0]) if t else None
+    if not k or not KNOWN or RADIO.key != "ft897d": return None
+    arg = t[1:]; vals = []; c = 0
+    try:
+        if st["keyed"] and k in "VSIXK": c = -9
+        elif k == "V" and arg[:1] == ["currVFO"]: pass
+        elif k in "VS": c = rig.cmd(" ".join([k, *arg]))[0]
+        elif k in "vs": c, v = rig.cmd(k); vals = list(v.items())
+        elif k == "I": c = split_tx(hz=int(float(arg[-1])))
+        elif k == "X": c = split_tx(md=re.fullmatch(r"[A-Z]+", arg[0])[0])
+        elif k == "K": c = split_tx(hz=int(float(arg[0])), md=re.fullmatch(r"[A-Z]+", arg[1])[0])
+        else:
+            c, v = rig.cmd("s"); hz = st["vfo_freq"].get(v.get("TX VFO"), 0)
+            if not c and v["Split"] != "1": c, w = rig.cmd("f"); hz = int(float(w.get("Frequency", 0)))
+            if not c and k in "ik": c = 0 if hz else -9; vals.append(("TX Frequency", str(hz)))       # (known once the bridge or the panel has seen that VFO)
+            if not c and k in "xk": c, w = rig.cmd("m"); vals += [("TX Mode", w.get("Mode", "")), ("TX Passband", w.get("Passband", "0"))]
+    except (ValueError, IndexError, TypeError, KeyError): c = -1
+    if c: vals = []
+    if not ext: return "".join(v + "\n" for _, v in vals) if vals else f"RPRT {c}\n"
+    sep = "\n" if ext == "+" else ext
+    return sep.join([f"{VFO_NAMES[k]}: {' '.join(arg)}".rstrip() if arg else VFO_NAMES[k] + ":", *(f"{a_}: {b_}" for a_, b_ in vals), f"RPRT {c}"]) + "\n"
+
 # ---------------------------------------------------------------- CAT proxy (Hamlib rigctld protocol)
 def ptt_value(line):
     """'T 1', 'T VFOA 1', '\\set_ptt 1', '+\\set_ptt VFOA 0' -> True/False; anything else -> None"""
@@ -2465,6 +2547,7 @@ def cat_client(c, addr):
     with lock: st["cat_clients"][name] = {"sock": c, "up": up, "ip": ip, "since": time.time()}
     done = threading.Event()
     pending = []                                       # PTT-on commands waiting for rigctld's answer
+    asked = {"cmd": "", "at": 0.0}                     # the last command passed on, until something comes back
 
     def downstream():                                  # rigctld -> app
         tail = b""
@@ -2472,6 +2555,13 @@ def cat_client(c, addr):
             while True:
                 d = up.recv(65536)
                 if not d: break
+                q = asked["cmd"]; asked["cmd"] = ""
+                if q:
+                    m_ = re.search(rb"RPRT (-\d+)", d)
+                    if m_: cat_miss(int(m_[1]), q, name)
+                    elif tok0(q) in ("f", "\\get_freq"):
+                        m_ = re.search(rb"(?:^|Frequency: )(\d+)", d)
+                        if m_: dial_seen(int(m_[1]))
                 if pending:
                     tail = (tail + d)[-256:]
                     i = tail.find(b"RPRT ")
@@ -2562,12 +2652,20 @@ def cat_client(c, addr):
                     why = acc.reason(int(tok[-1].split(".")[0]))      # moving while transmitting: not into a locked band
                     if why: log(f"{name}: frequency refused while transmitting: {why}"); c.sendall(b"RPRT -9\n"); continue
                     if not st["rig"].get("split"): st["tx_hz"] = int(tok[-1].split(".")[0])
+                if v is not False: pass_gate()
+                ans = vfo_answer(text)
+                if ans is not None: c.sendall(ans.encode()); continue
                 rpt_track(text)                                 # (an app that sets shift or tones itself)
+                if tok0(text) in ("F", "\\set_freq", "G", "\\vfo_op", "E", "\\set_mem"): dial_moving()
+                asked["cmd"] = text.strip(); asked["at"] = time.time()
                 up.sendall(line + b"\n")
                 if v is False: set_keyed(False, name)
     except OSError: pass
+    if asked["cmd"] and not done.is_set() and time.time() - asked["at"] > 0.5: cat_miss(0, asked["cmd"], name, time.time() - asked["at"])
     done.set()
     for s in (c, up):
+        try: s.shutdown(socket.SHUT_RDWR)                   # (close() alone leaves it open while downstream() waits in recv: one thread, here and in rigctld, for good)
+        except OSError: pass
         try: s.close()
         except OSError: pass
     if a.verbose: log(f"CAT client {name} disconnected")
@@ -4883,6 +4981,11 @@ class Rig:
         if self is rig and KNOWN and RADIO.key == "ft891" and not raw:
             r = radio.line(line)
             if r is not None: return r
+        if self is rig and KNOWN and RADIO.key == "ft897d" and not raw:
+            if line[:2] in ("V ", "S "): dial_moving()
+            pass_gate(); r = radio.line(line)
+            if r is not None: return r
+        if line[:2] in ("F ", "G "): dial_moving()
         if FAKE and fake_dead(): return b"" if raw else (0, {}) if line[1:2] == " " and line[0].isupper() and line[0] != "W" else (-5, {})
         with self.l:
             for attempt in (1, 2):
@@ -4903,6 +5006,8 @@ class Rig:
                         k, sep, v = ln.partition(": ")
                         vals[k if sep else "value"] = v if sep else k
                     if tracked and code == 0: rpt_track(line)
+                    if code: cat_miss(code, line, "the bridge")
+                    elif line == "f" and vals.get("Frequency", "").split(".")[0].isdigit(): dial_seen(int(vals["Frequency"].split(".")[0]))
                     if code == 0 and line[:2] == "F " and line[2:].split(".")[0].isdigit(): st["tuned"] = int(line[2:].split(".")[0])
                     return code, vals
                 except (OSError, ValueError, IndexError):
