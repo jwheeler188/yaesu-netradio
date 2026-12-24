@@ -88,7 +88,7 @@ Untested so far: reports welcome. Needs a PipeWire or PulseAudio desktop (Ubuntu
 
 Open **http://192.168.1.50:8080** (your Pi's address) in any browser: Mac, Windows, Linux, phone.
 
-- **Frequency:** scroll a digit or click its upper/lower half to tune it. The ← → keys tune by the selected step.
+- **Frequency:** click a digit's upper/lower half to tune it (scrolling doesn't tune). The ← → keys tune by the selected step.
   You can also type a frequency (14.250 = MHz) or use the band buttons. Each band remembers your last frequency
   and mode in this browser.
 - **Other controls:** mode, VFO A/B, Split, dial Lock, and RIT. RIT can be set but not read back: the 897 can't

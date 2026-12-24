@@ -36,7 +36,7 @@ header h1 { font-size: 18px; margin: 0; letter-spacing: .02em; }
 .freq { font: 600 46px/1.1 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--lcdtext); margin-top: 6px;
   white-space: nowrap; letter-spacing: .02em; }
 @media (max-width: 420px) { .freq { font-size: 34px; } }
-.freq .d { cursor: ns-resize; padding: 0 1px; border-radius: 3px; }
+.freq .d { cursor: pointer; padding: 0 1px; border-radius: 3px; }
 .freq .d:hover { background: rgba(141,255,176,.12); }
 .freq .sep { opacity: .6; }
 .freq .lo { opacity: .55; }
@@ -334,7 +334,7 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
           </select><button data-step="1" aria-label="Tune up">▶</button></div>
         <div class="drow"><input id="fin" class="f" placeholder="MHz, e.g. 14.250" inputmode="decimal"><button id="fset">Set</button></div>
         <div class="drow"><button id="va">A</button><button id="vb">B</button><button id="vswap" hidden title="Swaps VFO A and VFO B">A ⇄ B</button><button id="vsplit">Split</button><button id="vlock" title="Front-panel dial lock">Lock</button></div>
-        <div class="hint" id="tunehint">Scroll or click a digit to tune it · ← → step · hold Space to talk</div>
+        <div class="hint" id="tunehint">Click a digit's top or bottom half to tune it · ← → step · hold Space to talk</div>
       </div>
       <div class="dcol"><h2>Band</h2><div class="bgrid" id="bands"></div></div>
       <div class="dcol"><h2>Mode</h2><div class="bgrid" id="modes"></div></div>
@@ -799,11 +799,7 @@ function setFreq(hz, now) {
   clearTimeout(sendTimer);
   sendTimer = setTimeout(() => cmd({ a: "freq", hz }), now ? 0 : 120);
 }
-$("freq").addEventListener("wheel", e => {
-  const d = e.target.closest(".d"); if (!d) return; e.preventDefault();
-  const p = Math.max(1, +d.dataset.p);
-  setFreq(curFreq() + (e.deltaY < 0 ? 1 : -1) * 10 ** p);
-}, { passive: false });
+// clicks only: scrolling over the digits tuned the radio by accident
 $("freq").addEventListener("click", e => {
   const d = e.target.closest(".d"); if (!d) return;
   const r = d.getBoundingClientRect(), up = e.clientY < r.top + r.height / 2;
@@ -1746,7 +1742,7 @@ function cwRender(on) {
   $("cwbox").hidden = !on;
   if (on) { const box = $("wfkb"); box.hidden = false; while (box.children.length < 1) box.appendChild(document.createElement("i")); while (box.children.length > 1) box.lastChild.remove(); box.firstChild.style.left = S.cw.pitch / WF.fmax * 100 + "%"; }
   else if (!kbOn() && !flOn()) $("wfkb").hidden = true;
-  $("tunehint").textContent = on ? "Scroll or click a digit to tune it · ↑ ↓ step · Space / ← → key the radio" : "Scroll or click a digit to tune it · ← → step · hold Space to talk";
+  $("tunehint").textContent = on ? "Click a digit's top or bottom half to tune it · ↑ ↓ step · Space / ← → key the radio" : "Click a digit's top or bottom half to tune it · ← → step · hold Space to talk";
   $("pttinfo").dataset.cw = on ? "1" : "";
   if (!on) { if (Object.keys(CW.held).length) cwRelease(); return; }
   const c = S.cw, act = document.activeElement;

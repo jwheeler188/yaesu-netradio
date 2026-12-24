@@ -244,7 +244,7 @@ Connected). On a narrow window the columns stack.
 
 ### 5.2 Frequency, mode, VFO
 
-- **Frequency:** scroll a digit or click its upper or lower half. ← → tune by the chosen step. You can also type a
+- **Frequency:** click a digit's upper or lower half (scrolling over it doesn't tune the radio). ← → tune by the chosen step. You can also type a
   frequency (14.250 = MHz) and press Set. Each band button remembers your last frequency and mode in that browser. In the Pi's own modes (fldigi, PSK/RTTY,
   CW keyer, SSTV, Receive) a band button keeps that mode: it goes to where you last were in that mode on the band, else to
   the band's usual frequency for it (the PSK31 frequencies for PSK/RTTY, fldigi and Receive, e.g. 14.070 MHz; the CW end for
