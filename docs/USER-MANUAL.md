@@ -91,7 +91,7 @@ The radio and Digirig stay at home, plugged into a Raspberry Pi. From any comput
 ### 3.2 The Raspberry Pi
 
 Any other Debian or Ubuntu computer works the same way (the installer only needs apt, systemd and ALSA); read "Pi" as
-that computer. Windows and macOS can't run the bridge: it needs Linux's ALSA sound system and loopback sound card.
+that computer. macOS can't run the bridge. For Windows there is a test version with fewer modes: [WINDOWS.md](WINDOWS.md).
 
 1. Plug the Digirig's USB cable into the Pi.
 2. Get the project onto the Pi: `git clone https://github.com/jwheeler188/yaesu-netradio`
@@ -270,6 +270,8 @@ Connected). On a narrow window the columns stack.
 - **If the frequency changes and nobody did it:** the bridge's log (`journalctl -u ft897-netbridge`) has a line "the dial changed
   from ... to ..., not by a command through the bridge", and a "CAT: no answer" line for answers the radio missed. Changes are
   noticed only while a panel or an app reads the frequency.
+- **Radio locked** (menu 054 LOCK MODE on ALL, FT-897D): it refuses every mode change, but its frequency can still be set from
+  here. APRS, Winlink and the digital modes start all the same if the radio is already in DIG; else unlock it first.
 - **RIT** shows below the deck in SSB, CW and DIG; it can be set but not
   read back (the 897 can't report it).
 - **FM** (this row replaces RIT in FM): repeater shift, offset, CTCSS tone, Tone/TSQL, DCS/DSQL, and **Simplex** (turns shift and tones off). The
@@ -770,6 +772,9 @@ APRS has **its own page**, `http://<Pi address>:8080/aprs`: the **APRS** part of
 - Not yet: worldwide offline maps (Protomaps), a second receiver for APRS in the background, weather and HF APRS.
 
 
+**On HF, over VARA.** APRS can also run on the VARA modem (section 5.23). If VARA is running, **▶ Start** next to APRS switches APRS on on it
+and the frequency stays as it is. If it isn't, and the Link in the APRS page's Settings is VARA HF, Start starts both on the APRS page's own frequency.
+
 ### 5.16 VarAC log (read only)
 
 **VarAC log** (next to the APRS page button) opens a page that shows VarAC's own database on the Pi, read only: chat grouped by
@@ -1060,6 +1065,26 @@ AM, the receive-only mode, or while APRS, Winlink or the packet terminal has the
   reads upright (on the few that scroll up it comes out upside down). In LSB the Pi turns the audio over, as for LSB voice.
   Tested by reading back what went to the radio, tone by tone, and decoding the CW.
 
+### 5.23 VARA modem (HF and FM)
+
+Xara, the VARA-compatible modem, can be started by itself and then used for several things. Pick **HF** or **FM** next to **VARA** under the
+radio display and press **▶ Start**. Its settings are on the **📡 VARA page**, Modem tab:
+
+- **Frequency:** its own, for HF and FM each. Left empty, the radio stays where it is.
+- **Call sign, transmit level, Listen only.** Listen only is on until you untick it: nothing can be sent then. HF's level and Listen only are the
+  same settings as on the APRS page.
+- **Bandwidth:** HF is always 500 Hz, the width at which Xara waits for a clear channel before it sends a packet. FM: narrow or wide, the same as everyone else there.
+
+Then, under **Use it for**:
+
+- **APRS:** on and off while the modem keeps running, on the same frequency.
+- **Winlink:** stops this modem and starts Winlink with its own on the same band (section 5.14).
+- **Monitor:** other stations' VARA HF sessions; it never transmits.
+- **Other programs** connect to Xara's KISS port, 8100, on the Pi itself. The list shows who is connected.
+
+**Stop APRS** leaves VARA running if you started VARA itself, or if a program is connected to it. **■ Stop** next to VARA stops everything on it.
+After a restart of the bridge VARA stays off until you start it. **Take control** on another computer also stops it.
+
 ## 6. Audio settings reference
 
 All audio settings live in the **voice client** on your laptop. They're remembered in `~/.ft897-audio.json` and
@@ -1320,7 +1345,7 @@ passwords before posting.**
 - Levels, squelch thresholds and drive defaults come from one radio; calibrate yours (section 4).
 - The band edges, scan segments and band plan are US only.
 - Neural noise reduction is Mac only. Windows voice and the FT-891 are untested.
-- Only Hamlib 4.5.5 has been tested. Other versions may answer the raw meter reads differently.
+- Only Hamlib 4.5.5 has been tested with a real radio (on Windows 4.7.2, with a pretend radio). Other versions may answer the raw meter reads differently.
 - The web panel isn't encrypted. Use it only on your own network or over a VPN.
 
 ## 13. Yaesu CAT documentation

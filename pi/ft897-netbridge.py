@@ -22,10 +22,14 @@ and new ones from other computers are refused until that computer releases it (o
 Whoever is using the radio is asked first. The administration page (/admin) sets the passwords, the bands and ranges
 where transmitting is locked, and the high-SWR shutdown (ft897_access.py).
 """
-import argparse, array, collections, datetime, shutil, fcntl, json, math, os, queue, re, signal, socket, statistics, struct, subprocess, sys, threading, time, glob, urllib.parse
+import argparse, array, collections, datetime, shutil, json, math, os, queue, re, signal, socket, statistics, struct, subprocess, sys, threading, time, glob, urllib.parse
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from http.cookies import SimpleCookie, CookieError
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ft897_win as win
+from ft897_win import WIN
+if WIN: fcntl = None; win.patient_replace()
+else: import fcntl
 import ft897_access as acc
 from ft897_lsb import Invert, PIVOT
 import ft897_cw as cwm
@@ -62,7 +66,7 @@ p.add_argument("--cat-port", type=int, default=4533, help="TCP port for CAT (Ham
 p.add_argument("--audio-port", type=int, default=4534, help="TCP port for ft897-audio.py")
 p.add_argument("--web-port", type=int, default=8080, help="TCP port for the web control panel (0 = off)")
 p.add_argument("--tls-port", type=int, default=8443, help="TCP port for the same panel over HTTPS (needed for the webcam in SSTV; 0 = off)")
-p.add_argument("--bind", default="0.0.0.0", help="address to listen on (0.0.0.0 = all networks)")
+p.add_argument("--bind", default="127.0.0.1" if WIN else "0.0.0.0", help="address to listen on (0.0.0.0 = all networks, 127.0.0.1 = this computer only)")
 p.add_argument("--radio", default="", choices=["", *radios.RADIOS], help="which radio (default: ft897d, or the one --model belongs to)")
 p.add_argument("--serial", default="", help="CAT serial device (default: FT-897D the Digirig's CP2102, 10c4:ea60; FT-891 the radio's own "
                "USB, CP2105 10c4:ea70, first port)")
@@ -70,10 +74,11 @@ p.add_argument("--baud", type=int, default=0, help="CAT baud rate: must match th
 p.add_argument("--ptt", default="", choices=["", "RTS", "DTR", "CAT"], help="how to key the radio (default: FT-897D with Digirig RTS, FT-891 CAT)")
 p.add_argument("--ptt-serial", default="", help="serial device for RTS / DTR keying, if it is not the CAT device")
 p.add_argument("--model", type=int, default=0, help="Hamlib rig model, only if it is not the usual one (the FT-897, 897D and 857 all run as 1023)")
-p.add_argument("--rigctld", default="rigctld", help="rigctld program")
+WIN_RIG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "hamlib", "bin", "rigctld.exe")
+p.add_argument("--rigctld", default=WIN_RIG if WIN and os.path.exists(WIN_RIG) else "rigctld", help="rigctld program")
 p.add_argument("--rigctld-port", type=int, default=14533, help="internal rigctld port (127.0.0.1 only)")
 p.add_argument("--card", default="", help="ALSA device for the Digirig's sound card (default: first USB sound card, "
-               "as plughw:CARD=...,DEV=0); 'null' for a test without a radio")
+               "as plughw:CARD=...,DEV=0; on Windows part of its name); 'null' for a test without a radio")
 p.add_argument("--rate", type=int, default=48000, help="audio sample rate")
 p.add_argument("--stall", type=float, default=1.5, help="un-key if TX audio from the laptop stops for this long (s)")
 p.add_argument("--no-audio-check", action="store_true", help="allow keying with no laptop audio link (e.g. CW keyer "
@@ -88,6 +93,7 @@ p.add_argument("--pat-port", type=int, default=8092, help="TCP port for Pat's ma
 p.add_argument("--dummy", action="store_true", help="test mode: Hamlib dummy rig, ALSA null audio, no radio needed")
 p.add_argument("-v", "--verbose", action="store_true", help="log PTT, frequency changes and connections")
 a = p.parse_args()
+if WIN and not sys.flags.utf8_mode: sys.exit("start it with  python -X utf8  (the start script does)")
 TX_RAW = os.environ.get("FT897_TX_RAW", "") if a.dummy else ""        # test mode only: a file that gets the transmit audio
 FAKE = os.environ.get("FT897_FAKE_METERS", "") if a.dummy else ""      # test mode only: a file with {"freq", "split", "swr", "hi_swr"}
 RADIO = radios.pick(a.radio, a.model)
@@ -98,6 +104,7 @@ if a.dummy: a.model = 1; a.card = a.card or "null"
 if RADIO.swr_level: acc.DEFAULT["swr"]["level"] = cfg["swr"]["level"] = RADIO.swr_level
 acc.DEFAULT["bands"][:] = [b for b in acc.DEFAULT["bands"] if b["lo"] < RADIO.max_hz]
 cfg["bands"] = [b for b in cfg["bands"] if b["lo"] < RADIO.max_hz]
+if WIN: a.tls_port = 0                           # (needs openssl; on this computer itself http://127.0.0.1 is enough for the webcam)
 if a.ptt == "CAT": a.ptt = "RIG"                # rigctld's word for it
 
 FRAME_MS = 20
@@ -106,9 +113,18 @@ PREBUF = FRAME * 8      # TX jitter buffer: start playing at 160 ms queued (Wi-F
 TXMAX_EXTRA = a.rate * 2 * 250 // 1000          # drop TX audio queued beyond the buffer + 250 ms (latency cap)
 
 _log_lock = threading.Lock()
+winlog = win.Log(os.path.join(win.STATE, "test.log" if a.dummy else "bridge.log")) if WIN else None
+guard = win.Guard(lambda m: log(m)) if WIN else None
 def log(msg):
-    with _log_lock: print(f"{datetime.datetime.now(datetime.timezone.utc):%Y-%m-%d %H:%M:%S} {msg}", flush=True)
+    line = f"{datetime.datetime.now(datetime.timezone.utc):%Y-%m-%d %H:%M:%S} {msg}"
+    if winlog: return winlog.put(line)
+    with _log_lock: print(line, flush=True)
+def listen_on(port, n):
+    """A listening socket. Windows' SO_REUSEADDR would let a second bridge take the same port."""
+    srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE if WIN else socket.SO_REUSEADDR, 1)
+    srv.bind((a.bind, port)); srv.listen(n); return srv
 
+def shm_file(name): return win.volatile(name) if WIN else "/dev/shm/" + name      # outlives the bridge, not the computer
 lock = threading.RLock()
 st = {"keyed": False, "keyed_by": None, "key_ts": 0.0, "audio": None, "audio_addr": None, "last_frame": 0.0,
       "last_audio": 0.0, "txq": bytearray(), "playing": False, "rig_ok": False, "freq": None, "tuned": None,
@@ -205,6 +221,7 @@ def find_serial():
 
 def find_card():
     if a.card: return a.card
+    if WIN: return win.find_card(log)
     for d in sorted(glob.glob("/proc/asound/card[0-9]*")):
         if os.path.exists(d + "/usbid"):
             with open(d + "/id") as f: return f"plughw:CARD={f.read().strip()},DEV=0"
@@ -234,13 +251,17 @@ def rig_loop():
                 if baud: log(f"{RADIO.name} found on {dev} at {baud} baud")
                 else:
                     log(f"no {RADIO.name} answers on {dev}: is it on? (tried every CAT RATE)"); time.sleep(5); continue
+            if WIN: dev = win.com_path(dev)
             cmd += ["-r", dev, "-s", str(baud), "-P", a.ptt] + RADIO.rigctld_args
             if a.ptt != "RIG": cmd += ["-p", a.ptt_serial or dev]
         log("starting " + " ".join(cmd))
         try:
-            rig_proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            rig_proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, creationflags=0x08000000 if WIN else 0)     # (no window of its own: Ctrl-C is for the bridge, which un-keys first)
         except FileNotFoundError:
-            log(f"{a.rigctld} not found: sudo apt install libhamlib-utils"); time.sleep(10); continue
+            log(f"{a.rigctld} not found: " + ("run windows/install.ps1 again" if WIN else "sudo apt install libhamlib-utils")); time.sleep(10); continue
+        if WIN:
+            if not win.tie(rig_proc): log("SAFETY: rigctld could not be tied to the bridge (the guard still watches it)")
+            if dev: guard.set_rig(rig_proc.pid, a.ptt, a.baud or RADIO.baud, RADIO.unkey, a.ptt_serial or dev)
         threading.Thread(target=rig_ready, daemon=True).start()
         for line in rig_proc.stdout:
             line = line.rstrip()
@@ -248,6 +269,9 @@ def rig_loop():
         rc = rig_proc.wait()
         with lock: st["rig_ok"] = False
         log(f"rigctld stopped (exit {rc}): restarting in 3 s")
+        if WIN and dev:                            # (Linux lets go of RTS when the port closes; here it is done, not assumed)
+            e = win.let_go(a.ptt_serial or dev, a.ptt, a.baud or RADIO.baud, RADIO.unkey)
+            if e: log(f"SAFETY: could not make sure that the radio is un-keyed: {e}")
         time.sleep(3)
 
 def rig_cmd(line, timeout=3.0):
@@ -329,9 +353,9 @@ def safety_unkey(why):
     set_keyed(False, None, "safety")
 
 # ---------------------------------------------------------------- software LSB (mode "DLSB" to the panel; ft897_lsb.py)
-LSB_FILE = "/dev/shm/ft897-lsb.json" if RADIO.caps["lsb"] and os.path.isdir("/dev/shm") and not a.dummy else ""      # survives a restart of the bridge, not of the Pi
+LSB_FILE = shm_file("ft897-lsb.json") if RADIO.caps["lsb"] and (WIN or os.path.isdir("/dev/shm")) and not a.dummy else ""      # survives a restart of the bridge, not of the Pi
 inv_rx, inv_tx = Invert(), Invert()
-RPT_FILE = "/dev/shm/ft897-rpt.json" if not RADIO.caps["reports"] and os.path.isdir("/dev/shm") and not a.dummy else ""
+RPT_FILE = shm_file("ft897-rpt.json") if not RADIO.caps["reports"] and (WIN or os.path.isdir("/dev/shm")) and not a.dummy else ""
 def rpt_save():
     if not RPT_FILE: return
     try:
@@ -395,7 +419,7 @@ def dig_upper():
 def radio_mode_busy():
     """APRS or a Winlink radio link owns the radio and its audio link: a panel mode must not start under it (it would leave
     Dire Wolf / the modem attached, retuned, its transmissions refused). -> "" or why not."""
-    if ap_running(): return "stop APRS first: it has the radio"
+    if ap_running(): return f"stop {ap_name()} first: it has the radio"
     if wl_radio(): return "stop Winlink first: it has the radio"
     if pk_running(): return "stop the packet terminal first: it has the radio"
     return ""
@@ -455,7 +479,7 @@ def lsb_resume():
         except OSError: pass
 
 # ---------------------------------------------------------------- CW through DIG (mode "DCW" to the panel; ft897_cw.py)
-CW_SHM = "/dev/shm/ft897-cw.json" if RADIO.caps["lsb"] and os.path.isdir("/dev/shm") and not a.dummy else ""
+CW_SHM = shm_file("ft897-cw.json") if RADIO.caps["lsb"] and (WIN or os.path.isdir("/dev/shm")) and not a.dummy else ""
 CW_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cw.json")
 CWDEF = {"wpm": 20, "pitch": 700, "hang": 0.8, "level": -6.0, "farns": 0, "auto": True}
 CWR = {"wpm": (5, 50), "pitch": (300, 2700), "hang": (0.2, 3.0), "level": (-30.0, 0.0), "farns": (0, 50)}
@@ -1110,7 +1134,7 @@ def sv_heard(rx):
     if lines >= 16:
         n = sv_store(rx.rows, rx.mode); log(f"SSTV: {svm.MODES[rx.mode][3]} picture received ({lines} of {rx.hgt} lines{', header missed' if rx.joined else ''})" + (f": {n}" if n else ""))
 sv_rx = svm.SstvRx(on_done=sv_heard)
-SVL_FILE = "/dev/shm/ft897-svl.json" if RADIO.caps["lsb"] and os.path.isdir("/dev/shm") and not a.dummy else ""   # SSTV in LSB: the dial is 3 kHz low
+SVL_FILE = shm_file("ft897-svl.json") if RADIO.caps["lsb"] and (WIN or os.path.isdir("/dev/shm")) and not a.dummy else ""   # SSTV in LSB: the dial is 3 kHz low
 def svl_mark(on):
     with lock: st["svl"] = on; inv_rx.reset(); inv_tx.reset()
     try:
@@ -1267,7 +1291,7 @@ def wf_why_not():
     if not RADIO.caps["lsb"]: return "this radio has no waterfall ID yet"
     if a.rate != 48000: return "the waterfall ID needs the 48 kHz audio rate"
     if st["rx"]: return "not in the receive-only mode"
-    if ap_running() or wl_radio() or pk_running(): return "not while APRS, Winlink or the packet terminal has the radio"
+    if ap_running() or wl_radio() or pk_running(): return "not while VARA, APRS, Winlink or the packet terminal has the radio"
     if st["rig"].get("mode") not in ("PKTUSB", "FM"): return "the radio must be in DIG (voice, CW keyer, PSK/RTTY, fldigi, FreeDV or SSTV) or FM"
     if not my_call(): return "set your call sign first (APRS, Winlink or Packet): the waterfall ID always ends with it in CW"
     return ""
@@ -1955,7 +1979,7 @@ def sched_load():
         sched["status"] = {k: v for k, v in (d.get("status") or {}).items() if isinstance(v, dict) and "@" in k}
         sched["log"].extend(str(x) for x in (d.get("log") or [])[-200:])
         if isinstance(d.get("prev"), dict): sched["prev"] = d["prev"]
-    elif not a.dummy: sched["entries"] = sch.defaults()             # first time: the weather fax defaults (tests add them themselves)
+    elif not a.dummy: sched["entries"] = sch.defaults(); sched["paused"] = WIN             # (on Windows nothing retunes the radio until it is asked for) first time: the weather fax defaults (tests add them themselves)
     if rxset["sched"]:                                               # the old weather fax schedule moves in here
         for x in rxset["sched"]:
             sched["entries"].append({"id": x["id"] or sch.new_id(), "on": x["on"], "what": "fax", "name": f"{x['station'] or 'Weather fax'}",
@@ -1983,7 +2007,7 @@ def sched_busy(warned=False):
     if st["owner"] and not (run and run.get("owner") == st["owner"]): return f"{label_of(st['owner'])} has control"
     if st["lsb"] or st["cw"] or st["kb"] or st["sv"] or st["fl"] or st["dv"]: return "a data mode is on"
     if st["rx"] and ours not in RX_KINDS and not rx_idle(): return "a weather fax chart is coming in"
-    if ap_running() and ours != "aprs": return "APRS is running"
+    if ap_running() and ours != "aprs": return f"{ap_name()} is running"
     u = st["user_at"]
     if u > sched["resume_at"] and time.time() - u < 600 and not (run and u <= run["started"]): return "someone used the controls in the last 10 minutes"
     return ""
@@ -1991,14 +2015,14 @@ def sched_in_use():
     """What a scheduled run would stop now and put back afterwards, in words (for the warning and the log)."""
     L = []
     if st["rx"]: L.append(RX_WORDS.get(rxset["kind"], "receive mode") + (" (a chart is coming in)" if not rx_idle() else ""))
-    if ap_running(): L.append("APRS")
+    if ap_running(): L.append(ap_name())
     for k, w in (("fl", "fldigi"), ("dv", "FreeDV"), ("kb", "PSK31 / RTTY"), ("cw", "the CW keyer"), ("sv", "SSTV"), ("lsb", "LSB voice")):
         if st[k]: L.append(w)
     return L
 def sched_modes():
     """The panel's mode now, to put back after the scheduled runs."""
     carrier = vhz(st["rig"].get("freq") or 0) if st["lsb"] or st["cw"] else 0
-    return {"rx": rxset["kind"] if st["rx"] else None, "aprs": ap_running(), "fl": bool(st["fl"]), "kb": bool(st["kb"]),
+    return {"rx": rxset["kind"] if st["rx"] else None, "aprs": aprs_on(), "fl": bool(st["fl"]), "kb": bool(st["kb"]),
             "sv": bool(st["sv"]), "cw": bool(st["cw"]), "lsb": bool(st["lsb"]), "dv": bool(st["dv"]), "carrier": carrier,
             "rxset": {k: rxset[k] for k in ("fax_station", "fax_khz", "nav_khz", "wwv_khz", "wspr_khz")}}
 def sched_clear(what):
@@ -2017,7 +2041,7 @@ def sched_taken(run):
     """Why the scheduler's own run is no longer its own ("" = still its own)."""
     if st["user_at"] > run["started"] + 1 and st["user_at"] > sched["resume_at"]: return "the controls were used"
     if run["what"] in RX_KINDS and not (st["rx"] and rxset["kind"] == run["what"]): return "the receive mode was left"
-    if run["what"] == "aprs" and not ap_running(): return "APRS was stopped"
+    if run["what"] == "aprs" and not aprs_on(): return "APRS was stopped"
     b = sched_busy()
     return "" if not b or b == "transmitting" else b
 def sched_hz(e): return apset["hf_freq" if apset["link"] == "vara-hf" else "freq"] if e["what"] == "aprs" else int((e.get("khz") if e.get("khz") != "auto" else 0) or 0) * 1000
@@ -2317,6 +2341,7 @@ def tls_server():
     try: ctx = tls_context()
     except Exception as e: log(f"HTTPS off: {e}"); return time.sleep(1e9)
     class TLSServer(ThreadingHTTPServer):
+        allow_reuse_address = not WIN
         def get_request(self):
             s, addr = self.socket.accept(); s.settimeout(10)
             return ctx.wrap_socket(s, server_side=True), addr
@@ -2406,6 +2431,7 @@ def watchdog():
                 st["owner"] = st["owner_name"] = None
         if why: st["safety"] = {"why": why, "at": time.time()}; safety_unkey(why)
         request_step()
+        if guard: guard.beat()
 
 # ---------------------------------------------------------------- CAT watch: missed answers and a dial that moves by itself
 # rigctld closes and reopens the serial port after a missed answer (RPRT -5, -6). Both are only logged: they are what one
@@ -2533,6 +2559,23 @@ def drain_tx(limit=1.5):
         with lock: st["draining"] = False
     if a.verbose: log(f"PTT off held {time.time() - t0:.2f} s for the last transmit audio")
 
+def unkey_wait(name, start=0.5, limit=3.0):
+    """Before another program's frequency or mode command: the transmission is held a little for its last audio (drain_tx), and the
+    radio refuses both while it transmits. A program that watches the modem sees its PTT OFF first and retunes in that
+    moment, so wait for the un-key. A transmission that isn't ending within `start` seconds is left alone: the radio answers for itself."""
+    with lock:
+        if not st["keyed"] or st["keyed_by"] == name: return
+        ts = st["key_ts"]
+    t0 = time.time(); ending = False
+    while time.time() - t0 < (limit if ending else start):
+        with lock:
+            if not st["keyed"] or st["key_ts"] != ts: break
+            ending = ending or st["draining"]
+        time.sleep(0.01)
+    else: return
+    time.sleep(0.1)                                    # (the un-key itself on the CAT line)
+    if a.verbose: log(f"{name}: waited {time.time() - t0:.2f} s for the radio to un-key")
+
 def cat_client(c, addr):
     name = f"{addr[0]}:{addr[1]}"; ip = ip_of(addr)
     if not allowed(ip):
@@ -2591,8 +2634,8 @@ def cat_client(c, addr):
                     log(f"CAT client {name} closed: that was a web browser"); raise OSError("http")
                 text = line.decode(errors="replace").replace("\r", "")
                 v = ptt_value(text)
-                if text.strip() == "f" and ip == "127.0.0.1" and (st["tuned"] or st["rig"].get("freq")) and wl_running():
-                    # Winlink's modem (xara) asks about once a second, to relearn the hiss after a retune: answered from the
+                if text.strip() == "f" and ip == "127.0.0.1" and (st["tuned"] or st["rig"].get("freq")) and (wl_running() or ap_vara() and ap["link"] == "vara-fm"):
+                    # xara (for Winlink, or VARA FM) asks about once a second, to relearn the hiss after a retune: answered from the
                     # frequency the bridge last set or read, so the radio's CAT line stays quiet (CAT data ticks into the audio)
                     c.sendall(f"{st['tuned'] or st['rig']['freq']}\n".encode()); continue
                 if cat_refuse(text):
@@ -2613,6 +2656,7 @@ def cat_client(c, addr):
                         c.sendall((b"set_ptt: 0\n" if text.strip()[:1] in "+;|," else b"") + b"RPRT 0\n"); continue   # un-key another app
                     m_ = re.fullmatch(r"([+;|,]?)(T|\\set_ptt)((?: \w+)?) ([23])", text.strip())
                     if m_: text = f"{m_.group(1)}{m_.group(2)}{m_.group(3)} 1"; line = text.encode()      # PTT on mic / data -> plain PTT
+                if tok0(text) in ("F", "M", "\\set_freq", "\\set_mode") and len(text.split()) > 1: unkey_wait(name)
                 if st.get("svl") and tok0(text) in ("F", "\\set_freq"):
                     if st["keyed"]: c.sendall(b"RPRT -9\n"); continue
                     sv_set(False, f"{name} tunes the radio")
@@ -2674,8 +2718,7 @@ def cat_client(c, addr):
     if mine: safety_unkey(f"the app that keyed the radio ({name}) disconnected")
 
 def cat_server():
-    srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    srv.bind((a.bind, a.cat_port)); srv.listen(8)
+    srv = listen_on(a.cat_port, 8)
     log(f"CAT (Hamlib NET rigctl) on TCP {a.cat_port}")
     while True:
         c, addr = srv.accept()
@@ -2746,7 +2789,7 @@ def rx_loop():
         cid = card_index(dev)
         if cid: set_levels(cid)                    # (and the CM108's capture AGC off: it pumps the noise floor)
         log(f"RX audio from {dev}")
-        pr = subprocess.Popen(alsa("arecord", dev, 100000), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        pr = win.Wave(dev, True, a.rate, FRAME, 10) if WIN else subprocess.Popen(alsa("arecord", dev, 100000), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         while True:
             d = pr.stdout.read(FRAME)
             if not d: break
@@ -2780,8 +2823,11 @@ def tx_loop():
                 def poll(self): return None
             pr = Fake()
         else:
-            pr = subprocess.Popen(alsa("aplay", dev, 100000), stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-        try: fcntl.fcntl(pr.stdin.fileno(), getattr(fcntl, "F_SETPIPE_SZ", 1031), 4096)
+            pr = win.Wave(dev, False, a.rate, FRAME, 6) if WIN else subprocess.Popen(alsa("aplay", dev, 100000), stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+            if WIN and pr.poll() is None and win.is_default(dev):
+                log("SOUND: Windows uses the radio's sound card for its own sounds or as its microphone (" + ", ".join(win.is_default(dev)) + "): choose your headset in Settings, System, Sound, or they go out on the air")
+        try:
+            if fcntl: fcntl.fcntl(pr.stdin.fileno(), getattr(fcntl, "F_SETPIPE_SZ", 1031), 4096)
         except (OSError, ValueError): pass
         try:
             while pr.poll() is None:
@@ -2918,8 +2964,7 @@ def audio_client(c, addr):
     drop_audio(c, why)
 
 def audio_server():
-    srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    srv.bind((a.bind, a.audio_port)); srv.listen(4)
+    srv = listen_on(a.audio_port, 4)
     log(f"audio (ft897-audio.py) on TCP {a.audio_port}, {a.rate} Hz 16-bit mono")
     while True:
         c, addr = srv.accept()
@@ -2996,6 +3041,7 @@ def wl_note(line):
 def wl_missing():
     """What is not installed for Winlink on the Pi ("" = all there)."""
     L = wlset["link"]
+    if WIN: return win.NOT_YET
     if not shutil.which(pat_bin()): return "Pat is not installed (sudo apt install pat)"
     if L == "telnet": return ""
     if L in ("hf", "fm") and (not os.path.isfile(wl_xara()) or not os.access(wl_xara(), os.X_OK)): return f"xara is not installed ({a.xara}): see the manual, Winlink on the Pi"
@@ -3125,7 +3171,7 @@ def wl_retire(names):
             except OSError: pass
 def wl_take_radio(stop_voice):
     """The radio for a Winlink link: no APRS, the voice client off (if allowed), LSB voice / CW keyer left. -> "" or why not"""
-    if ap_running(): return "stop APRS first: both need the audio link"
+    if ap_running(): return f"stop {ap_name()} first: both need the audio link"
     if pk_running(): return "stop the packet terminal first: both need the audio link"
     if st["keyed"]: return "transmitting"
     if st["fl"]: fl_set(False, "Winlink started")
@@ -3543,6 +3589,7 @@ def fl_save():
     except OSError as e: log(f"fldigi.json not saved: {e}")
 def fl_missing():
     if FL_FAKE: return ""
+    if WIN: return win.NOT_YET
     if not shutil.which(a.fldigi): return "fldigi is not installed (sudo apt install --no-install-recommends fldigi xvfb)"
     if not shutil.which("xvfb-run"): return "Xvfb is not installed (sudo apt install --no-install-recommends xvfb)"
     if not FL_NULL and not os.path.exists("/proc/asound/Loopback"): return "the loopback sound card is not there (pi/winlink-install.sh adds it)"
@@ -3884,6 +3931,7 @@ def pk_save():
     except OSError as e: log(f"packet.json not saved: {e}")
 def pk_missing():
     if PK_FAKE: return ""
+    if WIN: return win.NOT_YET
     if not shutil.which("direwolf"): return "Dire Wolf is not installed (sudo apt install direwolf)"
     if not a.dummy and not os.path.exists("/proc/asound/Loopback"): return "the loopback sound card is not there (pi/winlink-install.sh adds it)"
     if not os.path.exists(SHIM) and not shutil.which("cc"): return "a C compiler is needed once (sudo apt install build-essential)"
@@ -4168,7 +4216,7 @@ def pk_dir(now):
 # and the peaks low. Only advice: the operator applies it (the panel's Use button). FM links (VARA FM, packet, APRS) have no ALC to
 # read, and deviation can't be measured here.
 ADV_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "drive-advice.json")
-ADV_FM = ("fm", "packet", "aprs")
+ADV_FM = ("fm", "packet", "aprs", "vara-fm")
 adv = {"recs": {}, "dirty": False}
 adv_lock = threading.Lock()                         # a leaf lock: nothing else is taken while it is held
 ADV_MODES = ("fl", "kb", "cw", "sv")              # the Pi's own modes: fldigi, PSK/RTTY, CW keyer, SSTV (their Level settings)
@@ -4179,8 +4227,8 @@ def adv_link():
         if st[k]: return k
     return None
 def adv_drive(L):
-    return float({"aprs": apset["drive"], "aprs-hf": apset["hf_drive"], "fl": flset["level"], "kb": kbset["level"], "cw": cwset["level"], "sv": svset["level"]}[L]) \
-        if L in ("aprs", "aprs-hf") + ADV_MODES else wl_drive(L)
+    return float({"aprs": apset["drive"], "aprs-hf": apset["hf_drive"], "vara-fm": vmset["modem"]["fm_drive"], "fl": flset["level"], "kb": kbset["level"], "cw": cwset["level"], "sv": svset["level"]}[L]) \
+        if L in ("aprs", "aprs-hf", "vara-fm") + ADV_MODES else wl_drive(L)
 def adv_max(L): return FL_MAX_LEVEL if L == "fl" else 0.0
 def adv_add(rec, L=None):
     L = L or adv_link()
@@ -4254,6 +4302,8 @@ def wl_op(ip, j):
 # ---------------------------------------------------------------- APRS on the Pi: Dire Wolf (modem, digipeater, iGate) + this client
 # Dire Wolf sits on the loopback card like xara and keys the radio through the bridge's CAT port, so every lock applies. Its network
 # ports are off (they can't be limited to this Pi); the bridge talks KISS to it over a pseudo terminal only it can open.
+# The VARA modem (VARA page: HF or FM) is the same engine with xara in Dire Wolf's place: it is started by itself (base "vara") and APRS is
+# switched on and off on top of it (ap["aprs"]); other programs reach it through the KISS port. The APRS page can still start it all at once.
 # Link "vara-hf" instead: xara on HF (VARA HF's KISS broadcasts, always 500 Hz wide), KISS over TCP on 127.0.0.1 only: KISS has no
 # password and whoever reaches it can key the radio. xara runs as --hf 500: with a wider setting it sends these without checking
 # for a clear channel. No digipeater and no iGate on HF, and the bridge sends the timed beacon itself.
@@ -4267,16 +4317,19 @@ TOCALL = "APZYNR"                                  # experimental software id: y
 APDEF = {"call": "", "sym": "/-", "comment": "yaesu-netradio", "beacon": 30, "lat": None, "lon": None, "freq": 144_390_000,
          "path": "WIDE1-1,WIDE2-1", "mode": "FM", "show_is": True, "is_km": 100, "keep_h": 24, "drive": -12,
          "link": "fm", "hf_freq": 7_083_500, "hf_path": "", "hf_beacon": 0, "hf_drive": -12, "hf_listen": True}     # hf_listen: receive only; hf_freq: the dial (USB); the signal is centred 1500 Hz up
-AP_LINKS = {"fm": "FM 1200 baud", "vara-hf": "VARA HF"}
+AP_LINKS = {"fm": "FM 1200 baud", "vara-hf": "VARA HF", "vara-fm": "VARA FM"}      # (vara-fm: only from the VARA page)
 AP_KISS = 18100 if a.dummy else 8100                # xara's KISS port (127.0.0.1) while APRS runs on VARA HF
 AP_KISS_IN = 18109 if a.dummy else 8109           # xara's own KISS port while APRS runs over VARA HF: the bridge listens on AP_KISS and passes clients on
 AP_FAKE = os.environ.get("FT897_AP_FAKE", "") if a.dummy else ""          # test mode only: a fake xara (KISS only)
 apset = dict(APDEF)
 ap = {"procs": {}, "by": None, "since": 0.0, "log": collections.deque(maxlen=80), "err": "", "stopping": False, "fd": None, "pty": None,
       "net": None, "net_at": 0.0, "stations": {}, "pk": collections.deque(maxlen=300), "msgs": [], "seq": 1, "bln": {}, "mybln": [], "bln_tx": 0.0, "is_on": False, "unread": 0,
-      "echo": None, "dirty": False, "link": "fm", "listen": False, "bcn_at": 0.0}                 # echo: our own packet heard back: {"t", "via", "src"}; dirty: stations to save
-def ap_link(): return ap["link"] if ap["procs"] else apset["link"]      # the link running now, else the one chosen
-def ap_hf(): return ap_link() == "vara-hf"
+      "echo": None, "dirty": False, "link": "fm", "listen": False, "bcn_at": 0.0,
+      "aprs": False, "base": "aprs", "freq": 0}                 # echo: our own packet heard back: {"t", "via", "src"}; dirty: stations to save
+def ap_link(): return ap["link"] if ap["procs"] and ap["aprs"] else apset["link"]      # the link APRS runs on now, else the one chosen
+def ap_hf(): return ap_link() != "fm"
+def ap_vara(): return bool(ap["procs"]) and ap["link"] != "fm"                    # the VARA modem runs, with or without APRS
+def ap_name(): return "APRS" if ap["base"] == "aprs" else "VARA"                  # what it was started as
 def ap_val(k): return apset[("hf_" if ap_hf() else "") + k]       # freq, path, beacon or drive of that link
 def ap_echo(p, src):
     """Our own packet came back: repeated by a digipeater (rf), or gated to APRS-IS (is). Proof it got out; not a station."""
@@ -4299,7 +4352,7 @@ def ap_clean(j):
     if isinstance(j.get("sym"), str) and len(j["sym"]) == 2 and all(33 <= ord(x) <= 126 for x in j["sym"]) and j["sym"][0] in "/\\0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ": apset["sym"] = j["sym"]
     if "comment" in j: apset["comment"] = re.sub(r"[|~\r\n]", " ", str(j["comment"] or ""))[:40]
     if "link" in j:
-        if j["link"] in AP_LINKS: apset["link"] = j["link"]
+        if j["link"] in ("fm", "vara-hf"): apset["link"] = j["link"]
         else: bad.append("link")
     for k in ("beacon", "hf_beacon"):
         if isinstance(j.get(k), (int, float)) and not isinstance(j[k], bool): apset[k] = 0 if j[k] <= 0 else int(max(10, min(120, j[k])))
@@ -4390,10 +4443,14 @@ def ap_save_msgs():
     except OSError as e: log(f"aprs-messages.json not saved: {e}")
 def ap_running():
     with ap_lock: return bool(ap["procs"])
-def ap_missing():
-    if ap_hf():
+def aprs_on():
+    with ap_lock: return bool(ap["procs"]) and ap["aprs"]
+def ap_missing(vara=None):
+    if ap_hf() if vara is None else vara:
         if AP_FAKE: return ""
+        if WIN: return win.NOT_YET
         if not os.path.isfile(wl_xara()) or not os.access(wl_xara(), os.X_OK): return f"xara is not installed ({a.xara}): see the manual, Winlink on the Pi"
+    elif WIN: return win.NOT_YET
     elif not shutil.which("direwolf"): return "Dire Wolf is not installed (sudo apt install direwolf)"
     if not a.dummy and not os.path.exists("/proc/asound/Loopback"): return "the loopback sound card is not there (pi/winlink-install.sh adds it)"
     return ""
@@ -4424,11 +4481,11 @@ def ap_reader(name, pr):
         if m and name == "direwolf": ap["pty"] = m[1]
         ap["log"].append(f"{time.strftime('%H:%M:%S')} {name}: {t[:200]}")
         if name == "xara": log_file(AP_XARA_LOG, f"{time.strftime('%H:%M:%S')} xara: {t[:200]}")
-        if ap_hf() and name in ("xara", "audio"): VM.log(name, t)
+        if ap["link"] != "fm" and name in ("xara", "audio"): VM.log(name, t)
     rc = pr.wait()
     with ap_lock: mine = ap["procs"].get(name) is pr; stopping = ap["stopping"]
     if mine and not stopping:
-        ap["err"] = f"{name} stopped (exit {rc}): see its log"; log(f"APRS: {name} stopped (exit {rc}); stopping the rest")
+        ap["err"] = f"{name} stopped (exit {rc}): see its log"; log(f"{ap_name()}: {name} stopped (exit {rc}); stopping the rest")
         threading.Thread(target=ap_stop, args=(f"{name} stopped",), daemon=True).start()
 TRK_M, TRK_MAX = 75, 2000         # a new track waypoint when the station has moved this many metres; at most this many kept
 def trk_m(a, b, c, d):
@@ -4487,7 +4544,8 @@ def ap_handle(p, src):
 def ap_send(info, log_as="send"):
     """One frame out through Dire Wolf or xara (it keys the radio)."""
     c = apset["call"]
-    if ap["listen"]: return "APRS is in Listen only: turn it off in Settings and start APRS again to transmit"
+    if not ap["aprs"]: return "APRS is not running"
+    if ap["listen"]: return "APRS is in Listen only: turn it off in Settings and start APRS again to transmit" if ap["base"] == "aprs" else "VARA is in Listen only: turn it off on the VARA page and start VARA again to transmit"
     with ap_fd_lock:
         fd = ap["fd"]
         if fd is None or not c: return "APRS is not running"
@@ -4504,7 +4562,7 @@ def ap_kiss_loop():
     while True:
         if not ap_running(): time.sleep(0.5); continue
         fd = ap["fd"]                                   # (a stop sets ap["fd"] to None and closes it under ap_fd_lock: only this copy is used below)
-        if fd is None and ap_hf():
+        if fd is None and ap_vara():
             try:
                 c = socket.create_connection(("127.0.0.1", AP_KISS_IN), timeout=2); c.settimeout(None)
             except OSError as e:                        # (xara takes a moment to start)
@@ -4512,9 +4570,9 @@ def ap_kiss_loop():
                 time.sleep(0.5); continue
             rd = aprs.KissReader(); vk = vmon.Kiss()
             with ap_fd_lock:
-                if not ap_running() or ap["stopping"] or not ap_hf(): c.close(); continue
+                if ap["stopping"] or not ap_vara(): c.close(); continue
                 fd = ap["fd"] = c.detach()              # a plain fd from here on, as with Dire Wolf's pty
-            ap["err"] = ""; log(f"APRS: talking to xara on port {AP_KISS_IN} (others reach it on {AP_KISS} through the bridge)")
+            ap["err"] = ""; log(f"{ap_name()}: talking to xara on port {AP_KISS_IN} (others reach it on {AP_KISS} through the bridge)")
         if fd is None:
             pty = ap["pty"]
             if pty and os.path.exists(pty):
@@ -4538,12 +4596,12 @@ def ap_kiss_loop():
                     try: os.close(fd)
                     except OSError: pass
                     ap["fd"] = None; continue
-            if ap_hf():
+            if ap_vara():
                 for kind, f in vk.feed(data): VM.frame("rx", "heard by Xara", kind, f)
             for f in rd.feed(data):
                 p = aprs.ax25_decode(f)
-                if p: ap_handle(p, "rf")
-        if time.time() - last > 1: last = time.time(); ap_retry(); ap_bln_tick(); ap_beacon_tick()
+                if p and ap["aprs"]: ap_handle(p, "rf")
+        if ap["aprs"] and time.time() - last > 1: last = time.time(); ap_retry(); ap_bln_tick(); ap_beacon_tick()
 def ap_beacon(): return ap_send(aprs.position_info(apset["lat"], apset["lon"], apset["sym"][0], apset["sym"][1], apset["comment"]), "position")
 def ap_beacon_tick():
     """The timed beacon on VARA HF (on FM Dire Wolf sends it): the first a minute after the start. Off unless chosen."""
@@ -4633,7 +4691,7 @@ def ap_net_check():
 def ap_is_loop():
     """Stations from APRS-IS (the internet) for the list and map, read only, when allowed and there is internet. Never sends."""
     while True:
-        if not (ap_running() and apset["show_is"] and apset["call"] and apset["lat"] is not None):
+        if not (aprs_on() and apset["show_is"] and apset["call"] and apset["lat"] is not None):
             ap["is_on"] = False; time.sleep(2); continue
         if time.time() - ap["net_at"] > 300: ap_net_check()
         if not ap["net"]: ap["is_on"] = False; time.sleep(10); continue
@@ -4641,7 +4699,7 @@ def ap_is_loop():
             s = socket.create_connection(("rotate.aprs2.net", 14580), timeout=10); s.settimeout(90)
             s.sendall(f"user {apset['call']} pass -1 vers yaesu-netradio {RELEASE} filter r/{apset['lat']}/{apset['lon']}/{apset['is_km']}\r\n".encode())
             ap["is_on"] = True; buf = b""; want = (apset["lat"], apset["lon"], apset["is_km"], apset["call"])
-            while ap_running() and apset["show_is"] and want == (apset["lat"], apset["lon"], apset["is_km"], apset["call"]):
+            while aprs_on() and apset["show_is"] and want == (apset["lat"], apset["lon"], apset["is_km"], apset["call"]):
                 d = s.recv(8192)
                 if not d: break
                 buf += d
@@ -4653,36 +4711,47 @@ def ap_is_loop():
             s.close()
         except OSError: ap["net_at"] = 0
         ap["is_on"] = False; time.sleep(5)
-def ap_start(ip, stop_voice=False):
-    if ap_running(): return 0, ""
+def ap_start(ip, stop_voice=False, vara=None):
+    """Dire Wolf or xara with the audio link, and APRS on it. vara (from vm_modem): only the VARA modem, without APRS."""
+    if ap_running():
+        if vara: return (0, "") if ap_vara() else (1, "stop APRS first: it runs on FM through Dire Wolf")
+        if aprs_on(): return 0, ""
+        if apset["link"] == "fm": return 1, "VARA has the radio: switch APRS on on the VARA page, or stop VARA for APRS on FM"
+        return ap_layer(True, ip)
+    who = "VARA" if vara else "APRS"
     if pk_running(): return 1, "stop the packet terminal first: both need the audio link"
-    if st["fl"]: fl_set(False, "APRS started")
     if wl_radio(): return 1, "stop Winlink first: both need the audio link"
-    why = ap_missing()
+    why = ap_missing(True if vara else None)
     if why: return 1, why
-    if not apset["call"]: return 1, "enter your call sign (with an SSID, e.g. W5PL-10) first"
+    call = vara["call"] if vara else apset["call"]
+    if not call: return 1, "enter your call sign first" if vara else "enter your call sign (with an SSID, e.g. W5PL-10) first"
     if st["keyed"]: return 1, "transmitting"
-    hf = apset["link"] == "vara-hf"; freq = apset["hf_freq" if hf else "freq"]
-    if not hf and cfg["aprs"]["igate"] != "off" and not acc.aprs_pass(): return 1, "the iGate is on but no APRS-IS passcode is set (administration page)"
+    link = vara["link"] if vara else apset["link"]; hf = link == "vara-hf"; xa = link != "fm"; listen = vara["listen"] if vara else hf and apset["hf_listen"]
+    freq = vara["freq"] if vara else apset["hf_freq" if hf else "freq"]; stay = not freq
+    if stay:                                            # VARA with no frequency set: where the radio is now
+        c, v = rig.cmd("f"); freq = int(float(v.get("Frequency") or 0)) if c == 0 else 0
+        if not VM_BAND[link][0] <= freq <= VM_BAND[link][1]: return 1, f"set a frequency for {AP_LINKS[link]} first" + (f": the radio is on {freq / 1e6:.4f} MHz" if freq else "")
+    if not xa and cfg["aprs"]["igate"] != "off" and not acc.aprs_pass(): return 1, "the iGate is on but no APRS-IS passcode is set (administration page)"
+    if st["fl"]: fl_set(False, f"{who} started")        # (fldigi holds the audio link: before the check below)
     with lock: aud = st["audio"]; voice = bool(aud is not None and (st.get("client") or {}).get("voice") is not False)
     if aud is not None:
-        if not stop_voice: return 1, "the voice client is connected: APRS needs the audio link (stop the voice client first)"
+        if not stop_voice: return 1, f"the voice client is connected: {who} needs the audio link (stop the voice client first)"
         if voice: audio_send(b"C", json.dumps({"act": "quit"}).encode())
-        else: drop_audio(aud, "APRS started")
+        else: drop_audio(aud, f"{who} started")
         for _ in range(30):
             if st["audio"] is None: break
             time.sleep(0.1)
-        if st["audio"] is not None: drop_audio(st["audio"], "APRS started")
-    if st["lsb"]: lsb_leave(False, "APRS started")
-    if st["cw"]: cw_leave(False, "APRS started")
-    if st["kb"]: kb_set(False, "APRS started")
-    if st["dv"]: dv_set(False, "APRS started")
-    if st["sv"]: sv_set(False, "APRS started")
-    if st["rx"]: rx_set(False, "APRS started")
-    for c in (f"F {freq}", "M PKTUSB 0" if hf else "M FM 0"):
+        if st["audio"] is not None: drop_audio(st["audio"], f"{who} started")
+    if st["lsb"]: lsb_leave(False, f"{who} started")
+    if st["cw"]: cw_leave(False, f"{who} started")
+    if st["kb"]: kb_set(False, f"{who} started")
+    if st["dv"]: dv_set(False, f"{who} started")
+    if st["sv"]: sv_set(False, f"{who} started")
+    if st["rx"]: rx_set(False, f"{who} started")
+    for c in ([] if stay else [f"F {freq}"]) + (["M PKTUSB 0" if hf else "M FM 0"]):
         r = rig.cmd(c)[0]
         if r != 0: return r, f"the radio refused \"{c}\" (RPRT {r})"
-    r, e = simplex("APRS") if hf else simplex()         # APRS is simplex: a repeater favorite's shift or tone would send it elsewhere
+    r, e = simplex(who) if hf else simplex()         # APRS is simplex: a repeater favorite's shift or tone would send it elsewhere
     if r != 0: return r, e
     os.makedirs(APRS_RUN, exist_ok=True); conf = os.path.join(APRS_RUN, "direwolf.conf")
     with os.fdopen(os.open(conf + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f: f.write(ap_conf())
@@ -4690,37 +4759,58 @@ def ap_start(ip, stop_voice=False):
     here = os.path.dirname(os.path.abspath(__file__))
     cmds = {"audio": [sys.executable, "-u", os.path.join(here, "ft897-winlink-audio.py"), "--port", str(a.audio_port), "--name", "APRS on the Pi (Dire Wolf)", "--gain-db", str(apset["drive"])],
             "direwolf": ["direwolf", "-c", conf, "-p", "-t", "0", "-q", "d"]}
-    if hf:                                              # the modem as for Winlink on VARA HF, but with its KISS port open (to this Pi only)
+    if xa:                                              # the modem as for Winlink on VARA HF, but with its KISS port open (to this Pi only)
         os.makedirs(XARA_STATE, exist_ok=True)
-        cmds = {"audio": [sys.executable, "-u", os.path.join(here, "ft897-winlink-audio.py"), "--port", str(a.audio_port), "--name", "APRS on the Pi (VARA HF)", "--filter-file", VM_FILTER],
-                "xara": [wl_xara(), "--call", apset["call"].split("-")[0], "--hf", "500", "--audio", "alsa", "--capture", LOOP_IN, "--playback", LOOP_OUT,
-                         "--radio", "--ptt", f"rigctld:127.0.0.1:{a.cat_port}", "--drive-db", f"{apset['hf_drive']:g}", "--addr", "127.0.0.1",
+        cmds = {"audio": [sys.executable, "-u", os.path.join(here, "ft897-winlink-audio.py"), "--port", str(a.audio_port), "--name", f"{who} on the Pi ({AP_LINKS[link]})"] + (["--filter-file", VM_FILTER] if hf else []),
+                "xara": [wl_xara(), "--call", call.split("-")[0], *(["--hf", "500"] if hf else ["--fm", vara["bw"]]), "--audio", "alsa", "--capture", LOOP_IN, "--playback", LOOP_OUT,
+                         "--radio", "--ptt", f"rigctld:127.0.0.1:{a.cat_port}", "--drive-db", f"{vara['drive'] if vara else apset['hf_drive']:g}", "--addr", "127.0.0.1",
                          "--kiss-port", str(AP_KISS_IN), "--tx-buffer-ms", "120", "--state-dir", XARA_STATE, "--ui-port", str(XARA_UI), "--ui-addr", "0.0.0.0",
                          "--ptt-max-s", "60"]}            # xara's 30 s default cuts the last fragment of a 7-fragment frame (~31.5 s), e.g. a Reticulum announce
-        if apset["hf_listen"]:                          # receive only: no keying, and xara itself refuses any sound card but "null" without --radio
+        if listen:                          # receive only: no keying, and xara itself refuses any sound card but "null" without --radio
             x = cmds["xara"]; x[x.index("--playback") + 1] = "null"; i = x.index("--radio"); del x[i:i + 3]
         if AP_FAKE: cmds = {"audio": [sys.executable, "-u", AP_FAKE, "audio"], "xara": [sys.executable, "-u", AP_FAKE] + cmds["xara"][1:]}
-    ap_net_check()
+    if not vara: ap_net_check()
     with ap_lock:
-        ap.update(err="", stopping=False, by=ip, since=time.time(), pty=None, fd=None, link=apset["link"], listen=hf and apset["hf_listen"], bcn_at=time.time() + 60); ap["log"].clear()
+        ap.update(err="", stopping=False, by=ip, since=time.time(), pty=None, fd=None, link=link, listen=listen, bcn_at=time.time() + 60, aprs=not vara, base="vara" if vara else "aprs", freq=freq); ap["log"].clear()
         for name in cmds:
             try: pr = subprocess.Popen(cmds[name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, cwd=APRS_RUN)
             except OSError as e: ap["err"] = f"{name} could not start: {e}"; break
             ap["procs"][name] = pr; threading.Thread(target=ap_reader, args=(name, pr), daemon=True).start()
-    if hf and not ap["err"]:                            # other programs reach xara through the bridge (VARA page: what they send)
+    if xa and not ap["err"]:                            # other programs reach xara through the bridge (VARA page: what they send)
         px = vmon.KissProxy(VM, AP_KISS, AP_KISS_IN, lambda: ap["listen"], log)
         try: px.start(); ap["proxy"] = px
         except OSError as e: ap["err"] = f"port {AP_KISS} is in use: {e}"
     if ap["err"]: ap_stop(ap["err"]); return 1, ap["err"]
-    if hf: VM.log("bridge", f"APRS over VARA HF started on {freq / 1e6:.4f} MHz{' (listen only)' if ap['listen'] else ''}")
+    if xa: VM.log("bridge", f"{'VARA HF' if hf else 'VARA FM'}{'' if vara else ' with APRS'} started on {freq / 1e6:.4f} MHz{' (listen only)' if listen else ''}")
+    if vara: log(f"VARA on the Pi started by {label_of(ip)} ({call}, {AP_LINKS[link]}, {freq / 1e6:.4f} MHz{', listen only' if listen else ''})"); return 0, ""
     A = {"digi": "off", "igate": "off"} if hf else cfg["aprs"]
-    log(f"APRS on the Pi started by {label_of(ip)} ({apset['call']}, {AP_LINKS[apset['link']]}, {freq / 1e6:.4f} MHz{', listen only' if ap['listen'] else ''}, digipeater {A['digi']}, iGate {A['igate']}, internet {'yes' if ap['net'] else 'no'})")
+    log(f"APRS on the Pi started by {label_of(ip)} ({apset['call']}, {AP_LINKS[link]}, {freq / 1e6:.4f} MHz{', listen only' if listen else ''}, digipeater {A['digi']}, iGate {A['igate']}, internet {'yes' if ap['net'] else 'no'})")
     return 0, ""
+def ap_layer(on, ip):
+    """APRS on or off on the VARA modem, which keeps running (and stays on its frequency)."""
+    if on:
+        if not ap_vara(): return 1, "start VARA first"
+        if not apset["call"]: return 1, "enter your call sign (with an SSID, e.g. W5PL-10) on the APRS page first"
+        ap_net_check()
+    with ap_lock:
+        if not ap["procs"] or ap["stopping"]: return 1, "VARA is not running"
+        if ap["aprs"] == on: return 0, ""
+        ap["aprs"] = on; ap["bcn_at"] = time.time() + 60
+    if not on: ap_save_stns()
+    t = f"APRS switched {'on' if on else 'off'} on the VARA modem by {label_of(ip)}"; log(t); VM.log("bridge", t); return 0, ""
+def ap_off(ip):
+    """Stop APRS: the modem with it, unless VARA was started by itself or other programs are using it."""
+    px = ap.get("proxy"); others = bool(px and px.clients())
+    if ap_vara() and (ap["base"] == "vara" or others):
+        r, e = ap_layer(False, ip)
+        if r == 0 and ap["base"] == "aprs": ap["base"] = "vara"; e = "APRS is off. VARA keeps running for the programs using it: stop it on the VARA page"
+        return r, e
+    threading.Thread(target=ap_stop, args=(f"by {label_of(ip)}",), daemon=True).start(); return 0, ""
 def ap_stop(why=""):
     with ap_lock:
         if not ap["procs"]: return
         ap["stopping"] = True; procs = dict(ap["procs"]); px = ap.pop("proxy", None)
-    if px: px.stop(); VM.log("bridge", "APRS over VARA HF stopped")
+    if px: px.stop(); VM.log("bridge", f"{AP_LINKS[ap['link']]} stopped" + (f" ({why})" if why else ""))
     for name in ("direwolf", "xara", "audio"):
         pr = procs.get(name)
         if pr and pr.poll() is None:
@@ -4736,11 +4826,14 @@ def ap_stop(why=""):
             try: os.close(ap["fd"])
             except OSError: pass
         ap["fd"] = None
-    with ap_lock: ap["procs"].clear(); ap["by"] = None; ap["pty"] = None; ap["listen"] = False
-    ap_save_stns(); adv_save(); log("APRS on the Pi stopped" + (f" ({why})" if why else ""))
+    with ap_lock: ap["procs"].clear(); ap["by"] = None; ap["pty"] = None; ap["listen"] = False; ap["aprs"] = False
+    ap_save_stns(); adv_save(); log(f"{ap_name()} on the Pi stopped" + (f" ({why})" if why else ""))
 # ---------------------------------------------------------------- the VARA page (ft897_vmon.py): packets, log, receive filter, monitor
 VARA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vara.json")
-vmset = {"filter": dict(vmon.FDEF), "mon_bw": 500, "mon_blind": True, "mon_calls": ""}
+vmset = {"filter": dict(vmon.FDEF), "mon_bw": 500, "mon_blind": True, "mon_calls": "", "mon_on": False,
+         "modem": {"band": "hf", "call": "", "hf_freq": 0, "fm_freq": 0, "fm_bw": "narrow", "fm_drive": -12, "fm_listen": True}}      # modem: frequency 0 = stay where the radio is;
+                                                        # HF's drive and Listen only are the APRS page's (apset hf_drive, hf_listen). mon_on: started on the page and not stopped there
+VM_BAND = {"vara-hf": (1_800_000, 54_000_000), "vara-fm": (28_000_000, 470_000_000)}
 MON = vmon.Monitor(VM, os.path.expanduser(a.xara_monitor), log)
 MON_CALLS = os.path.join(XARA_STATE, "monitor-calls.txt")
 def vm_load():
@@ -4749,9 +4842,49 @@ def vm_load():
         vmset["filter"] = vmon.filter_clean(j.get("filter"))
         if j.get("mon_bw") in (500, 2300, 2750): vmset["mon_bw"] = j["mon_bw"]
         if isinstance(j.get("mon_blind"), bool): vmset["mon_blind"] = j["mon_blind"]
-        vmset["mon_calls"] = vm_calls_clean(j.get("mon_calls"))
+        vmset["mon_calls"] = vm_calls_clean(j.get("mon_calls")); vmset["mon_on"] = j.get("mon_on") is True
+        vm_modem_clean(j.get("modem"))
     except (OSError, ValueError, TypeError, AttributeError): pass
     vm_filter_write()
+def vm_modem_clean(j):
+    """Copies valid modem settings from j. -> "" or what was wrong"""
+    if not isinstance(j, dict): return "bad settings"
+    m = vmset["modem"]; bad = []; num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    if j.get("band") in ("hf", "fm"): m["band"] = j["band"]
+    if "call" in j:
+        c = str(j["call"] or "").strip().upper()
+        if c == "" or re.fullmatch(r"[A-Z0-9]{1,3}[0-9][A-Z]{1,3}(-([0-9]|1[0-5]))?", c): m["call"] = c
+        else: bad.append("call sign")
+    for k, L in (("hf_freq", "vara-hf"), ("fm_freq", "vara-fm")):
+        if k not in j: continue
+        if num(j[k]) and (j[k] == 0 or VM_BAND[L][0] <= j[k] <= VM_BAND[L][1]): m[k] = int(j[k])
+        else: bad.append(f"{AP_LINKS[L]} frequency ({VM_BAND[L][0] / 1e6:g} to {VM_BAND[L][1] / 1e6:g} MHz)")
+    if j.get("fm_bw") in ("narrow", "wide"): m["fm_bw"] = j["fm_bw"]
+    if num(j.get("fm_drive")): m["fm_drive"] = int(max(-30, min(0, j["fm_drive"])))
+    if isinstance(j.get("fm_listen"), bool): m["fm_listen"] = j["fm_listen"]
+    return ("check the " + ", ".join(bad)) if bad else ""
+def vm_call(): return (vmset["modem"]["call"] or apset["call"] or wlset["call"] or "").split("-")[0]
+def vm_modem():
+    """What ap_start needs to start the modem as it is set."""
+    m = vmset["modem"]; hf = m["band"] == "hf"
+    return {"link": "vara-hf" if hf else "vara-fm", "call": vm_call(), "freq": m["hf_freq" if hf else "fm_freq"], "bw": m["fm_bw"],
+            "drive": apset["hf_drive"] if hf else m["fm_drive"], "listen": apset["hf_listen"] if hf else m["fm_listen"]}
+def vm_summary():
+    """The VARA modem for the panel (S.vara)."""
+    by = ap["by"]; by = label_of(by) if by else None; on = ap_vara(); m = vmset["modem"]
+    return {"on": on, "band": ("hf" if ap["link"] == "vara-hf" else "fm") if on else m["band"], "link_name": AP_LINKS[ap["link"]] if on else "", "aprs": on and ap["aprs"],
+            "listen": ap["listen"], "err": ap["err"] if ap["base"] == "vara" else "", "missing": ap_missing(True), "call": vm_call(), "by": by, "ui_port": XARA_UI}
+def vm_winlink(ip, stop_voice):
+    """From the modem to Winlink on the same band: Winlink runs its own xara, for Pat."""
+    if wl_running(): return 1, "Winlink is running already"
+    if st["keyed"]: return 1, "transmitting"
+    if not wlset["call"]: return 1, "enter your call sign in the panel's Winlink tab first"
+    old = wlset["link"]; wlset["link"] = ("hf" if ap["link"] == "vara-hf" else "fm") if ap_vara() else vmset["modem"]["band"]
+    why = wl_missing()
+    if why: wlset["link"] = old; return 1, why
+    wl_save()
+    if ap_running(): ap_stop("Winlink chosen")
+    return wl_start(ip, stop_voice)
 def vm_save():
     try:
         with open(VARA_FILE + ".tmp", "w") as f: json.dump(vmset, f)
@@ -4783,13 +4916,24 @@ def vm_calls_file():
     except OSError: return None
 def vm_tap():
     """The receive audio (8 kHz) to xara-monitor while it runs; as a waterfall viewer does, so it never slows the radio's audio."""
-    q = queue.Queue(maxsize=100); taps[q] = False
+    q = queue.Queue(maxsize=100); taps[q] = False; pr = MON.pr
     try:
-        while MON.running():
+        while MON.pr is pr and MON.running():                  # (started again meanwhile: that one has its own)
             try: d = q.get(timeout=1)
             except queue.Empty: continue
             if d[:1] == b"R": MON.feed(d[3:])
     finally: taps.pop(q, None)
+def vm_mon_start(who):
+    if len(taps) >= TAP_MAX: return "too many waterfall viewers: close one"
+    e = MON.start(vmset["mon_bw"], vmset["mon_blind"], vm_calls_file())
+    if not e: threading.Thread(target=vm_tap, daemon=True).start(); log(f"VARA monitor started by {who} ({vmset['mon_bw']} Hz)")
+    return e
+def vm_mon_again():
+    """The monitor was on when the bridge stopped: on again, once the radio's audio runs."""
+    time.sleep(8)
+    if not vmset["mon_on"] or MON.running(): return
+    e = vm_mon_start("the bridge: it was on before the restart") if os.access(MON.exe, os.X_OK) else f"xara-monitor is not installed ({a.xara_monitor})"
+    if e: log(f"VARA monitor not started again: {e}")
 def vm_op(ip, j):
     op = j.get("op")
     if op == "filter":
@@ -4804,13 +4948,25 @@ def vm_op(ip, j):
         if bw not in (500, 2300, 2750) or not isinstance(blind, bool): return 1, "bad bandwidth"
         if "calls" in j: vmset["mon_calls"] = vm_calls_clean(j["calls"])
         vmset.update(mon_bw=bw, mon_blind=blind); vm_save()
-        if len(taps) >= TAP_MAX: return 1, "too many waterfall viewers: close one"
-        e = MON.start(bw, blind, vm_calls_file())
+        e = vm_mon_start(label_of(ip))
         if e: return 1, e
-        threading.Thread(target=vm_tap, daemon=True).start(); log(f"VARA monitor started by {label_of(ip)} ({bw} Hz)")
-        return 0, ""
-    if op == "mon_stop": MON.stop(); log(f"VARA monitor stopped by {label_of(ip)}"); return 0, ""
+        vmset["mon_on"] = True; vm_save(); return 0, ""
+    if op == "mon_stop": vmset["mon_on"] = False; vm_save(); MON.stop(); log(f"VARA monitor stopped by {label_of(ip)}"); return 0, ""
     if op == "clear": VM.clear(); return 0, ""
+    if op in ("set", "start"):                          # the modem: its settings, and start it with them
+        old = json.loads(json.dumps(vmset["modem"])); oa = {k: apset[k] for k in ("hf_drive", "hf_listen")}; J = {k: v for k, v in j.items() if k != "op"}
+        err = vm_modem_clean(J)
+        if err: vmset["modem"] = old; return 1, err
+        ap_clean({k: J[k] for k in oa if k in J})
+        if vmset["modem"] != old: vm_save()
+        if any(apset[k] != oa[k] for k in oa): ap_save()
+        if op == "start": return ap_start(ip, j.get("stop_voice") is True, vm_modem())
+        return 0, "saved: stop and start VARA to use it" if ap_vara() and (vmset["modem"] != old or any(apset[k] != oa[k] for k in oa)) else ""
+    if op == "stop":
+        if ap_vara(): threading.Thread(target=ap_stop, args=(f"by {label_of(ip)}",), daemon=True).start()
+        return 0, ""
+    if op == "aprs": return ap_layer(j.get("on") is True, ip)
+    if op == "winlink": return vm_winlink(ip, j.get("stop_voice") is True)
     return 1, "unknown command"
 VM_BOOT = f"{time.time():.3f}"                                  # changes when the bridge restarts: an open page then fetches everything again
 def vm_view(since):
@@ -4819,9 +4975,11 @@ def vm_view(since):
     return {**VM.since(since), "boot": VM_BOOT, "filter": vmset["filter"], "fx": vmon.filter_fx(vmset["filter"]), "mon": MON.view(),
             "mon_set": {"bw": vmset["mon_bw"], "blind": vmset["mon_blind"], "calls": vmset["mon_calls"]},
             "mon_ok": os.access(MON.exe, os.X_OK), "clients": px.clients() if px else [],
-            "aprs": {"on": ap_running(), "hf": ap_hf(), "listen": ap["listen"], "freq": ap_val("freq") if ap_hf() else None},
+            "aprs": {"on": aprs_on(), "hf": ap_vara(), "listen": ap["listen"], "freq": ap["freq"] if ap_vara() else None, "call": apset["call"], "beacon": apset["hf_beacon"]},
+            "modem": {**vm_summary(), "since": ap["since"], "set": {**vmset["modem"], "hf_drive": apset["hf_drive"], "hf_listen": apset["hf_listen"]}, "kiss": AP_KISS},
             "winlink": {"on": bool(wl["procs"]), "link": wlset["link"]}, "freq": rg.get("freq"), "mode": rg.get("mode"), "keyed": bool(st["keyed"])}
 vm_load()
+if vmset["mon_on"]: threading.Thread(target=vm_mon_again, daemon=True).start()
 # ---------------------------------------------------------------- offline maps (ft897_maps.py): areas around a position, as MBTiles
 MAPS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "maps") if a.dummy else os.path.expanduser("~/.local/share/yaesu-netradio/maps")
 mapstore = maps.Store(MAPS_DIR, f"yaesu-netradio/{RELEASE} (offline maps for APRS; https://github.com/jwheeler188/yaesu-netradio)",
@@ -4858,15 +5016,15 @@ def maps_op(ip, j):
         log(f"offline maps: downloading \"{name}\" ({src}, {r} km, zoom {z}) for {label_of(ip)}"); return 0, {"id": aid}
     return 1, "unknown maps command"
 
-def ap_adv(): return "aprs-hf" if ap_hf() else "aprs"
+def ap_adv(): return {"fm": "aprs", "vara-hf": "aprs-hf", "vara-fm": "vara-fm"}[ap["link"] if ap["procs"] else apset["link"]]
 def ap_summary():
     by = ap["by"]; by = label_of(by) if by else None              # (not under ap_lock: label_of takes the main lock)
     advice = adv_for(ap_adv())                                        # (nor this: it takes its own)
     with ap_lock:
-        on = bool(ap["procs"])
-        return {"on": on, "alive": {k: v.poll() is None for k, v in ap["procs"].items()}, "err": ap["err"], "call": apset["call"],
+        on = bool(ap["procs"]) and ap["aprs"]
+        return {"on": on, "vara": ap_vara(), "alive": {k: v.poll() is None for k, v in ap["procs"].items()}, "err": ap["err"] if ap["base"] == "aprs" else "", "call": apset["call"],
                 "net": ap["net"], "is_on": ap["is_on"], "heard": len(ap["stations"]), "unread": ap["unread"], "missing": ap_missing(),
-                "by": by, "ready": bool(apset["call"]) and not ap_missing(), "advice": advice, "link": ap_link(), "link_name": AP_LINKS[ap_link()], "freq": ap_val("freq"), "listen": ap["listen"]}
+                "by": by, "ready": bool(apset["call"]) and not ap_missing(), "advice": advice, "link": ap_link(), "link_name": AP_LINKS[ap_link()], "freq": ap["freq"] if on else ap_val("freq"), "listen": ap["listen"]}
 def ap_full():
     """Everything the APRS tab shows (GET /api/aprs, polled only while the tab is open)."""
     now = time.time(); me = (apset["lat"], apset["lon"])
@@ -4895,11 +5053,11 @@ def ap_op(ip, j):
             if old["show_is"] and not apset["show_is"]:          # internet stations off: drop the ones never heard on the radio
                 with ap_lock:
                     for k in [k for k, s in ap["stations"].items() if not s.get("rf_last")]: del ap["stations"][k]
-            if ap_running() and any(apset[k] != old[k] for k in ("call", "sym", "comment", "beacon", "lat", "lon", "path", "freq", "drive", "link", "hf_freq", "hf_drive", "hf_listen")):
+            if aprs_on() and any(apset[k] != old[k] for k in ("call", "sym", "comment", "beacon", "lat", "lon", "path", "freq", "drive", "link", "hf_freq", "hf_drive", "hf_listen")):
                 return 0, "saved: stop and start APRS to use them"
         return 0, ""
     if op == "start": return ap_start(ip, j.get("stop_voice") is True)
-    if op == "stop": threading.Thread(target=ap_stop, args=(f"by {label_of(ip)}",), daemon=True).start(); return 0, ""
+    if op == "stop": return ap_off(ip)
     if op == "read":
         with ap_lock:
             for m in ap["msgs"]:
@@ -4926,7 +5084,7 @@ def ap_op(ip, j):
             if old: ap["mybln"][ap["mybln"].index(old)] = b
             else: ap["mybln"].insert(0, b); del ap["mybln"][BLN_MAX:]
         ap_save_bln(); log(f"APRS: {b['addr']} {'changed' if old else 'scheduled'} by {b['by']}")
-        return 0, "" if ap_running() else "saved: it goes out once APRS is running"
+        return 0, "" if aprs_on() else "saved: it goes out once APRS is running"
     if op in ("bln_stop", "bln_resume", "bln_delete"):
         with ap_lock:
             b = next((b for b in ap["mybln"] if b["id"] == j.get("id")), None)
@@ -4938,7 +5096,7 @@ def ap_op(ip, j):
         return (1, "its schedule is over: change the times to send it again") if b["state"] == "done" else (0, "")
     if op == "send" and aprs.bulletin_kind(str(j.get("to") or "").strip()):
         return 1, f"{str(j['to']).strip().upper()} is a bulletin address: use the Bulletins tab (bulletins have no message number and nobody acknowledges them)"
-    if not ap_running(): return 1, "start APRS first"
+    if not aprs_on(): return 1, "start APRS first"
     if op == "bln_send":                           # once, now (extra to the schedule)
         with ap_lock: b = next((b for b in ap["mybln"] if b["id"] == j.get("id")), None)
         if not b: return 1, "that bulletin is gone"
@@ -4971,6 +5129,13 @@ class Rig:
     """One persistent rigctld connection (extended protocol) for the panel's polls and commands."""
     def __init__(self): self.s = None; self.l = threading.Lock()
     def cmd(self, line, raw=False):
+        r = self._cmd(line, raw); t = line.split()
+        if raw or r[0] != -9 or t[:1] != ["M"] or len(t) != 3 or t[2] not in ("0", "-1"): return r
+        # refused: a locked FT-897D (menu 054 LOCK MODE on ALL) takes no mode, not even the one it is in. In it already: fine
+        c, v = self._cmd("m")
+        if c == 0 and v.get("Mode") == t[1]: return 0, {}
+        log(f"the radio refused the mode {t[1]} (it is in {v.get('Mode') or 'an unknown mode'}): is it locked (LOCK key)?"); return r
+    def _cmd(self, line, raw=False):
         if line[:1] in "ROCUD" and line[1:2] == " " or line.startswith("\\set_dcs_sql"): tracked = True
         else: tracked = False
         if FAKE and line == "f" and (st["keyed"] or time.time() - st["unkey_at"] < 0.5):
@@ -5552,7 +5717,7 @@ def state_for(ip, role=""):
         cats = [{"ip": v["ip"], "name": host_name(v["ip"]), "since": int(now - v["since"])}
                 for v in st["cat_clients"].values() if v["ip"] != "127.0.0.1"]
         panels = [{"ip": k, "name": v["name"]} for k, v in st["panels"].items() if now - v["seen"] < 5]
-        return {"bridge": VERSION, "release": RELEASE, "radio": {"key": RADIO.key, "name": RADIO.name, "min": RADIO.min_hz, "max": RADIO.max_hz, "caps": RADIO.caps, "ticks": RADIO.ticks, "problem": radio.check()}, "you": ip, "rig_ok": st["rig_ok"] and not st["cat_dead"], "rig": {**st["rig"], "freq": hz, "mode": "DLSB" if st["lsb"] else "DCW", "dial": st["rig"].get("freq")} if st["lsb"] or st["cw"] else {**st["rig"], "freq": hz, "mode": "DKB" if st["kb"] else "DSV" if st["sv"] else "DRX" if st["rx"] else "DFL" if st["fl"] else "DDV", "dial": st["rig"].get("freq")} if (st["kb"] or st["sv"] or st["rx"] or st["fl"] or st["dv"]) and st["rig"].get("mode") == "PKTUSB" or st["rx"] and st["rig"].get("mode") == rx_mode() else dict(st["rig"]), "lsb": st["lsb"], "cw": cw_state(), "kb": kb_state(), "sv": sv_state(), "rx": rx_state(), "fl": fl_state(), "dv": dv_state(), "wf": wf_state(), "packet": pk_state_all(), "sched": sched_state(), "winlink": wl_state(), "drive_advice": {k: adv_for(k) for k in ADV_MODES}, "aprs": ap_summary(), "rpt": {**st["rpt"], "tx": tx_freq(hz, st["rig"].get("mode")) if hz else 0},
+        return {"bridge": VERSION, "release": RELEASE, "radio": {"key": RADIO.key, "name": RADIO.name, "min": RADIO.min_hz, "max": RADIO.max_hz, "caps": RADIO.caps, "ticks": RADIO.ticks, "problem": radio.check()}, "you": ip, "rig_ok": st["rig_ok"] and not st["cat_dead"], "rig": {**st["rig"], "freq": hz, "mode": "DLSB" if st["lsb"] else "DCW", "dial": st["rig"].get("freq")} if st["lsb"] or st["cw"] else {**st["rig"], "freq": hz, "mode": "DKB" if st["kb"] else "DSV" if st["sv"] else "DRX" if st["rx"] else "DFL" if st["fl"] else "DDV", "dial": st["rig"].get("freq")} if (st["kb"] or st["sv"] or st["rx"] or st["fl"] or st["dv"]) and st["rig"].get("mode") == "PKTUSB" or st["rx"] and st["rig"].get("mode") == rx_mode() else dict(st["rig"]), "lsb": st["lsb"], "cw": cw_state(), "kb": kb_state(), "sv": sv_state(), "rx": rx_state(), "fl": fl_state(), "dv": dv_state(), "wf": wf_state(), "packet": pk_state_all(), "sched": sched_state(), "winlink": wl_state(), "drive_advice": {k: adv_for(k) for k in ADV_MODES}, "aprs": ap_summary(), "vara": vm_summary(), "rpt": {**st["rpt"], "tx": tx_freq(hz, st["rig"].get("mode")) if hz else 0},
                 "rig_age": round(now - st["rig"].get("ts", 0), 1), "rit": st["rit"], "smeter_live": st.get("smeter_live", False), "rig_quiet": bc_quiet(),
                 "rep_v": rep["v"], "dcs_codes": DCS, "listening": st["audio"] is not None,
                 "client": st.get("client") if st["audio"] is not None and now - st.get("client_ts", 0) < 5 else None,
@@ -5778,7 +5943,9 @@ class Web(BaseHTTPRequestHandler):
             elif self.path == "/api/winlink":
                 c, err = wl_op(ip, j)
             elif self.path == "/api/vara":
+                if j.get("op") in ("start", "stop", "aprs", "winlink"): st["user_at"] = time.time()
                 c, err = vm_op(ip, j)
+                if c == 0 and err: return self.reply(200, {"ok": True, "note": err})
             elif self.path == "/api/rx":
                 c, err = rx_op(ip, j, admin)
             elif self.path == "/api/sched":
@@ -5853,11 +6020,15 @@ class Web(BaseHTTPRequestHandler):
 def web_server():
     rep_load()
     if not a.web_port: return time.sleep(1e9)
-    srv = ThreadingHTTPServer((a.bind, a.web_port), Web); srv.daemon_threads = True
-    log(f"web panel on http://{socket.gethostname()}.local:{a.web_port}/")
+    class Server(ThreadingHTTPServer): allow_reuse_address = not WIN; daemon_threads = True
+    srv = Server((a.bind, a.web_port), Web)
+    log("web panel on http://" + (f"127.0.0.1:{a.web_port}/" if a.bind == "127.0.0.1" else f"{socket.gethostname()}.local:{a.web_port}/"))
     srv.serve_forever()
 
 def on_stop(signum, frame):
+    if WIN and st["keyed"]:                        # (Windows gives a closing window only seconds: the radio first)
+        try: rig_cmd("T 0", timeout=1)
+        except OSError: pass
     for f in (wl_stop, mail_stop, ap_stop, pk_stop, lambda why: fl_set(False, why)):
         try: f("the bridge stops")
         except Exception: pass
@@ -5870,7 +6041,9 @@ def on_stop(signum, frame):
             try: radio.release()
             except Exception: pass
     if rig_proc and rig_proc.poll() is None: rig_proc.terminate()
-    log("bridge stopped"); os._exit(0)
+    log("bridge stopped")
+    if winlog: winlog.finish()
+    os._exit(0)
 
 if __name__ == "__main__":
     acc.load(); rpt_load(); cw_load(); wl_load(); ap_load(); adv_load(); kb_load(); sv_load(); wf_load(); rx_load(); bc_load(); sched_load(); fl_load(); dv_load(); pk_load(); cw_dec.set_f(cwset["pitch"])
@@ -5884,4 +6057,5 @@ if __name__ == "__main__":
                 import traceback; log(f"{fn.__name__} failed: {e!r}\n{traceback.format_exc()}"); time.sleep(2)
     for fn in (rig_loop, watchdog, cat_server, audio_server, rx_loop, tx_loop, poller, web_server, cw_loop, cw_rx_loop, kb_loop, kb_rx_loop, sv_loop, sv_rx_loop, tls_server, rx_dec_loop, sched_loop, prop_loop, fl_loop, pk_loop, ap_kiss_loop, ap_is_loop, ap_house_loop, rep_loop, wf_loop):
         threading.Thread(target=supervised, args=(fn,), daemon=True).start()
-    while True: time.sleep(3600)
+    if WIN: win.at_the_end(on_stop, lambda why: st["keyed"] and safety_unkey(why), log)
+    while True: time.sleep(1 if WIN else 3600)

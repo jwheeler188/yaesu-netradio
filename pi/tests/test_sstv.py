@@ -22,7 +22,7 @@ t("send refused outside the mode",sv(op="send",mode="robot36",rgb="")[0]==409)
 r=cmd(a="mode",mode="DSV"); time.sleep(.8); x=st(A)
 t("SSTV mode on: radio in DIG on the same dial",r[0]==200 and x["rig"]["mode"]=="DSV" and x["rig"]["freq"]==14230000 and x["sv"]["on"],(r,x["rig"]))
 t("... default Scottie S1",x["sv"]["mode"]=="scottie1" and x["sv"]["modes"]["scottie1"][:2]==[320,256])
-t("... HTTPS port given to the page",x["sv"]["tls_port"]==18443)
+t("... HTTPS port given to the page",x["sv"]["tls_port"]==(0 if os.name=="nt" else 18443))
 
 # receive: a Robot 36 picture played to the "radio"
 s=V.Sstv("robot36"); card=V.test_card(s.w,s.h)
@@ -86,8 +86,8 @@ try:
     rq=urllib.request.Request("https://127.0.0.1:18443/api/state",headers={"Host":"192.168.1.50:18443"})
     j=json.load(urllib.request.urlopen(rq,context=ctx,timeout=10)); ok_=("rig" in j)
 except Exception as e: ok_=repr(e)
-t("the panel answers over HTTPS",ok_ is True,ok_)
-t("... with a certificate made on the Pi, key not readable by others",os.path.exists("tls/panel.crt") and (os.stat("tls/panel.key").st_mode & 0o077)==0)
+if os.name!="nt": t("the panel answers over HTTPS",ok_ is True,ok_)
+if os.name!="nt": t("... with a certificate made on the Pi, key not readable by others",os.path.exists("tls/panel.crt") and (os.stat("tls/panel.key").st_mode & 0o077)==0)
 
 r=sv(op="set",keep=10); t("keep setting",r[0]==200 and SV()["keep"]==10)
 r=cmd(a="mode",mode="DKB"); time.sleep(.8); t("PSK/RTTY switches SSTV off",not SV()["on"] and st(A)["kb"]["on"])

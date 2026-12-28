@@ -60,19 +60,38 @@ pre.log .xara { color: var(--text); } pre.log .monitor { color: var(--mon); } pr
 .f input[type=number] { width: 90px; }
 .box { border: 1px solid var(--edge); border-radius: 8px; padding: 8px 12px; margin: 8px 0; background: var(--card); max-width: 760px; }
 .box h3 { margin: 0 0 4px; font-size: 15px; }
+#mbands label:has(input:checked) { color: var(--accent); font-weight: 700; }
 #msg { color: var(--warn); font-size: 12px; min-height: 16px; padding: 2px 12px; }
 </style>
 </head>
 <body>
 <header>
   <span class="dot" id="dot"></span><h1>yaesu-netradio</h1><b>VARA</b>
-  <span class="pill off" id="paprs">APRS over VARA HF: off</span><span class="pill off" id="pwl">Winlink: off</span>
+  <span class="pill off" id="pmod">VARA: off</span><span class="pill off" id="paprs">APRS: off</span><span class="pill off" id="pwl">Winlink: off</span>
   <span class="pill off" id="pmon">monitor: off</span><span class="pill off" id="pfilt">filter: off</span><span class="pill off" id="pfreq"></span>
   <span class="spacer"></span><a href="/aprs" target="_blank" rel="noopener">APRS page</a><a href="/">Radio panel</a>
 </header>
-<div class="tabs"><button data-t="pk" class="on">Packets</button><button data-t="ses">Sessions</button><button data-t="log">Log</button><button data-t="set">Filter and monitor</button></div>
+<div class="tabs"><button data-t="mod" class="on">Modem</button><button data-t="pk">Packets</button><button data-t="ses">Sessions</button><button data-t="log">Log</button><button data-t="set">Filter and monitor</button></div>
 <div id="msg"></div>
-<div class="pane show" id="p-pk">
+<div class="pane show" id="p-mod">
+  <div class="box"><h3>1. Start VARA</h3>
+    <div class="f"><label>Band</label><span id="mbands"><label><input type="radio" name="mband" value="hf"> VARA HF</label> &nbsp; <label><input type="radio" name="mband" value="fm"> VARA FM</label></span></div>
+    <div class="f"><label>Frequency, MHz</label><span><input id="mfreq" inputmode="decimal" style="width:120px" placeholder="stay here"> <button id="mhere" title="Use the frequency the radio is on now">Use the radio's</button> <span class="small">empty: the radio stays where it is</span></span></div>
+    <div class="f" id="mbwrow"><label>Bandwidth</label><select id="mfmbw"><option value="narrow">narrow (12.5 kHz channels)</option><option value="wide">wide</option></select></div>
+    <div class="f"><label>Call sign</label><input id="mcall" style="text-transform:uppercase;width:120px" autocomplete="off" spellcheck="false"></div>
+    <div class="f"><label>Transmit level</label><span><input type="number" id="mdrive" min="-30" max="0" step="1"> dB (0 = full scale)</span></div>
+    <div class="f"><label>Listen only</label><span><label style="color:var(--text)"><input type="checkbox" id="mlisten"> receive, never transmit</label></span></div>
+    <div><button id="vgo" class="primary">Start VARA</button><button id="vstop" hidden>Stop VARA</button> <a id="vui" target="xara" hidden>Xara's own page</a> <span class="small" id="vst"></span></div>
+    <p class="small" id="mhint"></p>
+  </div>
+  <div class="box"><h3>2. Use it for</h3>
+    <div class="f"><label>APRS</label><span><button id="ago">Switch on</button> <a href="/aprs" target="_blank" rel="noopener">APRS page</a> <span class="small" id="ast"></span></span></div>
+    <div class="f"><label>Winlink</label><span><button id="wgo">Switch to Winlink</button> <span class="small" id="wst"></span></span></div>
+    <div class="f"><label>Monitor</label><span><button id="mgo2">Start</button> <span class="small" id="mst2"></span></span></div>
+    <div class="f"><label>Other programs</label><span class="small" id="cl"></span></div>
+  </div>
+</div>
+<div class="pane" id="p-pk">
   <div class="bar">
     <span class="small"><span class="way rx">↓</span> heard by Xara · <span class="way tx">↑</span> given to Xara to send · <span class="way heard">◆</span> heard by the monitor. Click a packet for its bytes.</span>
   </div>
@@ -87,7 +106,7 @@ pre.log .xara { color: var(--text); } pre.log .monitor { color: var(--mon); } pr
 </div>
 <div class="pane" id="p-ses">
   <p class="small">VARA HF connections between other stations, as the monitor hears them (Filter and monitor tab). Winlink: the B2F lines and
-    each message's subject (the message itself is compressed). VarAC: the text where it is readable as it arrives. Both sides are shown only when both are heard.</p>
+    each message's subject (the message itself is compressed). VarAC: the text where it is readable as it arrives; a message sent in several pieces is put together. ? = the monitor joined after the start, so it doesn't know who it is. Both sides are shown only when both are heard.</p>
   <div id="sess"></div>
 </div>
 <div class="pane" id="p-log">
@@ -110,14 +129,13 @@ pre.log .xara { color: var(--text); } pre.log .monitor { color: var(--mon); } pr
   </div>
   <div class="box"><h3>Monitor (other stations' VARA HF sessions)</h3>
     <p class="small">xara-monitor listens to the receive audio and decodes VARA HF connections between other stations (Winlink, VarAC chats) and CQ calls.
-      It never transmits. It runs beside APRS, Winlink or nothing at all, but it only hears the frequency the radio is on, at one bandwidth.</p>
+      It never transmits. Once started it also comes back after a restart, until you stop it. It runs beside APRS, Winlink or nothing at all, but it only hears the frequency the radio is on, at one bandwidth.</p>
     <div class="f"><label>Bandwidth</label><select id="mbw"><option value="500">500 Hz (VarAC calling, narrow Winlink)</option><option value="2300">2300 Hz (most Winlink)</option><option value="2750">2750 Hz</option></select></div>
     <div class="f"><label>Stations</label><span><label><input type="checkbox" id="mblind"> also find unknown stations (VarAC)</label>
       <span class="small" id="mcpu"></span></span></div>
     <div class="f"><label>Known call signs</label><input id="mcalls" placeholder="extra call signs, e.g. a VarAC friend (Winlink gateways are known already)"></div>
     <div><button id="mgo" class="primary">Start the monitor</button><button id="mstop" hidden>Stop the monitor</button> <span class="small" id="mst"></span></div>
   </div>
-  <div class="box"><h3>Programs using Xara's KISS port</h3><div class="small" id="cl"></div></div>
 </div>
 <script>
 "use strict";
@@ -127,9 +145,9 @@ const esc = x => String(x ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "
 const hm = t => new Date(t * 1000).toLocaleTimeString([], { hour12: false });
 const ago = s => s < 60 ? Math.round(s) + " s" : s < 3600 ? Math.floor(s / 60) + " min" : Math.floor(s / 3600) + " h";
 function msg(t) { $("msg").textContent = t || ""; if (t) setTimeout(() => { if ($("msg").textContent === t) $("msg").textContent = ""; }, 6000); }
-async function post(body) {
-  try { const r = await fetch("/api/vara", { method: "POST", headers: headers(), body: JSON.stringify(body) }); const j = await r.json().catch(() => ({}));
-    if (!r.ok) { msg(j.error || "error " + r.status); return false; } return true; } catch (e) { msg("no connection to the Pi"); return false; }
+async function post(body, url) {
+  try { const r = await fetch(url || "/api/vara", { method: "POST", headers: headers(), body: JSON.stringify(body) }); const j = await r.json().catch(() => ({}));
+    if (!r.ok) { msg(j.error || "error " + r.status); return false; } if (j.note) msg(j.note); return true; } catch (e) { msg("no connection to the Pi"); return false; }
 }
 document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
   document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x === b));
@@ -152,7 +170,7 @@ function drawPk() {
   const S = shownP(), f = $("pkfind").value.trim().toUpperCase();
   const L = PK.filter(p => S.has(p.proto) && (!f || (p.sum + " " + (p.text || "") + " " + (p.name || "") + " " + (p.who || "")).toUpperCase().includes(f)));
   const open = new Set([...document.querySelectorAll(".pk.open")].map(e => e.dataset.n));
-  $("pks").innerHTML = L.length ? L.slice(-400).reverse().map(pkHtml).join("") : "<p class=small>Nothing yet. Packets show here while APRS runs over VARA HF (also those from APRStac and Reticulum on the station), and what the monitor hears.</p>";
+  $("pks").innerHTML = L.length ? L.slice(-400).reverse().map(pkHtml).join("") : "<p class=small>Nothing yet. Packets show here while VARA runs (also those from other programs, such as APRStac and Reticulum), and what the monitor hears.</p>";
   for (const n of open) { const e = document.querySelector(`.pk[data-n="${n}"]`); if (e) e.classList.add("open"); }
 }
 $("pks").onclick = e => { const d = e.target.closest(".pk"); if (d) d.classList.toggle("open"); };
@@ -174,7 +192,8 @@ function drawSess() {
 }
 function drawHead() {
   const a = J.aprs, w = J.winlink, m = J.mon;
-  $("paprs").textContent = "APRS over VARA HF: " + (a.on && a.hf ? (a.listen ? "listen only" : "on") : "off"); $("paprs").className = "pill " + (a.on && a.hf ? "on" : "off");
+  const v = J.modem; $("pmod").textContent = v.on ? v.link_name + ": " + (v.listen ? "listen only" : "on") : "VARA: off"; $("pmod").className = "pill " + (v.on ? "on" : v.err ? "bad" : "off");
+  $("paprs").textContent = "APRS: " + (a.on ? "on" : "off"); $("paprs").className = "pill " + (a.on ? "on" : "off");
   $("pwl").textContent = "Winlink: " + (w.on ? "on" : "off"); $("pwl").className = "pill " + (w.on ? "on" : "off");
   $("pmon").textContent = "monitor: " + (m.on ? m.opts.bw + " Hz" : m.err ? "stopped" : "off"); $("pmon").className = "pill " + (m.on ? "on" : m.err ? "bad" : "off");
   $("pfilt").textContent = "filter: " + (J.filter.on ? J.filter.low + "-" + J.filter.high + " Hz" + (J.filter.n1 || J.filter.n2 ? " + notch" : "") : "off"); $("pfilt").className = "pill " + (J.filter.on ? "on" : "off");
@@ -193,8 +212,53 @@ function drawSet() {
   $("mgo").hidden = m.on; $("mstop").hidden = !m.on; $("mgo").disabled = !J.mon_ok;
   $("mst").textContent = !J.mon_ok ? "xara-monitor is not installed on the Pi" : m.on ? `running since ${hm(m.since)} (${m.opts.bw} Hz${m.opts.blind ? ", finds unknown stations" : ""})` +
     (m.stats.frames != null ? ` · ${m.stats.tx || 0} transmissions, ${m.stats.frames_ok}/${m.stats.frames} frames decoded, ${m.stats.cq || 0} CQ` : "") + (m.lag ? ` · fell behind ${m.lag} times (audio dropped)` : "") : (m.err || "");
-  $("cl").innerHTML = J.clients.length ? J.clients.map(c => `${esc(c.name)}, connected ${ago(J.now - c.since)} ago`).join("<br>") : (J.aprs.on && J.aprs.hf ? "Only this Pi's APRS." : "APRS over VARA HF is off: Xara's KISS port is closed.");
 }
+// ---- the Modem tab
+let mBand = "", mSeen = "", mDirty = false;
+const mb = () => (document.querySelector("input[name=mband]:checked") || {}).value || "hf";
+function mFill(b) {                                       // the fields show the settings of the band picked
+  const s = J.modem.set, hf = b === "hf"; mBand = b; mDirty = false;
+  document.querySelectorAll("input[name=mband]").forEach(r => r.checked = r.value === b);
+  const f = s[b + "_freq"]; $("mfreq").value = f ? +(f / 1e6).toFixed(5) : ""; $("mcall").value = s.call; $("mcall").placeholder = J.modem.call;
+  $("mfmbw").value = s.fm_bw; $("mbwrow").hidden = hf; $("mbwrow").style.display = hf ? "none" : ""; $("mdrive").value = s[b + "_drive"]; $("mlisten").checked = s[b + "_listen"];
+  $("mhint").textContent = hf ? "HF: upper sideband (DIG), 500 Hz wide, centred 1500 Hz above the dial. At this width Xara waits for a clear channel." : "FM, simplex. Everyone on the channel needs the same bandwidth.";
+}
+function mGet() {
+  const b = mb(), t = $("mfreq").value.trim().replace(",", "."), f = t === "" ? 0 : Math.round(parseFloat(t) * 1e6);
+  if (!Number.isFinite(f)) { msg("check the frequency"); return null; }
+  return { band: b, [b + "_freq"]: f, fm_bw: $("mfmbw").value, call: $("mcall").value.trim(), [b + "_drive"]: +$("mdrive").value, [b + "_listen"]: $("mlisten").checked };
+}
+function drawMod() {
+  const v = J.modem, on = v.on, seen = JSON.stringify([v.set, on]), hfOnly = v.band === "hf";
+  if (!mBand || (seen !== mSeen && !mDirty)) mFill(on ? v.band : v.set.band);
+  mSeen = seen;
+  document.querySelectorAll("#p-mod .box:first-of-type input, #p-mod .box:first-of-type select, #mhere").forEach(x => x.disabled = on);
+  $("vgo").hidden = on; $("vstop").hidden = !on; $("vgo").disabled = !!v.missing || J.winlink.on;
+  $("vui").hidden = !on; $("vui").href = "http://" + location.hostname + ":" + v.ui_port + "/";
+  $("vst").textContent = on ? `${v.link_name} since ${hm(v.since)}${v.by ? ", started by " + v.by : ""}${v.listen ? ", listen only" : ""}. Stop it to change these settings.` : v.missing ? "not ready: " + v.missing : J.winlink.on ? "Winlink has the modem: stop it first" : v.err || "";
+  const a = J.aprs; $("ago").textContent = a.on ? "Switch off" : "Switch on"; $("ago").disabled = !on || (!a.on && !a.call);
+  $("ast").textContent = !a.call ? "set your call sign on the APRS page first" : !on ? "start VARA first" : a.on ? "on as " + a.call + (v.listen ? ", listen only" : a.beacon ? `, position every ${a.beacon} min` : ", no timed beacon") : "off; the frequency stays the same when you switch it on";
+  $("wgo").textContent = J.winlink.on ? "Stop Winlink" : "Switch to Winlink"; $("wst").textContent = J.winlink.on ? "on: mailbox and gateways are in the radio panel" : "stops this modem and starts Winlink's own" + (hfOnly ? " on VARA HF" : " on VARA FM");
+  const m = J.mon; $("mgo2").textContent = m.on ? "Stop" : "Start"; $("mgo2").disabled = !J.mon_ok; $("mst2").textContent = !J.mon_ok ? "xara-monitor is not installed on the Pi" : (m.on ? `on, ${m.opts.bw} Hz` : m.err || "off") + ": other stations' VARA HF sessions, never transmits; also runs without VARA";
+  $("cl").innerHTML = !on ? "start VARA first" : (J.clients.length ? J.clients.map(c => `${esc(c.name)}, connected ${ago(J.now - c.since)} ago`).join("<br>") : "none connected") + `<br>They connect to port ${v.kiss} (KISS) on the Pi itself.`;
+}
+document.querySelectorAll("input[name=mband]").forEach(r => r.onchange = () => { mFill(r.value); mDirty = true; });
+["mfreq", "mfmbw", "mcall", "mdrive", "mlisten"].forEach(i => $(i).oninput = () => { mDirty = true; });
+$("mhere").onclick = () => { if (J && J.freq) { $("mfreq").value = +(J.freq / 1e6).toFixed(5); mDirty = true; } };
+async function voiceOk(what) {                            // a voice client on someone's computer has the audio link: ask first
+  let s; try { s = await (await fetch("/api/state", { headers: headers(), cache: "no-store" })).json(); } catch (e) { msg("no connection to the Pi"); return null; }
+  if (!s.audio || s.audio.ip === "127.0.0.1") return {};
+  return confirm("The voice client on " + s.audio.name + " is connected. Stop it and start " + what + "?") ? { stop_voice: true } : null;
+}
+$("vgo").onclick = async () => { const s = mGet(); if (!s) return; const v = await voiceOk("VARA"); if (!v) return; $("vgo").disabled = true; if (await post({ op: "start", ...s, ...v })) mDirty = false; poll(); };
+const others = () => J.clients.length ? `\n\n${J.clients.length} program(s) are using it and will lose their connection.` : "";
+$("vstop").onclick = async () => { if (J.clients.length && !confirm("Stop VARA?" + others())) return; if (await post({ op: "stop" })) setTimeout(poll, 1500); };
+$("ago").onclick = async () => { if (await post({ op: "aprs", on: !J.aprs.on })) poll(); };
+$("wgo").onclick = async () => {
+  if (J.winlink.on) { if (await post({ op: "stop" }, "/api/winlink")) setTimeout(poll, 1500); return; }
+  if (J.modem.on && !confirm("Stop VARA and start Winlink?" + others())) return;
+  const v = await voiceOk("Winlink"); if (v && await post({ op: "winlink", ...v })) poll(); };
+$("mgo2").onclick = async () => { if (await post(J.mon.on ? { op: "mon_stop" } : { op: "mon_start" })) poll(); };
 function mcpu() { const b = +$("mbw").value, bl = $("mblind").checked;
   $("mcpu").textContent = b === 500 ? "(about half of one of the Pi's 4 cores)" : bl ? "(at 2300 Hz this falls behind on the Pi: some audio is skipped)" : "(about one of the Pi's 4 cores)"; }
 $("mbw").onchange = $("mblind").onchange = mcpu;
@@ -215,7 +279,7 @@ async function poll() {
     last = J.last; $("dot").className = "dot ok";
     if (J.items.length) { PK.push(...J.items); PK = PK.slice(-KEEP); drawPk(); }
     if (J.logs.length) { LG.push(...J.logs); LG = LG.slice(-KEEP); drawLog(); }
-    drawHead(); drawSess(); drawSet();
+    drawHead(); drawMod(); drawSess(); drawSet();
   } catch (e) { $("dot").className = "dot down"; }
 }
 poll(); setInterval(poll, 1500);

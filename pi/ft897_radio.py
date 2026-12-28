@@ -15,6 +15,7 @@ class FT897:
     baud = 38400; ptt = "RTS"; serial_hint = "the Digirig's CP2102 serial port"; baud_menu = "019 (CAT RATE)"
     min_hz, max_hz = 100_000, 470_000_000
     modes = ["LSB", "USB", "CW", "CWR", "AM", "FM", "WFM", "RTTY", "PKTUSB", "DLSB", "DCW", "DKB", "DSV", "DRX", "DFL", "DDV"]        # DLSB = software LSB through DIG, DCW = CW keyer through DIG, DKB = PSK31 / RTTY through DIG, DDV = FreeDV through DIG
+    unkey = b"\0\0\0\0\x88"      # the radio's own un-key command, for the Windows guard
     ticks = True                    # CAT leaks into the receive audio: keep the CAT line quiet while listening
     swr_level = None                # default step of the high-SWR shutdown (None = the one in ft897_access.py)
     rigctld_args = []
@@ -89,6 +90,7 @@ class FT897:
 
 class Other(FT897):
     """A Hamlib model this program knows nothing about: no meters, no un-key check, no high-SWR shutdown."""
+    unkey = b""
     key = "other"; name = "radio"; models = ()
     modes = ["LSB", "USB", "CW", "CWR", "AM", "FM", "RTTY", "PKTUSB"]
     caps = {**FT897.caps, "lsb": False}
@@ -127,6 +129,7 @@ class FT891:
     baud = 0; ptt = "CAT"; serial_hint = "the FT-891's own USB (CP2105, Enhanced port)"; baud_menu = "CAT RATE (05-06)"     # baud 0 = find it
     min_hz, max_hz = 30_000, 56_000_000
     modes = ["LSB", "USB", "CW", "CWR", "AM", "FM", "FMN", "RTTY", "PKTUSB", "PKTLSB"]
+    unkey = b"TX0;"
     ticks = False
     swr_level = 7                   # of 15; with this radio's meter about 2.4:1
     rigctld_args = ["-C", "serial_handshake=None,timeout=500,retry=1"]

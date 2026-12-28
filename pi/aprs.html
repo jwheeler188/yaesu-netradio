@@ -528,13 +528,15 @@ map.on("click", e => {
   if (confirm(`Set your station's position to ${lat}, ${lon}?`)) { set({ lat, lon }); fitted = true; }
 });
 // ---- header buttons
-$("go").onclick = async () => { await post({ op: "start" }); poll(); };
+$("go").onclick = async () => {
+  if (J && J.link !== "fm" && !J.vara && !confirm("This starts VARA and moves the radio to " + (J.freq / 1e6).toFixed(4) + " MHz. To stay where the radio is, cancel, start VARA first, then APRS. Go on?")) return;
+  await post({ op: "start" }); poll(); };
 $("stop").onclick = async () => { await post({ op: "stop" }); setTimeout(poll, 1500); };
 $("beacon").onclick = async () => { if (await post({ op: "beacon" })) msg("position sent"); };
 $("clear").onclick = async () => { if (confirm("Empty the station list and the packet log? Messages stay.")) { await post({ op: "clear" }); poll(); } };
 function drawHeader() {
   const dg = { off: "digipeater off", fillin: "fill-in digipeater", wide: "wide-area digipeater" }[J.digi], ig = { off: "iGate off", rx: "iGate receive", rxtx: "iGate two-way" }[J.igate];
-  $("pstate").textContent = J.missing ? "not ready" : J.on ? "running · " + (J.link === "vara-hf" ? "VARA HF " + (J.freq / 1e6).toFixed(4) + (J.listen ? " · listen only" : "") : (J.freq / 1e6).toFixed(3)) : "off"; $("pstate").className = "pill " + (J.missing ? "bad" : J.on ? "on" : "off");
+  $("pstate").textContent = J.missing ? "not ready" : J.on ? "running · " + (J.link !== "fm" ? J.link_name + " " + (J.freq / 1e6).toFixed(4) + (J.listen ? " · listen only" : "") : (J.freq / 1e6).toFixed(3)) : J.vara ? "off · VARA is running" : "off"; $("pstate").className = "pill " + (J.missing ? "bad" : J.on ? "on" : "off");
   $("pnet").textContent = J.net === null ? "internet ?" : J.net ? "internet" + (J.is_on ? " · showing stations" : "") : "no internet"; $("pnet").className = "pill " + (J.net ? "on" : J.net === false ? "bad" : "off");
   $("pdigi").textContent = dg; $("pdigi").className = "pill " + (J.digi === "off" ? "off" : "on");
   $("pig").textContent = ig; $("pig").className = "pill " + (J.igate === "off" ? "off" : J.net ? "on" : "bad");

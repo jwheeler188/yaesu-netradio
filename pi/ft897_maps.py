@@ -6,7 +6,7 @@ above that, only within detail_km (all of it if detail_km is 0 or larger than th
 much smaller. Or the whole world at low zoom (coastlines, borders, country names), for stations heard from far away on HF: the USGS topo
 map covers the world up to zoom 8, the US in detail above that. The bridge serves the tiles at /tiles/<source>/<z>/<x>/<y>, so the map works with no internet.
 """
-import json, math, os, re, sqlite3, threading, time, urllib.request
+import contextlib, json, math, os, re, sqlite3, threading, time, urllib.request
 
 SOURCES = {
     "usgs-topo": {"name": "USGS topo (detail in the US only)", "url": "https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}",
@@ -55,7 +55,7 @@ class Store:
         for f in sorted(os.listdir(self.dir)):
             if not f.endswith(".mbtiles"): continue
             try:
-                with sqlite3.connect(f"file:{os.path.join(self.dir, f)}?mode=ro", uri=True) as db:
+                with contextlib.closing(sqlite3.connect(f"file:{os.path.join(self.dir, f)}?mode=ro", uri=True)) as db:
                     m = dict(db.execute("SELECT name, value FROM metadata").fetchall())
                     n = db.execute("SELECT COUNT(*) FROM tiles").fetchone()[0]
                 a = json.loads(m.get("ynr", "{}")); a.update(id=f[:-8], name=m.get("name", f), tiles=n, size=os.path.getsize(os.path.join(self.dir, f)))
@@ -84,7 +84,7 @@ class Store:
             for f in sorted(os.listdir(self.dir)):
                 if not f.endswith(".mbtiles"): continue
                 try:
-                    with sqlite3.connect(f"file:{os.path.join(self.dir, f)}?mode=ro", uri=True) as db:
+                    with contextlib.closing(sqlite3.connect(f"file:{os.path.join(self.dir, f)}?mode=ro", uri=True)) as db:
                         r = db.execute("SELECT value FROM metadata WHERE name='ynr'").fetchone()
                     m = json.loads(r[0]) if r else {}
                     L.append({"id": f[:-8], "source": m.get("source"), "maxz": m.get("maxz", 0), "minz": 0 if m.get("world") else MIN_Z})

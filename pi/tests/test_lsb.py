@@ -8,13 +8,13 @@ TF=[b"".join(struct.pack("<h",int(8000*math.sin(2*math.pi*700*(960*k+i)/48000)))
 class V(Audio):
     mode=True
     def tx(s):
-        n=0; ph=0
+        n=0; ph=0; t0=time.time()
         while s.run:
             try:
                 s.f(b"A",TF[n%12]); n+=1
                 if n%10==0: s.f(b"P"); s.f(b"S",json.dumps({"voice":s.mode,"client":"t","set":{"drive":-5}}).encode())
             except OSError: s.run=False
-            time.sleep(.02)
+            time.sleep(max(0,t0+n*.02-time.time()))      # (by the clock, as a sound card does)
 keep([A]); v=V(A); time.sleep(1.5)
 cmd(a="freq",hz=7200000); cmd(a="mode",mode="LSB"); time.sleep(.8)
 r=cmd(a="mode",mode="DLSB"); time.sleep(.8); x=st(A); t("LSB voice on",r[0]==200 and x["rig"]["mode"]=="DLSB" and x["rig"]["freq"]==7200000,(r,x["rig"])); t("radio is in DIG, 3 kHz low",raw("f")=="7197000" and raw("m").startswith("PKTUSB"),(raw("f"),raw("m"))); t("shows the dial",x["rig"]["dial"]==7197000)

@@ -79,7 +79,12 @@ def keep(ips):
             time.sleep(.5)
     keep.on=True; keep.ips=set(ips); threading.Thread(target=go,daemon=True).start()
 meters=os.environ["FT897_FAKE_METERS"]
-def fake(**k): json.dump(k,open(meters+".t","w")); os.replace(meters+".t",meters)
+def fake(**k):
+    with open(meters+".t","w") as f: json.dump(k,f)
+    for i in range(50):                              # (Windows: not while the bridge has it open)
+        try: os.replace(meters+".t",meters); return
+        except PermissionError: time.sleep(.02)
+    os.replace(meters+".t",meters)
 fake(swr=0)
 A,B,C,D="127.0.0.2","127.0.0.3","127.0.0.4","127.0.0.5"
 P1,P2=secrets.token_urlsafe(9),secrets.token_urlsafe(9)
@@ -121,7 +126,7 @@ t("cookie stolen by another address is useless",req(B,"/api/admin",hdr={"Cookie"
 t("same passwords refused",req(A,"/api/admin",{"op":"password","which":"oper","password":P1,"current":P1},who="adm")[0]==400)
 t("wrong current refused",req(A,"/api/admin",{"op":"password","which":"oper","password":P2,"current":"x"*9},who="adm")[0]==403)
 t("set operator password",req(A,"/api/admin",{"op":"password","which":"oper","password":P2,"current":P1},who="adm")[0]==200 and req(A,"/api/admin",who="adm")[1]["role"]=="admin")
-pw=open("passwords.json").read(); t("file holds only hashes, mode 600",P1 not in pw and P2 not in pw and oct(os.stat("passwords.json").st_mode)[-3:]=="600")
+pw=open("passwords.json").read(); t("file holds only hashes, mode 600",P1 not in pw and P2 not in pw and (os.name=="nt" or oct(os.stat("passwords.json").st_mode)[-3:]=="600"))
 r=[req(D,"/api/login",{"password":"guess%d"%i})[1].get("error") for i in range(7)]; t("guessing is stopped after 5",r[4]=="wrong password" and "too many" in r[5],r)
 t("locked out even with the right one","too many" in req(D,"/api/login",{"password":P2})[1].get("error",""))
 # ---- 4 control
@@ -210,7 +215,10 @@ req(A,"/api/swr_reset",{"band":"20"},who="adm"); keep.on=False; time.sleep(6)
 s,o=cat(A,["F 14074000","T 1"],close=False); time.sleep(.5); fake(swr=9); time.sleep(1.2); s.sendall(b"t\n"); time.sleep(.3); q=s.recv(99); t("WSJT-X with no panel open: shutdown works",q.startswith(b"0"),q); s.close(); fake(swr=0)
 req(A,"/api/swr_reset",{"band":"20"},who="adm")
 save(swr={"on":False}); fake(swr=15,hi_swr=True); h=Hold(A); time.sleep(1); t("shutdown off: keeps going",st(A)["keyed"]); h.up(); save(swr={"on":True}); fake(swr=0)
-os.remove(meters); h=Hold(A); time.sleep(2.8); t("unreadable meters are reported",st(A)["access"]["meter_ok"] is False); h.up(); fake(swr=0)
+for _ in range(50):                      # (Windows: not while the bridge reads it)
+    try: os.remove(meters); break
+    except PermissionError: time.sleep(0.02)
+h=Hold(A); time.sleep(2.8); t("unreadable meters are reported",st(A)["access"]["meter_ok"] is False); h.up(); fake(swr=0)
 # ---- 7 locked settings
 save(locks={"txaudio":True,"tone":True,"repeaters":True},max_drive=-8)
 au.f(b"S",json.dumps({"voice":True,"set":{"drive":-5}}).encode()); time.sleep(.4)

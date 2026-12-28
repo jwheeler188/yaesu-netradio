@@ -1,0 +1,11 @@
+# Net Radio on Windows. Take the # off a line to use it, then start Net Radio again.
+# The radio's port, if it isn't found by itself (Device Manager, Ports):
+#serial = COM5
+# How the radio is keyed: RTS (Digirig), DTR or CAT
+#ptt = RTS
+# The radio's CAT RATE
+#baud = 38400
+# The radio's sound card, part of its name, if this PC has more than one USB sound card:
+#card = USB PnP Sound Device
+# Open the panel to other computers at home (Windows asks about its firewall). Never to the internet:
+#bind = 0.0.0.0
