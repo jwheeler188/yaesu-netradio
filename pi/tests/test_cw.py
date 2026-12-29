@@ -45,6 +45,40 @@ time.sleep(.3); txt,f,pk=heard(p0,600)
 t("what went to the radio decodes as the text",txt=="CQ TEST <AR>",txt); t("at 600 Hz",abs(f-600)<=25,f); t("level -6 dBFS",15000<pk<17500,pk)
 t("sent text shown",st(A)["cw"]["sent"].endswith("CQ TEST <AR>"),st(A)["cw"]["sent"])
 log=open("log_"+os.path.basename(sys.argv[0])[:-3]+".txt").read(); t("no underruns, no safety",re.findall(r"(\d+) underruns",log)[-1]=="0" and "SAFETY" not in log)
+# the first dash keeps its length, also when the sound starts late (a slow computer)
+tl=cwm.Timeline(); tl.played=9.0; tl.add([(8.0,True),(8.1,False),(10.0,True),(10.18,False),(10.24,True),(10.3,False)]); tl.offset=1.0
+by=tl.not_before(10.1); g=[round(b[0]-a[0],3) for a,b in zip(tl.ev[2:],tl.ev[3:])]
+t("sound starts 0.1 s late: all that follows moves, lengths kept",round(by,3)==.1 and tl.ev[:2]==[(8.0,True),(8.1,False)] and round(tl.ev[2][0],3)==10.1 and g==[.18,.06,.06] and round(tl.end,3)==10.4 and round(tl.offset,3)==1.1,(by,tl.ev))
+tl.played=10.29; tl.add([(10.46,True),(10.52,False)]); by=tl.not_before(10.5,True)
+t("a hole while sending: the gap before the next dit is kept",round(by,3)==.21 and round(tl.ev[-2][0]-10.5,3)==.17,(by,tl.ev))
+tl=cwm.Timeline(); tl.played=9.0; tl.add([(10.1,True),(10.2,False)])
+t("in time: nothing moves",tl.not_before(10.05)==0 and tl.ev[0][0]==10.1)
+def holes(seed,rate=8000,wpm=25):   # "CQ TEST" with a pretend card and clock that stalls at random: -> (every sound and gap as planned, what came out)
+    R=__import__("random").Random(seed); tl=cwm.Timeline(); tone=cwm.Tone(rate); pace=cwm.Pace(); now=100.0; at=now+.15; want=[]; out=bytearray()
+    for c in "CQ TEST":
+        ev,at=cwm.char_events(c,at,wpm,0); tl.add(ev); want+=ev
+    now+=R.random()*.3; card=now; n=rate//50
+    while len(out)<rate*2*9:
+        g=pace.step(now,.02,tone,tl,tl.not_before); out+=bytes(2*n) if g is None else tone.frame(g,n,tl,600,.5)
+        tl.prune(min(now-.5,tl.played)); card=max(card,now-.12)+.02; now=max(now,card)+(R.random()*.9 if R.random()<.06 else 0)
+    v=array.array("h",bytes(out)); w=rate//500; on=[max(map(abs,v[i:i+w]))>6000 for i in range(0,len(v)-w+1,w)]; L=[]
+    for x in on:
+        if L and L[-1][0]==x: L[-1][1]+=2
+        else: L.append([x,2])
+    got=[m for _,m in L][1:-1]; plan=[round((q[0]-p[0])*1000) for p,q in zip(want,want[1:])]
+    return len(got)==len(plan) and all(abs(x-y)<=8 or y>200 and x>y for x,y in zip(got,plan)),got
+H=[holes(i) for i in range(40)]
+t("stalls anywhere: every dit, dah and gap in a letter keeps its length",all(x for x,_ in H),next((g for x,g in H if not x),None))
+def runs(p0):   # lengths in ms of the sounds since byte p0
+    s=array.array("h",open(RAW,"rb").read()[p0:][:(os.path.getsize(RAW)-p0)//2*2]); on=[max(map(abs,s[i:i+96]))>6000 for i in range(0,len(s)-95,96)]; L=[]; n=0
+    for v in on+[False]:
+        if v: n+=2
+        elif n: L.append(n); n=0
+    return L
+R=[]
+for i in range(5):
+    p0=mark(); cw(op="text",text="tt"); waitfor(lambda: st(A)["keyed"],1.0); waitfor(lambda: not st(A)["keyed"],6); time.sleep(.2); R.append(runs(p0))
+t("the first dash is as long as the second, 5 times",all(len(r)==2 and abs(r[0]-r[1])<=4 for r in R),R)
 # the panel's keyer: events on the panel's clock ("K" = -.- at 20 wpm, dit 60 ms) sent late and in pieces
 p0=mark(); T=time.time()*1000+5000; d=60
 ev=[[T,1],[T+3*d,0],[T+4*d,1],[T+5*d,0],[T+6*d,1],[T+9*d,0]]

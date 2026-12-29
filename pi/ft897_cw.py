@@ -81,6 +81,7 @@ class Timeline:
     def __init__(self):
         self.ev = []; self.l = threading.Lock(); self.offset = None; self.seen = 0.0; self.down_since = None
         self.end = 0.0                          # time of the last event
+        self.played = 0.0                       # the tone is made up to here
     def clear(self, now):
         with self.l:
             st = self.state_at(now)
@@ -103,8 +104,9 @@ class Timeline:
                 except (TypeError, ValueError, IndexError): continue
                 if self.offset is None or not self.ev and now - self.end > 2: self.offset = now + delay - t
                 at = t + self.offset
-                if at < now + 0.02:              # arrived late: everything from here on a little later
-                    self.offset += now + 0.03 - at; at = now + 0.03
+                first = max(now + 0.02, min(self.played, now + 0.4))
+                if at < first:                   # arrived late: everything from here on a little later
+                    self.offset += first + 0.01 - at; at = first + 0.01
                 if at < self.end: at = self.end   # never out of order
                 self.ev.append((at, d)); self.end = at; n += 1
                 if d: self.down_since = self.down_since or at
@@ -114,6 +116,20 @@ class Timeline:
         with self.l:
             for at, d in evs:
                 at = max(at, self.end); self.ev.append((at, d)); self.end = at
+    def not_before(self, t, going=False):
+        """The tone goes on at t, later than planned: the next key-down and all that follows move back, so that nothing is cut off:
+        only as far as needed at the start; by all of the hole while sending (going), which keeps the gaps too. -> by how many seconds"""
+        with self.l:
+            k = next((i for i, (et, d) in enumerate(self.ev) if d and et > self.played), None)
+            by = t - (self.played if going else self.ev[k][0]) if k is not None else 0.0
+            if not 0 < by < 10: return 0.0             # (more: the computer slept, the message is old)
+            self.ev[k:] = [(et + by, d) for et, d in self.ev[k:]]; self.end += by
+            if self.offset is not None: self.offset += by
+            if self.down_since: self.down_since += by
+            return by
+    def pending(self, t):
+        """Anything still to be sent before t?"""
+        with self.l: return any(self.played <= et < t for et, _ in self.ev)
     def prune(self, before):
         """Drops events already played (keeps the last one: it is the current state)."""
         with self.l:
@@ -130,6 +146,22 @@ class Timeline:
         with self.l:
             if self.ev and self.ev[-1][1]: at = max(at, self.end); self.ev.append((at, False)); self.end = at
             self.down_since = None
+
+
+class Pace:
+    """Which moment of the timeline the next frame of sound is. The sound card takes a frame every 20 ms, but the computer can stall;
+    then the message comes later, with every dit, dah and gap as long as it was meant to be."""
+    LAT = 0.14                                  # s from making a frame to hearing it
+    def __init__(self): self.t = None
+    def reset(self): self.t = None
+    def step(self, now, step, tone, tl, later):
+        """-> the time of the frame to make now, or None: silence. later(t, going) moves the timeline, see Timeline.not_before"""
+        want = now + self.LAT
+        if self.t is None: later(want, False); self.t = want
+        elif tone.env == 0 and not tl.state_at(self.t):          # put right only in silence
+            if self.t < want - 0.08: later(want, True); self.t = want
+            elif self.t > want + 0.08 and not tl.pending(self.t + 0.2): return None      # ahead (the card's empty buffer filled at once): wait, but not between the dits of a letter
+        t = self.t; self.t += step; tl.played = self.t; return t
 
 
 class Tone:
