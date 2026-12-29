@@ -552,6 +552,11 @@ def cw_resume():
 def cw_err(why):
     with cw_lock: cwq["err"] = why; cwq["err_at"] = time.time(); cwq["text"].clear()
     cwtl.clear(time.time())
+def cw_later(t, going):
+    """The keyer's sound goes on at t: what was planned before that comes later instead of being cut off."""
+    with cw_lock:
+        was = cwtl.played; by = cwtl.not_before(t, going)
+        if by: cwq["next"] += by; cwq["played"] = [(x + by if x > was else x, k) for x, k in cwq["played"]]
 def cw_amp(): return 10 ** (min(cwset["level"], cfg["max_drive"]) / 20)
 def cw_mine(): return (st["keyed_by"] or "").startswith("cw:")
 def cw_loop():
@@ -564,7 +569,7 @@ def cw_loop():
             continue
         with cw_lock:                              # typed text: keep about a second scheduled ahead
             while cwq["text"] and not cwq["stop"]:
-                start = max(cwq["next"], cwtl.end, now + 0.15)
+                start = max(cwq["next"], cwtl.end, now + 0.15, min(cwtl.played + 0.02, now + 0.5))
                 if start > now + 1.0: break
                 tok = cwq["text"].pop(0)
                 ev, nxt = cwm.char_events(tok, start, cwset["wpm"], cwset["farns"])
@@ -593,7 +598,7 @@ def cw_loop():
             elif down and ds and now - ds > 15: cwtl.force_up(now); cw_err("the key was held down for 15 s")
             if not cwtl.busy(now) and now > cwtl.end + cwset["hang"] and not cwq["text"]:
                 rig.cmd("T 0"); set_keyed(False, None)
-        cwtl.prune(now - 0.5)
+        cwtl.prune(min(now - 0.5, cwtl.played) if cw_mine() else now - 0.5)        # (never what is still to be sent)
 def cw_rx_loop():
     """Decoder: 48 kHz frames from rx_loop -> 8 kHz -> ft897_cw.Decoder."""
     last = 0.0
@@ -2780,7 +2785,7 @@ def rx_loop():
 def tx_loop():
     """laptop -> Digirig sound card. Writes one 20 ms frame at a time into a 4 kB pipe, so audio reaches the radio
     within ~0.15 s (a full 64 kB pipe would add 0.7 s and cut off the end of every transmission)."""
-    silence = bytes(FRAME); tone = cwm.Tone(a.rate); gen_t = None; LAT = 0.14; dv_was = False
+    silence = bytes(FRAME); tone = cwm.Tone(a.rate); pace = cwm.Pace(); dv_was = False
     while True:
         dev = wait_card()
         log(f"TX audio to {dev}")
@@ -2788,7 +2793,7 @@ def tx_loop():
             class Paced:
                 t = time.time()
                 def write(self, b):
-                    Paced.t += len(b) / (a.rate * 2); time.sleep(max(0, Paced.t - time.time()))
+                    Paced.t = max(Paced.t, time.time() - 0.12) + len(b) / (a.rate * 2); time.sleep(max(0, Paced.t - time.time()))      # (after a stall a card has only its buffer to fill)
                     if TX_RAW:                 # test mode only: what would go to the radio
                         with open(TX_RAW, "ab") as f: f.write(b if st["keyed"] else bytes(len(b)))
                 def flush(self): pass
@@ -2805,16 +2810,15 @@ def tx_loop():
             while pr.poll() is None:
                 if st["keyed"] and cw_mine() and st["cw"]:     # the CW keyer: a keyed tone, made here
                     now = time.time()
-                    if gen_t is None: gen_t = now + LAT
-                    elif abs(gen_t - (now + LAT)) > 0.08 and tone.env == 0 and not cwtl.state_at(gen_t): gen_t = now + LAT   # catch up after a stall only in silence: a dit or dah is never cut short
-                    chunk = tone.frame(gen_t, FRAME // 2, cwtl, st["cw"], cw_amp()); gen_t += FRAME_MS / 1000
+                    gen_t = pace.step(now, FRAME_MS / 1000, tone, cwtl, cw_later)
+                    chunk = bytes(FRAME) if gen_t is None else tone.frame(gen_t, FRAME // 2, cwtl, st["cw"], cw_amp())
                     smp = array.array("h", chunk); pk = max(max(smp), -min(smp))
                     with lock:
                         st["tx_played"] += FRAME; st["tx_sound"] += FRAME if pk else 0; st["tx_peak"] = max(st["tx_peak"], pk)
                         if pk: st["tx_sq"] += (pk * pk) // 2 * len(smp); st["tx_n"] += len(smp)        # (a sine: rms = peak / sqrt 2)
                     if taps: tap_feed(b"T", chunk)
                     pr.stdin.write(chunk); pr.stdin.flush(); continue
-                gen_t = None
+                pace.reset()
                 if st["keyed"] and (kb_mine() and st["kb"] or sv_mine() and st["sv"] or wf_mine()):   # PSK31 / RTTY / SSTV / waterfall ID: the modulator, made here
                     if wf_mine():
                         with wf_lock: tx = wfq["tx"]
