@@ -228,6 +228,9 @@ on the running modem without a change of frequency, other programs connect to Xa
 over with one button (it runs its own Xara). Stop APRS leaves VARA running if you started VARA itself or a program is connected. The APRS page
 can still start both at once on its own frequency.
 
+**2 m from another radio:** the APRS page can also show what a second receiver hears on 2 m. Send its packets as text lines
+(`CALL>DEST,PATH:data`) to 127.0.0.1:8110 on the Pi. They are only shown: nothing is ever sent because of them.
+
 **VARA page** (`/vara`, panel link "VARA page"): every packet through Xara while VARA runs, decoded (APRS, AX.25,
 OpenQTC: the packet in words and the message text; Reticulum: packet type, destination, an announce's name; anything else as readable text and bytes). That includes what other programs
 send through Xara's KISS port: the bridge now listens on 8100 itself and passes every byte unchanged to Xara on 8109, so APRStac or a

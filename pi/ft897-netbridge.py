@@ -4290,11 +4290,12 @@ APDEF = {"call": "", "sym": "/-", "comment": "yaesu-netradio", "beacon": 30, "la
 AP_LINKS = {"fm": "FM 1200 baud", "vara-hf": "VARA HF", "vara-fm": "VARA FM"}      # (vara-fm: only from the VARA page)
 AP_KISS = 18100 if a.dummy else 8100                # xara's KISS port (127.0.0.1) while APRS runs on VARA HF
 AP_KISS_IN = 18109 if a.dummy else 8109           # xara's own KISS port while APRS runs over VARA HF: the bridge listens on AP_KISS and passes clients on
+AP_2M = 18110 if a.dummy else 8110                 # what a second radio (the AnyTone on the station server) hears on 2 m comes in here, 127.0.0.1 only
 AP_FAKE = os.environ.get("FT897_AP_FAKE", "") if a.dummy else ""          # test mode only: a fake xara (KISS only)
 apset = dict(APDEF)
 ap = {"procs": {}, "by": None, "since": 0.0, "log": collections.deque(maxlen=80), "err": "", "stopping": False, "fd": None, "pty": None,
       "net": None, "net_at": 0.0, "stations": {}, "pk": collections.deque(maxlen=300), "msgs": [], "seq": 1, "bln": {}, "mybln": [], "bln_tx": 0.0, "is_on": False, "unread": 0,
-      "echo": None, "dirty": False, "link": "fm", "listen": False, "bcn_at": 0.0,
+      "echo": None, "dirty": False, "m2": {"on": 0, "n": 0, "t": 0.0}, "link": "fm", "listen": False, "bcn_at": 0.0,
       "aprs": False, "base": "aprs", "freq": 0}                 # echo: our own packet heard back: {"t", "via", "src"}; dirty: stations to save
 def ap_link(): return ap["link"] if ap["procs"] and ap["aprs"] else apset["link"]      # the link APRS runs on now, else the one chosen
 def ap_hf(): return ap_link() != "fm"
@@ -4369,7 +4370,7 @@ def ap_save_stns():
     """The stations heard on the radio (internet-only ones come back from APRS-IS by themselves)."""
     with ap_lock:
         if not ap["dirty"]: return
-        j = json.dumps({"v": 1, "stations": {k: s for k, s in ap["stations"].items() if s.get("rf_last")}}); ap["dirty"] = False
+        j = json.dumps({"v": 1, "stations": {k: s for k, s in ap["stations"].items() if s.get("rf_last") or s.get("m2_last")}}); ap["dirty"] = False
     try:                                            # (written outside the lock: log() and the disk may be slow)
         with open(APRS_STNS + f".{threading.get_ident()}.tmp", "w") as f: f.write(j)
         os.replace(APRS_STNS + f".{threading.get_ident()}.tmp", APRS_STNS)
@@ -4393,9 +4394,9 @@ def ap_load():
     try:
         with open(APRS_STNS) as f: j = json.load(f)
         ap["stations"] = {k: s for k, s in (j.get("stations") or {}).items()
-                          if isinstance(s, dict) and isinstance(s.get("last"), (int, float)) and s.get("rf_last") and s.get("call") == k}
+                          if isinstance(s, dict) and isinstance(s.get("last"), (int, float)) and (s.get("rf_last") or s.get("m2_last")) and s.get("call") == k}
         for s in ap["stations"].values():
-            s["src"] = "rf"
+            s["src"] = "rf" if s.get("rf_last") else "2m"; s.setdefault("rf_last", 0.0)
             if "track" in s: s["track"] = trk_fix(s["track"] or [])
         n = len(ap["stations"]); gone = ap_prune(); ap["dirty"] = False
         if n: log(f"APRS: remembered {n - gone} station(s) heard on the radio" + (f"; forgot {gone} not heard for {apset['keep_h']} h" if gone else ""))
@@ -4476,6 +4477,7 @@ def ap_station(p, src):
         s = ap["stations"].setdefault(who, {"call": who, "first": now, "n": 0, "rf_last": 0.0})
         s["last"] = now; s["n"] += 1; s["src"] = src
         if src == "rf": s["rf_last"] = now; s["path"] = ",".join(p.get("path") or []); ap["dirty"] = True
+        if src == "2m": s["m2_last"] = now; s["path"] = ",".join(p.get("path") or []); ap["dirty"] = True
         if "lat" in p and "lon" in p: trk_add(s, p["lat"], p["lon"], now)
         if p.get("wx"): s["wx"] = p["wx"]; s["wx_t"] = int(now)
         if p.get("wx_unit"): s["wx_unit"] = p["wx_unit"]
@@ -4509,6 +4511,55 @@ def ap_handle(p, src):
             ap_save_msgs()
     if p["kind"] == "bulletin":
         with ap_lock: ap["bln"][f"{p['src']}:{p.get('to')}"] = {"t": time.time(), "from": p["src"], "id": p.get("to"), "text": p.get("text", ""), "src": src}
+def ap_handle_2m(p):
+    """One packet heard on 2 m by the other radio: for the list, map and log only. Nothing here may send: this radio is on another band
+    (often HF), so no acks, and an ack heard there does not count for our messages. Kept apart from ap_handle for that reason."""
+    p = aprs.parse(p); me = (apset["call"] or "").upper(); now = time.time()
+    with ap_lock:
+        ap["m2"]["n"] += 1; ap["m2"]["t"] = now
+        ap["pk"].append({"t": now, "src": "2m", "line": aprs.tnc2(p)[:240], "kind": p["kind"]})
+    if me and p.get("src", "").upper() == me: return
+    ap_station(p if p["kind"] in ("position", "object", "item", "weather", "status") or "lat" in p else {"src": p["src"], "path": p.get("path")}, "2m")
+    if p["kind"] == "message" and me and p.get("to", "").upper() == me:
+        with ap_lock:
+            dup = any(m["dir"] == "in" and m["from"] == p["src"] and m["text"] == p.get("text", "") and m.get("msgno") == p.get("msgno") and now - m["t"] < 1800 for m in ap["msgs"])
+            if not dup: ap["msgs"].append({"id": os.urandom(4).hex(), "t": now, "dir": "in", "from": p["src"], "to": me, "text": p.get("text", ""),
+                                           "msgno": p.get("msgno"), "src": "2m", "state": "new"}); ap["unread"] += 1
+        if not dup: ap_save_msgs(); log(f"APRS message from {p['src']} (2 m, not acknowledged)")
+    if p["kind"] == "bulletin":
+        with ap_lock: ap["bln"][f"{p['src']}:{p.get('to')}"] = {"t": now, "from": p["src"], "id": p.get("to"), "text": p.get("text", ""), "src": "2m"}
+def ap_2m_client(c):
+    """One TNC2 line per packet (latin-1). Anything that isn't one is skipped. Nothing is ever written back."""
+    with ap_lock: ap["m2"]["on"] += 1
+    buf = b""
+    try:
+        c.settimeout(150)                          # (the sender puts an empty line every minute)
+        while True:
+            d = c.recv(4096)
+            if not d: break
+            buf += d
+            while b"\n" in buf:
+                line, buf = buf.split(b"\n", 1); t = line.decode("latin-1").rstrip("\r")
+                if not re.match(r"^[A-Z0-9]{1,6}(-[A-Z0-9]{1,2})?>[A-Z0-9]", t) or len(t) > 700: continue
+                p = aprs.parse_tnc2(t)
+                if p:
+                    try: ap_handle_2m(p)
+                    except Exception as e: log(f"APRS 2 m: packet skipped ({type(e).__name__}: {e})")
+            if len(buf) > 4096: buf = b""
+    except OSError: pass
+    finally:
+        with ap_lock: ap["m2"]["on"] -= 1
+        c.close()
+def ap_2m_loop():
+    """The 2 m feed: works whether or not APRS runs on this radio."""
+    while True:
+        try:
+            l = socket.socket(); l.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); l.bind(("127.0.0.1", AP_2M)); l.listen(3)
+            while True:
+                c, _ = l.accept()
+                if ap["m2"]["on"] >= 3: c.close(); continue
+                threading.Thread(target=ap_2m_client, args=(c,), daemon=True).start()
+        except OSError as e: log(f"APRS 2 m feed: {e}"); time.sleep(10)
 def ap_send(info, log_as="send"):
     """One frame out through Dire Wolf or xara (it keys the radio)."""
     c = apset["call"]
@@ -4991,7 +5042,7 @@ def ap_summary():
     with ap_lock:
         on = bool(ap["procs"]) and ap["aprs"]
         return {"on": on, "vara": ap_vara(), "alive": {k: v.poll() is None for k, v in ap["procs"].items()}, "err": ap["err"] if ap["base"] == "aprs" else "", "call": apset["call"],
-                "net": ap["net"], "is_on": ap["is_on"], "heard": len(ap["stations"]), "unread": ap["unread"], "missing": ap_missing(),
+                "m2": {"on": ap["m2"]["on"] > 0, "n": ap["m2"]["n"], "age": int(time.time() - ap["m2"]["t"]) if ap["m2"]["t"] else None}, "net": ap["net"], "is_on": ap["is_on"], "heard": len(ap["stations"]), "unread": ap["unread"], "missing": ap_missing(),
                 "by": by, "ready": bool(apset["call"]) and not ap_missing(), "advice": advice, "link": ap_link(), "link_name": AP_LINKS[ap_link()], "freq": ap["freq"] if on else ap_val("freq"), "listen": ap["listen"]}
 def ap_full():
     """Everything the APRS tab shows (GET /api/aprs, polled only while the tab is open)."""
@@ -5002,7 +5053,7 @@ def ap_full():
             x = dict(s); x["age"] = int(now - s["last"])
             if len(s.get("track") or []) < 2: x.pop("track", None)
             else: x["track"] = [[t[0], t[1], t[3]] for t in s["track"][-200:]]; x["trk_n"] = len(s["track"])
-            x["rf"] = s["rf_last"] > 0                # heard on the radio (kept until "Forget stations" drops it), not only seen on the internet
+            x["m2"] = s.get("m2_last", 0) > s["rf_last"]; x["rf"] = s["rf_last"] > 0 or x["m2"]                # heard on the radio (kept until "Forget stations" drops it), not only seen on the internet
             if me[0] is not None and "lat" in s: x["km"], x["brg"] = aprs.dist_bearing(me[0], me[1], s["lat"], s["lon"])
             S.append(x)
         j = {"settings": dict(apset), "stations": S, "packets": list(ap["pk"])[-150:], "msgs": ap["msgs"][-300:], "bulletins": sorted(ap["bln"].values(), key=lambda b: -b["t"])[:50], "bln_limits": {"every_min": aprs.BLN_EVERY_MIN, "every_max": aprs.BLN_EVERY_MAX, "gap_s": BLN_GAP_HF if ap_hf() else BLN_GAP},
@@ -5020,7 +5071,7 @@ def ap_op(ip, j):
             if apset["keep_h"] != old["keep_h"]: ap_prune(); ap_save_stns()
             if old["show_is"] and not apset["show_is"]:          # internet stations off: drop the ones never heard on the radio
                 with ap_lock:
-                    for k in [k for k, s in ap["stations"].items() if not s.get("rf_last")]: del ap["stations"][k]
+                    for k in [k for k, s in ap["stations"].items() if not s.get("rf_last") and not s.get("m2_last")]: del ap["stations"][k]
             if aprs_on() and any(apset[k] != old[k] for k in ("call", "sym", "comment", "beacon", "lat", "lon", "path", "freq", "drive", "link", "hf_freq", "hf_drive", "hf_listen")):
                 return 0, "saved: stop and start APRS to use them"
         return 0, ""
@@ -6017,6 +6068,6 @@ if __name__ == "__main__":
             try: fn()
             except Exception as e:
                 import traceback; log(f"{fn.__name__} failed: {e!r}\n{traceback.format_exc()}"); time.sleep(2)
-    for fn in (rig_loop, watchdog, cat_server, audio_server, rx_loop, tx_loop, poller, web_server, cw_loop, cw_rx_loop, kb_loop, kb_rx_loop, sv_loop, sv_rx_loop, tls_server, rx_dec_loop, sched_loop, prop_loop, fl_loop, pk_loop, ap_kiss_loop, ap_is_loop, ap_house_loop, rep_loop, wf_loop):
+    for fn in (rig_loop, watchdog, cat_server, audio_server, rx_loop, tx_loop, poller, web_server, cw_loop, cw_rx_loop, kb_loop, kb_rx_loop, sv_loop, sv_rx_loop, tls_server, rx_dec_loop, sched_loop, prop_loop, fl_loop, pk_loop, ap_kiss_loop, ap_2m_loop, ap_is_loop, ap_house_loop, rep_loop, wf_loop):
         threading.Thread(target=supervised, args=(fn,), daemon=True).start()
     while True: time.sleep(3600)

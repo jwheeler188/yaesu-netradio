@@ -9,11 +9,11 @@
 :root {
   --bg: #12151a; --card: #1b2027; --edge: #2a313b; --text: #e6e9ee; --dim: #8a94a3; --faint: #4a5361;
   --accent: #5fb3ff; --good: #4cc38a; --warn: #f0b429; --bad: #ef5350; --lcd: #0d1a12; --lcdtext: #8dffb0;
-  --btn: #252c36; --btnhover: #2f3844; --on: #1f4f7a; --is: #4aa3ff;
+  --btn: #252c36; --btnhover: #2f3844; --on: #1f4f7a; --is: #4aa3ff; --m2: #d59bff;
 }
 @media (prefers-color-scheme: light) {
   :root { --bg: #eef1f5; --card: #fff; --edge: #d5dbe3; --text: #1b2027; --dim: #5d6775; --faint: #b4bcc8;
-    --lcd: #dff3e6; --lcdtext: #0b5a2a; --btn: #e9edf2; --btnhover: #dde3ea; --on: #cfe6fb; --is: #1769aa; }
+    --lcd: #dff3e6; --lcdtext: #0b5a2a; --btn: #e9edf2; --btnhover: #dde3ea; --on: #cfe6fb; --is: #1769aa; --m2: #7a35b0; }
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; }
@@ -47,13 +47,13 @@ td, th { padding: 4px 5px; border-bottom: 1px solid var(--edge); text-align: lef
 tr.st { cursor: pointer; } tr.st:hover td { background: var(--btn); }
 td.c { color: var(--dim); font-size: 12px; }
 .call { font-weight: 600; padding: 0 4px; border-radius: 4px; border: 2px solid transparent; white-space: nowrap; }
-.call.is { border-color: var(--is); }
+.call.is { border-color: var(--is); } .call.m2 { border-color: var(--m2); }
 .sym { display: inline-block; width: 24px; height: 24px; vertical-align: middle; position: relative; background-size: 384px 144px; }
 .sym.unk { background: var(--faint); color: #fff; border-radius: 50%; text-align: center; font: bold 15px/24px sans-serif; }
 .sym i { position: absolute; inset: 0; background-size: 384px 144px; }
 .mk { display: flex; align-items: center; gap: 3px; white-space: nowrap; }
 .mk .sym { border-radius: 5px; }
-.mk.is .sym { box-shadow: 0 0 0 2px var(--is); }
+.mk.is .sym { box-shadow: 0 0 0 2px var(--is); } .mk.m2 .sym { box-shadow: 0 0 0 2px var(--m2); } .mk.m2 b { box-shadow: 0 0 0 1.5px var(--m2); }
 .mk b { font-size: 11px; background: rgba(18,21,26,.78); color: #fff; padding: 0 4px; border-radius: 3px; }
 .mk.is b { box-shadow: 0 0 0 1.5px var(--is); }
 .mk.me b { background: var(--good); color: #000; }
@@ -66,7 +66,7 @@ td.c { color: var(--dim); font-size: 12px; }
 .who button { padding: 2px 8px; font-size: 12px; } .who button.on { background: var(--on); border-color: var(--accent); }
 .compose { display: flex; gap: 4px; margin-top: 6px; } .compose input { min-width: 0; }
 pre.pk { margin: 0; font: 12px/1.35 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
-pre.pk .is { color: var(--is); } pre.pk .tx { color: var(--warn); } pre.pk .echo { color: var(--good); }
+pre.pk .is { color: var(--is); } pre.pk .m2 { color: var(--m2); } pre.pk .tx { color: var(--warn); } pre.pk .echo { color: var(--good); }
 .f { display: grid; grid-template-columns: 110px 1fr; gap: 6px; align-items: center; margin: 6px 0; }
 .f label { color: var(--dim); font-size: 13px; }
 .f input, .f select { width: 100%; }
@@ -95,7 +95,7 @@ body.solo #wrap { grid-template-columns: 1fr; grid-template-rows: 1fr; }
 <body>
 <header>
   <span class="dot" id="dot"></span><h1>yaesu-netradio</h1><span class="rchip" id="rname"></span><b>APRS</b>
-  <span class="pill off" id="pstate">off</span><span class="pill off" id="pnet">internet ?</span><span class="pill off" id="pdigi">digipeater</span><span class="pill off" id="pig">iGate</span><span class="pill off" id="pecho" title="Your own packets heard back: proof they got out" hidden></span>
+  <span class="pill off" id="pstate">off</span><span class="pill off" id="pm2" title="Packets another radio hears on 2 m. Shown here only: nothing is ever sent because of them" hidden></span><span class="pill off" id="pnet">internet ?</span><span class="pill off" id="pdigi">digipeater</span><span class="pill off" id="pig">iGate</span><span class="pill off" id="pecho" title="Your own packets heard back: proof they got out" hidden></span>
   <span class="spacer"></span>
   <button id="go" class="primary">Start APRS</button><button id="stop" hidden>Stop APRS</button><button id="beacon">Beacon now</button><button id="setpos" title="Click the map to set your position">📍 My position</button>
   <a href="/" class="small">Radio panel</a>
@@ -107,7 +107,7 @@ body.solo #wrap { grid-template-columns: 1fr; grid-template-rows: 1fr; }
   <div id="side">
     <div class="tabs"><button data-t="st" class="on">Stations</button><button data-t="msgs">Messages<span id="ucount" class="ucount" hidden></span></button><button data-t="bln">Bulletins</button><button data-t="pk">Packets</button><button data-t="maps">Maps</button><button data-t="set">Settings</button></div>
     <div class="pane show" id="p-st">
-      <div class="small legend">Outlined in <b style="color:var(--is)">blue</b>: from the internet, not heard on the radio. Click a station to see it on the map.</div>
+      <div class="small legend">Outlined in <b style="color:var(--is)">blue</b>: from the internet, not heard on the radio. In <b style="color:var(--m2)">purple</b>: heard on 2 m. Click a station to see it on the map.</div>
       <div class="f" style="grid-template-columns:1fr auto"><input id="filter" placeholder="Find a station" autocomplete="off"><button id="clear" title="Empty the station list and packet log (messages stay)">Clear list</button></div>
       <div id="stlist"></div>
     </div>
@@ -134,7 +134,7 @@ body.solo #wrap { grid-template-columns: 1fr; grid-template-rows: 1fr; }
       <div id="b-mine" style="border-top:1px solid var(--edge);padding-top:8px"></div>
       <div id="b-heard" style="margin-top:12px"></div>
     </div>
-    <div class="pane" id="p-pk"><div class="small">Heard on the radio · <span style="color:var(--is)">from the internet</span> · <span style="color:var(--warn)">sent by this station</span> · <span style="color:var(--good)">yours, heard back</span></div><pre class="pk" id="pk"></pre></div>
+    <div class="pane" id="p-pk"><div class="small">Heard on the radio · <span style="color:var(--m2)">heard on 2 m</span> · <span style="color:var(--is)">from the internet</span> · <span style="color:var(--warn)">sent by this station</span> · <span style="color:var(--good)">yours, heard back</span></div><pre class="pk" id="pk"></pre></div>
     <div class="pane" id="p-maps">
       <h3 style="margin:2px 0 4px;font-size:14px">Stations on the map</h3>
       <div class="chk" id="fchk">
@@ -286,10 +286,10 @@ const layer = L.layerGroup().addTo(map), tracks = L.layerGroup().addTo(map), mar
 let meMark = null;
 function icon(s, me) {
   return L.divIcon({ className: "", iconSize: null, iconAnchor: [12, 12],
-    html: `<div class="mk ${me ? "me" : s.rf ? "" : "is"}">${symHtml(s.sym)}<b>${esc(s.call)}</b></div>` });
+    html: `<div class="mk ${me ? "me" : s.m2 ? "m2" : s.rf ? "" : "is"}">${symHtml(s.sym)}<b>${esc(s.call)}</b></div>` });
 }
 function popup(s) {
-  const src = s.rf ? (s.path ? "heard on the radio via " + esc(s.path) : "heard on the radio, direct") : "<span style='color:var(--is)'>from the internet (APRS-IS), not heard on the radio</span>";
+  const src = s.rf ? ((s.m2 ? "heard on 2 m" : "heard on the radio") + (s.path ? " via " + esc(s.path) : ", direct")) : "<span style='color:var(--is)'>from the internet (APRS-IS), not heard on the radio</span>";
   return `<div class="lpop"><b>${esc(s.call)}</b> ${esc(SYMN[s.sym] || "")}${s.obj ? " · object by " + esc(s.by) : ""}${wxHtml(s.wx, s.wx_t ? Math.max(0, Math.round(J.now - s.wx_t)) : null, s.wx_unit)}${s.comment || s.text ? "<div>" + esc(s.comment || s.text) + "</div>" : ""}` +
     `<div class="small">${s.km != null ? dist(s.km) + ", " + s.brg + "° · " : ""}${ago(s.age)} ago · ${src}${s.speed ? " · " + spd(s.speed) : ""}${s.alt_ft != null ? " · " + alt(s.alt_ft) : ""}</div>` +
     (s.sym_bad ? `<div class="small" style="color:var(--warn)">Its symbol is not valid ("${esc(s.sym_bad)}"): the station's radio sends a symbol table APRS doesn't allow.</div>` : "") +
@@ -403,8 +403,8 @@ function drawStations() {
   const f = $("filter").value.trim().toUpperCase();
   const L2 = J.stations.filter(s => !f || s.call.includes(f) || (s.comment || "").toUpperCase().includes(f));
   $("stlist").innerHTML = L2.length ? "<table><tr><th></th><th>Station</th><th>Distance</th><th>Heard</th></tr>" + L2.slice(0, 300).map(s =>
-    `<tr class="st" data-c="${esc(s.call)}"><td>${symHtml(s.sym)}</td><td><span class="call ${s.rf ? "" : "is"}">${esc(s.call)}</span>${s.obj ? " <small class=dim>obj</small>" : ""}${s.wx && s.wx.temp_f != null ? " <small>" + tmp(s.wx.temp_f) + "</small>" : ""}<div class="c dim" style="font-size:12px">${esc((s.comment || s.text || "").slice(0, 60))}</div></td>` +
-    `<td>${s.km != null ? dist(s.km) + "<br><span class=dim>" + s.brg + "°</span>" : ""}</td><td>${ago(s.age)}<br><span class=dim style="font-size:11px">${s.rf ? esc(s.path || "direct") : "internet"}</span></td></tr>`).join("") + "</table>" : "<p class=small>Nothing heard yet.</p>";
+    `<tr class="st" data-c="${esc(s.call)}"><td>${symHtml(s.sym)}</td><td><span class="call ${s.m2 ? "m2" : s.rf ? "" : "is"}">${esc(s.call)}</span>${s.obj ? " <small class=dim>obj</small>" : ""}${s.wx && s.wx.temp_f != null ? " <small>" + tmp(s.wx.temp_f) + "</small>" : ""}<div class="c dim" style="font-size:12px">${esc((s.comment || s.text || "").slice(0, 60))}</div></td>` +
+    `<td>${s.km != null ? dist(s.km) + "<br><span class=dim>" + s.brg + "°</span>" : ""}</td><td>${ago(s.age)}<br><span class=dim style="font-size:11px">${s.m2 ? "2 m · " : ""}${s.rf ? esc(s.path || "direct") : "internet"}</span></td></tr>`).join("") + "</table>" : "<p class=small>Nothing heard yet.</p>";
 }
 $("stlist").onclick = e => { const tr = e.target.closest("tr[data-c]"); if (!tr) return; const m = marks[tr.dataset.c]; if (m) { map.setView(m.getLatLng(), Math.max(map.getZoom(), 12)); m.openPopup(); } else msgTo(tr.dataset.c); };
 $("filter").oninput = () => J && drawStations();
@@ -416,7 +416,7 @@ function drawMsgs() {
   const M = J.msgs.filter(m => !selWho || (m.dir === "in" ? m.from : m.to) === selWho).slice(-150);
   const box = $("p-msgs"), end = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
   $("thread").innerHTML = M.length ? M.map(m => `<div class="conv ${m.dir}"><small>${new Date(m.t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })} ` +
-    (m.dir === "in" ? `from <span class="call ${m.src === "is" ? "is" : ""}">${esc(m.from)}</span>${m.src === "is" ? " (internet)" : ""}` : `to ${esc(m.to)} · ${st[m.state] || ""}${m.state === "sent" && m.tries > 1 ? " (try " + m.tries + ")" : ""}`) +
+    (m.dir === "in" ? `from <span class="call ${m.src === "is" ? "is" : m.src === "2m" ? "m2" : ""}">${esc(m.from)}</span>${m.src === "is" ? " (internet)" : m.src === "2m" ? " (heard on 2 m, not acknowledged)" : ""}` : `to ${esc(m.to)} · ${st[m.state] || ""}${m.state === "sent" && m.tries > 1 ? " (try " + m.tries + ")" : ""}`) +
     `</small><span class="b">${esc(m.text)}</span></div>`).join("") : "<p class=small>No messages yet. Messages to " + esc(me || "your call sign") + " appear here; they are acknowledged automatically.</p>";
   if (end) box.scrollTop = box.scrollHeight;
   $("bln").innerHTML = J.bulletins.length ? "<b>Bulletins</b><br>" + J.bulletins.slice(0, 10).map(b => `<span class="call ${b.src === "is" ? "is" : ""}">${esc(b.from)}</span> ${esc(b.id)}: ${esc(b.text)}`).join("<br>") : "";
@@ -427,7 +427,7 @@ $("send").onclick = async () => { const to = $("to").value.trim().toUpperCase(),
 $("text").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); $("send").click(); } };
 function drawPk() {
   const pk = $("p-pk"), end = pk.scrollTop + pk.clientHeight >= pk.scrollHeight - 30;
-  $("pk").innerHTML = J.packets.slice(-150).map(p => `<span class="${p.src === "is" ? "is" : p.src === "tx" ? "tx" : p.src === "echo" ? "echo" : ""}">${new Date(p.t * 1000).toLocaleTimeString([], { hour12: false })} ${esc(p.line)}${p.src === "echo" ? "  ← your packet, " + (/,q[A-Z]{2},/.test(p.line) ? "gated by " : "repeated by ") + esc(p.via) : ""}</span>`).join("\n");
+  $("pk").innerHTML = J.packets.slice(-150).map(p => `<span class="${p.src === "is" ? "is" : p.src === "2m" ? "m2" : p.src === "tx" ? "tx" : p.src === "echo" ? "echo" : ""}">${new Date(p.t * 1000).toLocaleTimeString([], { hour12: false })} ${esc(p.line)}${p.src === "echo" ? "  ← your packet, " + (/,q[A-Z]{2},/.test(p.line) ? "gated by " : "repeated by ") + esc(p.via) : ""}</span>`).join("\n");
   if (end) pk.scrollTop = pk.scrollHeight;
 }
 // beacon, path, frequency and transmit level are kept per link: K("freq") is "freq" on FM, "hf_freq" on VARA HF
@@ -538,6 +538,8 @@ function drawHeader() {
   const dg = { off: "digipeater off", fillin: "fill-in digipeater", wide: "wide-area digipeater" }[J.digi], ig = { off: "iGate off", rx: "iGate receive", rxtx: "iGate two-way" }[J.igate];
   $("pstate").textContent = J.missing ? "not ready" : J.on ? "running · " + (J.link !== "fm" ? J.link_name + " " + (J.freq / 1e6).toFixed(4) + (J.listen ? " · listen only" : "") : (J.freq / 1e6).toFixed(3)) : J.vara ? "off · VARA is running" : "off"; $("pstate").className = "pill " + (J.missing ? "bad" : J.on ? "on" : "off");
   $("pnet").textContent = J.net === null ? "internet ?" : J.net ? "internet" + (J.is_on ? " · showing stations" : "") : "no internet"; $("pnet").className = "pill " + (J.net ? "on" : J.net === false ? "bad" : "off");
+  const h2 = J.m2 || {}; $("pm2").hidden = !h2.on && h2.age == null; $("pm2").className = "pill " + (h2.on ? "on" : "off");
+  $("pm2").textContent = "2 m " + (h2.on ? "listening" : "not connected") + (h2.age != null ? " · heard " + ago(h2.age) + " ago" : "");
   $("pdigi").textContent = dg; $("pdigi").className = "pill " + (J.digi === "off" ? "off" : "on");
   $("pig").textContent = ig; $("pig").className = "pill " + (J.igate === "off" ? "off" : J.net ? "on" : "bad");
   const e = J.echo; $("pecho").hidden = !e;
