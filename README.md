@@ -228,7 +228,7 @@ over with one button (it runs its own Xara). Stop APRS leaves VARA running if yo
 can still start both at once on its own frequency.
 
 **VARA page** (`/vara`, panel link "VARA page"): every packet through Xara while VARA runs, decoded (APRS, AX.25,
-Reticulum: packet type, destination, an announce's name; anything else as readable text and bytes). That includes what other programs
+OpenQTC: the packet in words and the message text; Reticulum: packet type, destination, an announce's name; anything else as readable text and bytes). That includes what other programs
 send through Xara's KISS port: the bridge now listens on 8100 itself and passes every byte unchanged to Xara on 8109, so APRStac or a
 Reticulum interface connect as before. Also Xara's and Winlink's live log; a receive filter for the modem (a passband and two notches,
 run by sox before Xara on VARA HF, also for Winlink, and before ARDOP; it doesn't change what you hear); and a monitor:

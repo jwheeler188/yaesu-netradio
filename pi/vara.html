@@ -43,6 +43,7 @@ a { color: var(--accent); }
 .proto { font-size: 11px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--edge); }
 .proto.APRS, .proto.AX\.25 { border-color: var(--accent); color: var(--accent); }
 .proto.Reticulum { border-color: var(--good); color: var(--good); }
+.proto.OpenQTC { border-color: var(--warn, var(--accent)); color: var(--warn, var(--accent)); }
 .proto.VARA { border-color: var(--mon); color: var(--mon); }
 .who { font-size: 12px; color: var(--dim); }
 .note { font-size: 12px; color: var(--warn); }
@@ -97,7 +98,7 @@ pre.log .xara { color: var(--text); } pre.log .monitor { color: var(--mon); } pr
   </div>
   <div class="bar" id="pkf">
     <label><input type="checkbox" data-p="APRS" checked> APRS</label><label><input type="checkbox" data-p="AX.25" checked> AX.25</label>
-    <label><input type="checkbox" data-p="Reticulum" checked> Reticulum</label><label><input type="checkbox" data-p="VARA" checked> VARA sessions, CQ</label>
+    <label><input type="checkbox" data-p="OpenQTC" checked> OpenQTC</label><label><input type="checkbox" data-p="Reticulum" checked> Reticulum</label><label><input type="checkbox" data-p="VARA" checked> VARA sessions, CQ</label>
     <label><input type="checkbox" data-p="data" checked> other</label>
     <input id="pkfind" placeholder="Find (call sign, text)" style="width:190px">
     <label><input type="checkbox" id="pause"> pause</label><button id="clear" title="Empty the packet list and the log (on the Pi too)">Clear</button>
@@ -170,7 +171,7 @@ function drawPk() {
   const S = shownP(), f = $("pkfind").value.trim().toUpperCase();
   const L = PK.filter(p => S.has(p.proto) && (!f || (p.sum + " " + (p.text || "") + " " + (p.name || "") + " " + (p.who || "")).toUpperCase().includes(f)));
   const open = new Set([...document.querySelectorAll(".pk.open")].map(e => e.dataset.n));
-  $("pks").innerHTML = L.length ? L.slice(-400).reverse().map(pkHtml).join("") : "<p class=small>Nothing yet. Packets show here while VARA runs (also those from other programs, such as APRStac and Reticulum), and what the monitor hears.</p>";
+  $("pks").innerHTML = L.length ? L.slice(-400).reverse().map(pkHtml).join("") : "<p class=small>Nothing yet. Packets show here while VARA runs (also those from other programs, such as APRStac, OpenQTC and Reticulum), and what the monitor hears.</p>";
   for (const n of open) { const e = document.querySelector(`.pk[data-n="${n}"]`); if (e) e.classList.add("open"); }
 }
 $("pks").onclick = e => { const d = e.target.closest(".pk"); if (d) d.classList.toggle("open"); };

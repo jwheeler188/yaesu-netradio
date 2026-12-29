@@ -3,7 +3,7 @@
 # port, no sound card) on other ports, once per test file. Needs rigctld (Hamlib). Never touches a running bridge.
 #   pi/tests/run_all.sh [scratch folder]        then pi/tests/run_ft891.sh for the FT-891
 set -e; HERE="$(cd "$(dirname "$0")/.." && pwd)"; D=${1:-/tmp/ft897test}; mkdir -p "$D"; cd "$D"
-cp "$HERE"/*.py "$HERE"/*.c "$HERE"/*.html "$HERE"/tests/test_*.py "$HERE"/tests/wl_fake.py "$HERE"/tests/fl_fake.py "$HERE"/tests/pk_fake.py "$HERE"/tests/ap_fake.py .; chmod +x wl_fake.py; cp "$HERE/tests/test_access.py" acctest.py; cp ft897-netbridge.py nb.py
+cp "$HERE"/*.py "$HERE"/*.model "$HERE"/*.c "$HERE"/*.html "$HERE"/tests/test_*.py "$HERE"/tests/wl_fake.py "$HERE"/tests/fl_fake.py "$HERE"/tests/pk_fake.py "$HERE"/tests/ap_fake.py .; chmod +x wl_fake.py; cp "$HERE/tests/test_access.py" acctest.py; cp ft897-netbridge.py nb.py
 rm -rf rade; [[ -d "$HERE/rade/lib" ]] && { mkdir -p rade; cp -r "$HERE/rade/lib" rade/; }     # RADE, if built (rade/build-rade.sh)
 export FT897_FAKE_METERS="$D/meters.json" FT897_TX_RAW="$D/tx.raw" FT897_RX_FILE="$D/rx.raw" FT897_TILE_URL="http://127.0.0.1:18099/t/{z}/{y}/{x}" FT897_FL_FAKE="$D/fl_fake.py" FT897_PK_FAKE="$D/pk_fake.py" FT897_AP_FAKE="" FT897_RMSLIST="$D/rmslist.json" FT897_MAIL_IDLE=12 FT897_BC_BASE="http://127.0.0.1:18097" FT897_REPORTER_URL="http://127.0.0.1:18096"; B=""     # (FreeDV Reporter: test_freedv's fake; never qso.freedv.org)
 stop() { [[ -n "$B" ]] && { kill $B 2>/dev/null || true; sleep 6; kill -9 $B 2>/dev/null || true; }; B=""

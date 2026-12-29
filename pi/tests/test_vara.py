@@ -36,6 +36,18 @@ _st=b"\xc1\x00"+bytes(range(16))                                       # RNS 1.6
 t("announce names with the RNS 1.6 stamp: plain text and msgpack",vm.rns_decode(_ann+b"Test Node"+_st).get("name")=="Test Node" and vm.rns_decode(_ann+b"\x92\xc4\x09Test Node\xc0"+_st).get("name")=="Test Node" and "name" not in vm.rns_decode(_ann+_st))
 t("a packet with access codes shows no hop count","hops" not in vm.rns_decode(b"\x81\x55"+bytes(40)))
 t("not Reticulum: too short, or an 'announce' too short to be one",vm.rns_decode(b"\x01\x00abc") is None and vm.rns_decode(bytes(range(1,40))) is None)
+# OpenQTC frames made by OpenQTC's own code (station/src/view.rs `explain`): the same words. The brief one names its
+# addressee by check bytes only: known from the frame before
+qf=lambda h: vm.decode(2,bytes.fromhex(h))
+QT=(("2057314157805077610309004d6953c91df67147ac","W1AW is on the air in LH98 and lists 1 it hears, introduces Q0AAA in DK59",None),
+    ("2c51314242871170208000079270a680","Q1BB-7 to Q1BB-7: got part 8, send the rest",None),
+    ("2251324343434343801170208000070102","Q2CCCCC agrees with Q1BB-7 on channel 2",None),
+    ("27513041414180116c10410000f2f9000000ffff","Q0AAA asks Q0AAA for its location",None),
+    ("2d4e3043414c4c8fe5c4c826f3d607a12048d7e84b4a87f9b76705aa6c2bd475","N0CALL-15 to Q2CCCCC: message from N0CALL-15 for Q2CCCCC","Two lines\nGrüße"))
+vm.openqtc.KNOWN.clear(); r=[qf(h) for h,_,_ in QT]
+t("OpenQTC packets by name, not as Reticulum",all(d["proto"]=="OpenQTC" and d["sum"]==s and d.get("text")==x for d,(_,s,x) in zip(r,QT)),r)
+vm.openqtc.KNOWN.clear(); t("OpenQTC: an addressee whose call sign was not heard yet",qf(QT[-1][0])["sum"]=="N0CALL-15 to a station not known here: a message")
+t("a damaged OpenQTC frame and a Reticulum announce are not OpenQTC",all((vm.openqtc.decode(b) is None) for b in (bytes.fromhex("2a413142801170208000070101"),ann,b"",b"\x20")) and vm.decode(2,ann)["proto"]=="Reticulum")
 k=vm.Kiss(); fr=k.feed(b"\xc0\x02a\xdb\xdcb\xc0\xc0\x00xy\xc0")
 t("KISS frames of every type, unescaped",fr==[(2,b"a\xc0b"),(0,b"xy")],fr)
 t("filter off: no effects; on: passband and notch",vm.filter_fx(vm.FDEF)==[] and vm.filter_fx(dict(vm.FDEF,on=True,n1=True))==["sinc","-t","100","1200-1800","bandreject","1500","60h"])

@@ -2,8 +2,8 @@
 
 Hub         one list of packets and log lines, numbered, so the page asks only for what is new.
 Kiss        splits a KISS byte stream into (type, data) frames of every type (Xara: 0 = AX.25, 2 = raw data, e.g. Reticulum).
-decode()    one frame -> what it is: APRS / AX.25 (call signs, the text), Reticulum (packet type, destination, an announce's
-            name), else readable text and hex.
+decode()    one frame -> what it is: APRS / AX.25 (call signs, the text), OpenQTC (ft897_openqtc.py), Reticulum (packet type,
+            destination, an announce's name), else readable text and hex.
 KissProxy   while APRS runs over VARA HF, other programs (APRStac, Reticulum's Xarticulium interface, through the station's
             tunnel) connect to port 8100 as before, but it is the bridge that listens there and passes every byte on to Xara on an
             internal port: so what they send shows on the page too. Nothing is changed or held back.
@@ -15,7 +15,7 @@ filter_fx() the receive filter for the modem as sox effects (ft897-winlink-audio
 """
 import collections, json, os, re, socket, subprocess, threading, time
 
-import ft897_aprs as aprs, ft897_vtext as vtext
+import ft897_aprs as aprs, ft897_openqtc as openqtc, ft897_vtext as vtext
 
 FEND, FESC, TFEND, TFESC = 0xC0, 0xDB, 0xDC, 0xDD
 
@@ -154,6 +154,8 @@ def decode(kind, data):
         d.update(proto="AX.25", sum="AX.25 frame that is not a UI frame")
         return d
     if kind == 2:
+        q = openqtc.decode(data)                              # (first: almost any 19 bytes read as a Reticulum packet, these must fit exactly)
+        if q: d.update(q); return d
         r = rns_decode(data)
         if r:
             d.update(r); d["sum"] = r["what"] + (f": {r['name']}" if r.get("name") else "") + (f" · to {r['dest'][:12]}…" if r.get("dest") else "") + \
