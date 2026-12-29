@@ -36,6 +36,18 @@ _st=b"\xc1\x00"+bytes(range(16))                                       # RNS 1.6
 t("announce names with the RNS 1.6 stamp: plain text and msgpack",vm.rns_decode(_ann+b"Test Node"+_st).get("name")=="Test Node" and vm.rns_decode(_ann+b"\x92\xc4\x09Test Node\xc0"+_st).get("name")=="Test Node" and "name" not in vm.rns_decode(_ann+_st))
 t("a packet with access codes shows no hop count","hops" not in vm.rns_decode(b"\x81\x55"+bytes(40)))
 t("not Reticulum: too short, or an 'announce' too short to be one",vm.rns_decode(b"\x01\x00abc") is None and vm.rns_decode(bytes(range(1,40))) is None)
+# OpenQTC frames made by OpenQTC's own code (station/src/view.rs `explain`): the same words. The brief one names its
+# addressee by check bytes only: known from the frame before
+qf=lambda h: vm.decode(2,bytes.fromhex(h))
+QT=(("2057314157805077610309004d6953c91df67147ac","W1AW is on the air in LH98 and lists 1 it hears, introduces Q0AAA in DK59",None),
+    ("2c51314242871170208000079270a680","Q1BB-7 to Q1BB-7: got part 8, send the rest",None),
+    ("2251324343434343801170208000070102","Q2CCCCC agrees with Q1BB-7 on channel 2",None),
+    ("27513041414180116c10410000f2f9000000ffff","Q0AAA asks Q0AAA for its location",None),
+    ("2d4e3043414c4c8fe5c4c826f3d607a12048d7e84b4a87f9b76705aa6c2bd475","N0CALL-15 to Q2CCCCC: message from N0CALL-15 for Q2CCCCC","Two lines\nGrüße"))
+vm.openqtc.KNOWN.clear(); r=[qf(h) for h,_,_ in QT]
+t("OpenQTC packets by name, not as Reticulum",all(d["proto"]=="OpenQTC" and d["sum"]==s and d.get("text")==x for d,(_,s,x) in zip(r,QT)),r)
+vm.openqtc.KNOWN.clear(); t("OpenQTC: an addressee whose call sign was not heard yet",qf(QT[-1][0])["sum"]=="N0CALL-15 to a station not known here: a message")
+t("a damaged OpenQTC frame and a Reticulum announce are not OpenQTC",all((vm.openqtc.decode(b) is None) for b in (bytes.fromhex("2a413142801170208000070101"),ann,b"",b"\x20")) and vm.decode(2,ann)["proto"]=="Reticulum")
 k=vm.Kiss(); fr=k.feed(b"\xc0\x02a\xdb\xdcb\xc0\xc0\x00xy\xc0")
 t("KISS frames of every type, unescaped",fr==[(2,b"a\xc0b"),(0,b"xy")],fr)
 t("filter off: no effects; on: passband and notch",vm.filter_fx(vm.FDEF)==[] and vm.filter_fx(dict(vm.FDEF,on=True,n1=True))==["sinc","-t","100","1200-1800","bandreject","1500","60h"])
@@ -64,6 +76,25 @@ it=H2.since(0)["items"]
 t("monitor: a broadcast makes no '? to ?' session, only its packet",M2.view()["sessions"]==[] and len(it)==1 and it[0]["proto"]=="APRS",(M2.view()["sessions"],it))
 M2.handle({"t":"header","unix":210,"call":"N0CALL","answerer":"W1AW","text":"H"}); M2.handle({"t":"payload","unix":211,"sender":None,"status":"data","data":"hello\r"})
 t("monitor: a real session after a broadcast still gets its text",len(M2.view()["sessions"])==1 and M2.view()["sessions"][0]["msgs"][0].get("text","").startswith("hello"),M2.view()["sessions"])
+# compressed text heard halfway through a connection (xara-monitor hands it over packed), a message in two frames, reconnects
+import ft897_vtext as vtext
+P1,P2=(bytes.fromhex(x) for x in ("15b7f7af2ac975253d6493b24a58d1843c939a19f079deeebee60299a34e76d1c440","3059e75079dbf7fb4eaa80")); lat=lambda b:b.decode("latin-1")
+FULL="62 The weather here is fine, about 20 degrees and a light wind today."
+t("text compression: both frames unpacked",(vtext.unpack(P1)+vtext.unpack(P2)).decode()==FULL,(vtext.unpack(P1),vtext.unpack(P2)))
+t("text compression: nothing, or what isn't it, gives None",vtext.unpack(b"") is None and vtext.unpack(b"\x00") is None and vtext.unpack(b"\xff\xff") is None)
+pay=lambda u,d,last=None,**k: dict({"t":"payload","unix":u,"sender":"caller","status":"data","data":d,"last":last,"compressed":False},**k)
+M3=vm.Monitor(vm.Hub(),"/nonexistent")
+for rec in (pay(300,lat(P1),compressed=True),pay(305,lat(P2),5,compressed=True),{"t":"link_end","unix":310,"caller":"?","answerer":"#04363C","why":"new connect","text":"x"},
+            {"t":"link_end","unix":320,"caller":"?","answerer":"#04363C","why":"new connect","text":"x"},pay(330,"Second one",5),pay(340,"(third) ",None),pay(345,"goes on",5)): M3.handle(rec)
+S3=M3.view()["sessions"]
+t("joined halfway: unpacked, its two frames one message, one session over reconnects",len(S3)==1 and [m.get("text") for m in S3[0]["msgs"]]==[FULL,"Second one","(third) goes on"],S3)
+M3.handle(pay(2000,"Much later",5)); S3=M3.view()["sessions"]
+t("quiet for long: another session, the first is kept",len(S3)==2 and S3[0]["msgs"][0]["text"]=="Much later" and S3[1]["msgs"][0]["text"]==FULL,S3)
+M4=vm.Monitor(vm.Hub(),"/nonexistent"); hd={"t":"header","call":"N0CALL","answerer":"W1AW","text":"H"}
+for rec in (dict(hd,unix=400),pay(401,"already text",5,compressed=True),{"t":"link_end","unix":402,"caller":"N0CALL","answerer":"W1AW","text":"x"},dict(hd,unix=410),pay(411,lat(P1),5,compressed=True)): M4.handle(rec)
+S4=M4.view()["sessions"]
+t("the same two connect again: both sessions stay",len(S4)==2 and S4[1]["msgs"][0]["text"]=="already text" and len({x["id"] for x in S4})==2,S4)
+t("... and a connection heard from its start is left as xara-monitor gives it","bytes" in S4[0]["msgs"][0]["text"],S4[0]["msgs"])
 # the live bridge
 v=V(); t("the page gets the bridge's start id",bool(v.get("boot")) and v["boot"]==V()["boot"]); t("page and its data",req(A,"/vara")[0]==200 and not v["aprs"]["on"] and v["filter"]["on"] is False and v["clients"]==[],v.get("aprs"))
 r=va(op="filter",filter={"on":True,"low":1150,"high":1850,"n1":True,"n1_f":1490,"n1_w":40})

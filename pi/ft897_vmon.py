@@ -2,19 +2,20 @@
 
 Hub         one list of packets and log lines, numbered, so the page asks only for what is new.
 Kiss        splits a KISS byte stream into (type, data) frames of every type (Xara: 0 = AX.25, 2 = raw data, e.g. Reticulum).
-decode()    one frame -> what it is: APRS / AX.25 (call signs, the text), Reticulum (packet type, destination, an announce's
-            name), else readable text and hex.
+decode()    one frame -> what it is: APRS / AX.25 (call signs, the text), OpenQTC (ft897_openqtc.py), Reticulum (packet type,
+            destination, an announce's name), else readable text and hex.
 KissProxy   while APRS runs over VARA HF, other programs (APRStac, Reticulum's Xarticulium interface, through the station's
             tunnel) connect to port 8100 as before, but it is the bridge that listens there and passes every byte on to Xara on an
             internal port: so what they send shows on the page too. Nothing is changed or held back.
 Monitor     xara-monitor (Xara's passive monitor) on the receive audio: VARA HF sessions between other stations (Winlink,
             VarAC chats) and CQ calls. It only listens. Shows who calls whom, the readable text, and for Winlink the B2F lines
-            and each message's subject. VarAC: only what is readable as it arrives (no decoding of VarAC's own formats).
+            and each message's subject. VarAC: only what is readable as it arrives (no decoding of VarAC's own formats); text
+            compressed by VARA is unpacked, also when the monitor joined after the start.
 filter_fx() the receive filter for the modem as sox effects (ft897-winlink-audio.py runs them): a passband and up to two notches.
 """
 import collections, json, os, re, socket, subprocess, threading, time
 
-import ft897_aprs as aprs
+import ft897_aprs as aprs, ft897_openqtc as openqtc, ft897_vtext as vtext
 
 FEND, FESC, TFEND, TFESC = 0xC0, 0xDB, 0xDC, 0xDD
 
@@ -153,6 +154,8 @@ def decode(kind, data):
         d.update(proto="AX.25", sum="AX.25 frame that is not a UI frame")
         return d
     if kind == 2:
+        q = openqtc.decode(data)                              # (first: almost any 19 bytes read as a Reticulum packet, these must fit exactly)
+        if q: d.update(q); return d
         r = rns_decode(data)
         if r:
             d.update(r); d["sum"] = r["what"] + (f": {r['name']}" if r.get("name") else "") + (f" · to {r['dest'][:12]}…" if r.get("dest") else "") + \
@@ -232,7 +235,7 @@ class KissProxy:
                 if not b: break
                 up.sendall(b)
                 for kind, d in rd.feed(b):
-                    self.hub.frame("tx", name, kind, d, "not sent: APRS is in Listen only" if self.listen_only() else "")
+                    self.hub.frame("tx", name, kind, d, "not sent: the modem is in Listen only" if self.listen_only() else "")
         except OSError: pass
         for x in (c, up):
             try: x.shutdown(socket.SHUT_RDWR)                      # (on Linux close() alone leaves it open while back() waits in recv: Xara takes 10 at most)
@@ -325,8 +328,9 @@ class Monitor:
         with self.l:
             s = self.sessions.get(key)
             if s is None or s.get("ended"):
+                if s: self.sessions[s["id"]] = self.sessions.pop(key)       # the same two again: what was heard before stays in the list
                 s = {"id": f"{key}@{int(t)}", "caller": a, "answerer": b, "start": t, "last": t, "msgs": [], "bytes": [0, 0], "b2f": [], "subjects": [],
-                     "raw": [bytearray(), bytearray()], "carry": [b"", b""], "kind": "", "ended": None}
+                     "raw": [bytearray(), bytearray()], "carry": [b"", b""], "kind": "", "ended": None, "more": [None, None], "hdr": False}
                 self.sessions[key] = s
                 while len(self.sessions) > 40: self.sessions.popitem(last=False)
             self.sessions.move_to_end(key)
@@ -351,7 +355,7 @@ class Monitor:
         if k in ("ctrl", "data", "blind", "learned", "dropped", "unproto"):
             self.hub.log("monitor", r.get("text", "")); return
         if k == "header":
-            s = self._sess(r.get("call", "?"), r.get("answerer", "?"), t)
+            s = self._sess(r.get("call", "?"), r.get("answerer", "?"), t); s["hdr"] = True      # (heard from the start: xara-monitor unpacks the text)
             self.hub.log("monitor", r.get("text", "")); s["last"] = t
             self.hub.add({"proto": "VARA", "way": "heard", "who": "monitor", "sum": f"session {s['caller']} → {s['answerer']}" +
                           ("" if r.get("encryption", 0) == 0 else " (encrypted)"), "sess": s["id"]})
@@ -363,13 +367,21 @@ class Monitor:
             data = r.get("data", "").encode("latin-1")
             d = decode(r.get("cmd", 0) & 0x0F, data); d.update(way="heard", who="monitor"); self.hub.add(d); return
         if k == "link_end":
+            c = self._current(); self.hub.log("monitor", r.get("text", "")) if r.get("caller", "?") == "?" else None
+            if r.get("caller", "?") == "?":                                 # joined halfway, nobody named: a weak link connects again and again. One
+                if c and c["hdr"]: c["ended"] = c["last"] = t; c["why"] = r.get("why", "")      # session for all of it, no empty ones
+                return
             s = self._sess(r.get("caller", "?"), r.get("answerer", "?"), t); s["ended"] = t; s["last"] = t; s["why"] = r.get("why", "")
             self.hub.log("monitor", r.get("text", "")); return
         if k == "payload":
             if r.get("status") != "data": self.hub.log("monitor", r.get("text", "")); return
             s = self._current()
+            if s and not s["hdr"] and t - s["last"] > 600: s["ended"] = s["last"]; s = None       # (quiet for 10 minutes: another chat)
             if s is None: s = self._sess("?", "?", t)
             data = r.get("data", "").encode("latin-1"); who = r.get("sender")
+            if r.get("compressed") and not s["hdr"]:
+                u = vtext.unpack(data)
+                if u and readable(u) > 0.8: data = u
             i = 0 if who == "caller" else 1 if who == "answerer" else 0
             s["bytes"][i] += len(data); s["last"] = t; raw = s["raw"][i]; raw += data
             if len(raw) > 200_000: del raw[:len(raw) - 200_000]
@@ -380,14 +392,19 @@ class Monitor:
             subj = b2f(bytes(raw))[1]
             if subj: s["subjects"] = sorted(set(s["subjects"]) | set(subj), key=lambda x: (s["subjects"] + subj).index(x))[-20:]
             m = {"t": t, "who": name, "len": len(data)}
-            if readable(data) > 0.8: m["text"] = text_of(data, 2000)
+            txt = readable(data) > 0.8
+            if txt: m["text"] = text_of(data, 2000)
             else: m["text"] = f"({len(data)} bytes{', compressed message' if B2F_SUBJ.search(data) else ''})"
-            s["msgs"].append(m); del s["msgs"][:-200]
+            p = s["more"][i]                                                 # a message can take several frames; "last" marks the end
+            if p and txt and t - p["at"] < 30 and s["msgs"] and s["msgs"][-1] is p["m"]:
+                m = p["m"]; m["text"] = (m["text"] + text_of(data, 2000))[:2000]; m["len"] += len(data)
+            else: s["msgs"].append(m); del s["msgs"][:-200]
+            s["more"][i] = {"m": m, "at": t} if txt and "compressed" in r and r.get("last") is None else None
             return
 
     def view(self):
         with self.l:
-            S = [{k: v for k, v in s.items() if k not in ("raw", "carry")} for s in reversed(self.sessions.values())]
+            S = [{k: v for k, v in s.items() if k not in ("raw", "carry", "more", "hdr")} for s in reversed(self.sessions.values())]
         return {"on": self.running(), "since": self.started, "opts": self.opts, "stats": self.stats, "err": self.err, "lag": self.lag,
                 "sessions": S}
 

@@ -18,6 +18,27 @@ def lose(app,**k):          # one lost answer, then wait until rigctld has reope
     n=sim().count("UNANSWERED"); F(**k); o=cat(APP,[app],wait=.6); w(lambda:sim().count("UNANSWERED")>n); F(); time.sleep(2.5); return o
 A_,B_=7102750,7292500
 t("runs as Hamlib's plain FT-897","-m 1023 " in L(),L()[:400]); t("start: no swap",swaps()==0,sim()); t("reads VFO A",w(lambda:R().get("freq")==A_ and R().get("vfo")=="VFOA" and R().get("split") is False),R())
+# ---- the radio is locked: refuses every mode command, also the mode it is in
+r=cmd(a="mode",mode="PKTUSB"); F(locked=True); n=sim().count("REFUSED MODE"); r=cmd(a="mode",mode="PKTUSB")
+t("locked, already in that mode: fine",r[0]==200 and sim().count("REFUSED MODE")>n and "is it locked" not in L(),(r,sim()[-200:]))
+r=cmd(a="mode",mode="USB"); t("locked, another mode: refused, and the log says why",r[0]==409 and "refused the mode USB (it is in PKTUSB): is it locked" in L(),(r,L()[-300:]))
+F(); r=cmd(a="mode",mode="USB"); t("unlocked: the mode changes",r[0]==200 and w(lambda:R().get("mode")=="USB"),(r,R())); cmd(a="mode",mode="PKTUSB")
+# ---- a program retunes while another one's transmission is just ending (OpenQTC after the modem's PTT OFF, 2026-12-24)
+def line(c,x): c.sendall(x.encode()+b"\n")
+def ans(c,s=5):
+    c.settimeout(s)
+    try: return c.recv(999).decode().strip()
+    except OSError: return "nothing"
+modem=socket.create_connection(("127.0.0.1",14633),source_address=(APP,0)); qtc=socket.create_connection(("127.0.0.1",14633),source_address=(APP,0))
+for what,gap in (("just after the PTT off",.03),("just before it",-.1)):
+    line(modem,"T 1"); o=[ans(modem)]; keyed=w(lambda:st(A)["keyed"]); time.sleep(.5); n=sim().count("REFUSED FREQ")
+    if gap>0: line(modem,"T 0"); time.sleep(gap); line(qtc,"F 7099500")
+    else: line(qtc,"F 7099500"); time.sleep(-gap); line(modem,"T 0")
+    o+=[ans(modem),ans(qtc)]; t(f"retune {what}: waits, then done",keyed and o==["RPRT 0"]*3 and sim().count("REFUSED FREQ")==n and w(lambda:R().get("freq")==7099500),(o,R(),sim()[-200:],L()[-500:]))
+    line(qtc,"F 7102750"); t0=time.time(); o=ans(qtc); t("... receiving: no wait",o=="RPRT 0" and time.time()-t0<.45,(o,time.time()-t0)); w(lambda:R().get("freq")==A_)
+line(modem,"T 1"); o=[ans(modem)]; time.sleep(.5); t0=time.time(); line(qtc,"F 7099500"); o.append(ans(qtc)); d=time.time()-t0
+t("retune in the middle of a transmission: still refused, soon",o==["RPRT 0","RPRT -9"] and d<2 and st(A)["keyed"],(o,d,sim()[-200:])); line(modem,"T 0"); o=ans(modem)
+t("... and the radio stayed where it was",o=="RPRT 0" and w(lambda:not st(A)["keyed"]) and w(lambda:R().get("freq")==A_),(o,R())); modem.close(); qtc.close()
 # ---- the fault of 2026-12-23
 F(op=0xBB,addr=0x68,n=6); time.sleep(3); F(); t("VFO reads lost for a while: no swap",swaps()==0 and w(lambda:R().get("vfo")=="VFOA"),(sim(),R()))
 for i in range(3): o=lose("m",op=3); t(f"lost answer {i+1}: still on VFO A",swaps()==0 and w(lambda:R().get("freq")==A_),(o,R(),sim()))
@@ -46,6 +67,10 @@ o=q("F 7102750","M PKTUSB 0","f","m"); t("app: F, M, f, m through Hamlib",o[0]==
 for j in ({"a":"freq","hz":7105000},{"a":"mode","mode":"USB"},{"a":"mode","mode":"FM"},{"a":"shift","dir":"-"},{"a":"shift","dir":"0"},{"a":"offset","hz":600000},{"a":"tone","hz":100.0},{"a":"TONE","on":True},{"a":"TSQL","on":True},{"a":"TONE","on":False},{"a":"dcs","code":23,"on":"dcs"},{"a":"dcs","code":23,"on":"off"},{"a":"rit","hz":100},{"a":"rit","hz":0},{"a":"LOCK","on":True},{"a":"LOCK","on":False},{"a":"mode","mode":"PKTUSB"},{"a":"freq","hz":7102750}):
     r=cmd(**j); t("panel "+json.dumps(j),r[0]==200,r)
 t("meter and status read",w(lambda:R().get("smeter")==5 and st(A)["rig_ok"]),R())
+# locked after a lost answer: Hamlib 4.5.5 then no longer looks at the radio's "no" (ft817_read_ack) and says yes; the panel must still show the real mode
+cmd(a="mode",mode="PKTUSB"); F(locked=True); r=cmd(a="mode",mode="PKTUSB"); t("locked after a lost answer, already in that mode: fine",r[0]==200,r)
+cmd(a="mode",mode="USB"); time.sleep(3); t("... another mode: the panel shows the mode the radio is really in",w(lambda:R().get("mode")=="PKTUSB"),R())
+F(); r=cmd(a="mode",mode="USB"); t("... unlocked: the mode changes",r[0]==200 and w(lambda:R().get("mode")=="USB"),(r,R())); cmd(a="mode",mode="PKTUSB")
 # ---- a real change at the radio is logged
 n=L().count("the dial changed"); time.sleep(4); subprocess.run(["python3","-c","import socket;s=socket.create_connection(('127.0.0.1',14635));s.sendall(b'G TOGGLE\\n');print(s.recv(99))"],stdout=subprocess.DEVNULL)       # behind the bridge's back
 t("a jump nobody asked for is logged",w(lambda:L().count("the dial changed")==n+1,8),L()[-400:]); r=cmd(a="vfo",vfo="VFOA")

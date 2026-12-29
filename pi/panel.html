@@ -316,9 +316,10 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
     <div class="vcrow"><span class="small" id="pttinfo">Hold to talk. Needs the audio client running (Start FT-897 Voice).</span>
       <span class="vcmode" id="vgvoice" title="Voice: the audio client on your computer (Start FT-897 Voice)"><b>Voice</b><a class="btn" id="vcstart" href="ft897voice://start" hidden title="Starts “Start FT-897 Voice” on this computer. Nothing happens? Run the installer once more (macOS/install.sh, or windows\install-link.bat), which sets this link up.">▶ Start client</a>
       <button id="vcstop" hidden title="Ends the voice client on this computer (its window stays open)">■ Stop voice client</button><span class="small" id="vcvoicewho" hidden></span></span>
-      <span class="vcmode" id="vgaprs" title="APRS on the Pi (Dire Wolf): has the radio to itself while it runs"><b>APRS</b><button id="vcaprs">▶ Start</button><a class="btn" id="vcaprsopen" href="/aprs" target="_blank" rel="noopener">🗺 APRS page</a><a class="btn" href="/varac" target="_blank" rel="noopener" title="VarAC's own log on the Pi, read only: VarAC itself runs in its own window">VarAC log</a><a class="btn" href="/vara" target="_blank" rel="noopener" title="Packets through Xara (APRS, Reticulum), its live log, the receive filter for the modem and a monitor for other stations' VARA HF sessions">📡 VARA page</a><span class="vcwarn" id="vcaprswarn" hidden></span></span>
+      <span class="vcmode" id="vgvara" title="The VARA modem (Xara) on the Pi. Start it on HF or FM, then use it for APRS, Winlink or other programs (VARA page). It has the radio to itself while it runs."><b>VARA</b><select id="vcvband" aria-label="VARA band"><option value="hf">HF</option><option value="fm">FM</option></select><button id="vcvara">▶ Start</button><a class="btn" href="/varac" target="_blank" rel="noopener" title="VarAC's own log on the Pi, read only: VarAC itself runs in its own window">VarAC log</a><a class="btn" href="/vara" target="_blank" rel="noopener" title="The modem's settings, what to use it for (APRS, Winlink, other programs), packets through Xara, its live log, the receive filter for the modem and a monitor for other stations' VARA HF sessions">📡 VARA page</a><span class="vcwarn" id="vcvarawarn" hidden></span></span>
+      <span class="vcmode" id="vgaprs" title="APRS on the Pi: on FM through Dire Wolf, or on the VARA modem (if VARA runs, Start switches APRS on on it, on the same frequency)"><b>APRS</b><button id="vcaprs">▶ Start</button><a class="btn" id="vcaprsopen" href="/aprs" target="_blank" rel="noopener">🗺 APRS page</a><span class="vcwarn" id="vcaprswarn" hidden></span></span>
       <span class="vcmode" id="vgwl" title="Winlink email on the Pi: pick how to reach a gateway, then Start. Pat is the mailbox. Every link but Telnet has the radio to itself while it runs."><b>Winlink</b><select id="vcwllink" aria-label="Winlink link" title="VARA HF and ARDOP: HF gateways, radio in DIG. VARA FM and packet (AX.25): 2 m / 70 cm gateways, radio in FM. Telnet: over the internet, no radio."><option value="hf">VARA HF</option><option value="fm">VARA FM</option><option value="packet">AX.25 packet</option><option value="ardop">ARDOP</option><option value="telnet">Telnet</option></select><button id="vcwl">▶ Start</button><a class="btn" id="vcwlopen" target="_blank" rel="noopener" hidden>✉ Mailbox</a><a class="btn" id="vcwlxara" target="xara" hidden title="xara's own page: what the VARA modem is doing (read-only)">📡 xara</a></span>
-      <button id="stopall" hidden title="Stops everything running on the radio: CW sending, APRS, Winlink (xara and Pat), the packet terminal, fldigi and the voice client, and un-keys">⏹ Stop all</button></div>
+      <button id="stopall" hidden title="Stops everything running on the radio: CW sending, VARA, APRS, Winlink (xara and Pat), the packet terminal, fldigi and the voice client, and un-keys">⏹ Stop all</button></div>
   </div>
 
   <div class="card">
@@ -1873,19 +1874,31 @@ document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => tab(b.dat
 tab(["audio", "fav", "reps", "wl", "mail", "pk", "sch"].includes(store("ft897.tab")) ? store("ft897.tab") : "audio");
 // ---------- APRS on the Pi (Dire Wolf): the full view is its own page, /aprs
 function apStart() {
+  const a = S && S.aprs;                                  // VARA not running yet: APRS starts it on APRS's own frequency
+  if (a && a.link !== "fm" && !a.vara && S.rig && S.rig.freq !== a.freq &&
+    !confirm("APRS will move the radio to " + (a.freq / 1e6).toFixed(4) + " MHz. To stay on this frequency, cancel, start VARA, then start APRS. Go on?")) return;
   if (S && S.audio && S.audio.ip !== "127.0.0.1") { if (!confirm("The voice client on " + S.audio.name + " is connected. Stop it and start APRS?")) return; return post("/api/aprs", { op: "start", stop_voice: true }); }
   post("/api/aprs", { op: "start" });
 }
 $("vcaprs").onclick = () => { if (S && S.aprs && S.aprs.on) post("/api/aprs", { op: "stop" }); else { if (S && S.aprs && !S.aprs.call) return msg("set your call sign on the APRS page (Settings) first"); apStart(); } };
+$("vcvara").onclick = () => {
+  if (!S || !S.vara) return;
+  if (S.vara.on) return post("/api/vara", { op: "stop" });
+  if (!S.vara.call) return msg("set your call sign on the VARA page first");
+  const au = S.audio, voice = au && au.ip !== "127.0.0.1";
+  if (voice && !confirm("The voice client on " + au.name + " is connected. Stop it and start VARA?")) return;
+  post("/api/vara", { op: "start", band: $("vcvband").value, ...(voice ? { stop_voice: true } : {}) });
+};
+let vbAt = 0; $("vcvband").onchange = () => { vbAt = Date.now(); post("/api/vara", { op: "set", band: $("vcvband").value }); $("vcvband").blur(); };
 $("vcwl").onclick = () => { if (S && S.winlink && S.winlink.on) post("/api/winlink", { op: "stop" }); else { if (S && S.winlink && !S.winlink.call) { tab("wl"); return msg("enter your call sign in the Winlink tab first"); } wlStart($("vcwllink").value); } };
 $("stopall").onclick = () => {                            // everything off: CW, APRS, Winlink, the voice client, PTT
   if (!S || !S.allowed) return msg("take control first");
   const au = S.audio, voice = !!(au && au.ip !== "127.0.0.1"), on = [];
-  if (cwOn()) on.push("CW sending"); if (S.aprs && S.aprs.on) on.push("APRS"); if (S.winlink && S.winlink.on) on.push("Winlink"); if (S.packet && S.packet.on) on.push("the packet terminal"); if (flOn()) on.push("fldigi");
+  if (cwOn()) on.push("CW sending"); if (S.vara && S.vara.on) on.push("VARA"); if (S.aprs && S.aprs.on) on.push("APRS"); if (S.winlink && S.winlink.on) on.push("Winlink"); if (S.packet && S.packet.on) on.push("the packet terminal"); if (flOn()) on.push("fldigi");
   if (voice) on.push("the voice client" + (au.ip !== S.you ? " on " + au.name : ""));
   if (!confirm("Stop " + (on.length ? on.join(", ") : "everything") + "?")) return;
   pttUp(); if (cwOn()) cwStop();
-  if (S.aprs && S.aprs.on) post("/api/aprs", { op: "stop" });
+  if (S.vara && S.vara.on) post("/api/vara", { op: "stop" }); else if (S.aprs && S.aprs.on) post("/api/aprs", { op: "stop" });
   if (S.winlink && S.winlink.on) post("/api/winlink", { op: "stop" });
   if (S.packet && S.packet.on) post("/api/packet", { op: "stop" });
   if (flOn()) cmd({ a: "mode", mode: "PKTUSB" });
@@ -1899,7 +1912,12 @@ function modeRow() {
   $("vcvoicewho").hidden = !voice || au.ip === S.you || !$("vcstop").hidden;      // (the Stop button already names it) $("vcvoicewho").textContent = voice ? au.name.split(" ")[0] : "";
   const aw = a.missing ? "not ready: " + a.missing : a.err ? a.err : a.on && a.net === false ? "no internet" : "";
   $("vcaprswarn").hidden = !aw; $("vcaprswarn").textContent = aw;
-  const busy = voice || a.on || w.on || cwOn() || (S.packet && S.packet.on) || flOn() || (S.keyed && S.mine);
+  const v = S.vara || {}; $("vgvara").classList.toggle("active", !!v.on);
+  $("vcvara").textContent = v.on ? "■ Stop" : "▶ Start"; $("vcvara").classList.toggle("running", !!v.on); $("vcvara").disabled = !S.allowed || (!v.on && w.on);
+  $("vcvara").title = v.on ? `Stop ${v.link_name}` + (v.aprs ? " (APRS runs on it)" : "") : w.on ? "Winlink has the modem: stop it first" : "Start the VARA modem on the band chosen on the left (its frequency and settings: VARA page)";
+  if (document.activeElement !== $("vcvband") && Date.now() - vbAt > 1500) $("vcvband").value = v.band || "hf"; $("vcvband").disabled = !!v.on || !S.allowed;
+  const vw = v.err || (v.on && v.listen ? "listen only" : ""); $("vcvarawarn").hidden = !vw; $("vcvarawarn").textContent = vw;
+  const busy = voice || a.on || v.on || w.on || cwOn() || (S.packet && S.packet.on) || flOn() || (S.keyed && S.mine);
   $("stopall").hidden = !busy; $("stopall").disabled = !S.allowed;
   $("vcaprs").textContent = a.on ? "■ Stop" : "▶ Start"; $("vcaprs").classList.toggle("running", a.on); $("vcaprs").title = a.on ? `APRS running as ${a.call} · ${a.heard} stations` + (a.unread ? ` · ${a.unread} unread` : "") : "Start APRS";
   $("vcaprsopen").textContent = "🗺 APRS page" + (a.unread ? ` (${a.unread})` : "");

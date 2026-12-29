@@ -222,12 +222,19 @@ APRS can also run over VARA HF (Settings, Link; new: tried on the air on 40 m, w
 starts in Listen only (untick that to transmit), and the timed beacon is off until you choose one. Beacon, path, frequency and level are kept apart from FM's.
 xara's own lines (what it heard, the SN of each frame, busy) are kept on the Pi in `~/.local/state/xara/aprs-xara.log`; past 2 MB the old one is kept as `aprs-xara.log.1`. xara runs here with a 60 s PTT limit (its own default is 30 s, which cut the last fragment of a long frame such as a Reticulum announce).
 
-**VARA page** (`/vara`, panel link "VARA page"): every packet through Xara while APRS runs over VARA HF, decoded (APRS, AX.25,
-Reticulum: packet type, destination, an announce's name; anything else as readable text and bytes). That includes what other programs
+**Starting VARA** (panel, or the Modem tab of the VARA page): pick VARA HF or VARA FM and press Start. It has its own frequency (left empty,
+the radio stays where it is), level and Listen only, which is on until you untick it. Then use it for what you like: APRS switches on and off
+on the running modem without a change of frequency, other programs connect to Xara's KISS port (127.0.0.1:8100 on the Pi), and Winlink takes
+over with one button (it runs its own Xara). Stop APRS leaves VARA running if you started VARA itself or a program is connected. The APRS page
+can still start both at once on its own frequency.
+
+**VARA page** (`/vara`, panel link "VARA page"): every packet through Xara while VARA runs, decoded (APRS, AX.25,
+OpenQTC: the packet in words and the message text; Reticulum: packet type, destination, an announce's name; anything else as readable text and bytes). That includes what other programs
 send through Xara's KISS port: the bridge now listens on 8100 itself and passes every byte unchanged to Xara on 8109, so APRStac or a
 Reticulum interface connect as before. Also Xara's and Winlink's live log; a receive filter for the modem (a passband and two notches,
-run by sox before Xara for APRS over VARA HF, Winlink over VARA HF and ARDOP; it doesn't change what you hear); and a monitor:
-xara-monitor listens to the receive audio and shows VARA HF sessions between other stations and CQ calls.
+run by sox before Xara on VARA HF, also for Winlink, and before ARDOP; it doesn't change what you hear); and a monitor:
+xara-monitor listens to the receive audio and shows VARA HF sessions between other stations and CQ calls. Text that VARA
+compressed is unpacked, also when the monitor joined halfway. Once started, it comes back after a restart until you stop it.
 For Winlink it shows the B2F lines and each message's subject; for VarAC only the text that is readable as it arrives. At 500 Hz it
 uses about half a core of a Pi 4; at 2300 Hz finding unknown stations falls behind on a Pi 4 (the page says so; known call signs only keeps up).
 `pi/winlink-install.sh` installs both sox and xara-monitor; if you set up Winlink before they were added, run it again.
@@ -323,7 +330,7 @@ still transmitting after it stopped answering is un-keyed at once.
 GPL-3.0 (see `LICENSE`), by W5PL. Uses [Hamlib](https://hamlib.github.io) (`rigctld`, run as a separate program),
 [PyAudio](https://people.csail.mit.edu/hubert/pyaudio/) and [pyserial](https://github.com/pyserial/pyserial), and
 includes [RNNoise](https://github.com/xiph/rnnoise) 0.2 (BSD licence, `client/rnnoise/COPYING`) and xara by x0rro, a
-VARA-compatible modem (MIT licence, `third_party/xara/LICENSE`, with the Rust libraries it builds with; see
+VARA-compatible modem, whose text unpacking `pi/ft897_vtext.py` also uses (MIT licence, `third_party/xara/LICENSE`, with the Rust libraries it builds with; see
 `third_party/xara/ABOUT-THIS-COPY.md`). Our copy is 0.1.4a: x0rro's 0.1.3 with a fix to its FM busy-channel detection
 (an open squelch's hiss no longer reads as a busy channel; also as a patch anyone can apply to 0.1.3:
 `third_party/xara-0.1.4-fm-busy.patch`; 0.1.4a also relearns the hiss after a retune, once the radio has settled, `third_party/xara-0.1.4a-fm-retune.patch`; HF callers hear faded connect replies, `third_party/xara-0.1.4a-hf-calling.patch`) and its higher ("registered") speed levels on by default. It also includes ardopcf 1.0.4.1.3 by Rick Muething KN6KB, John Wiseman G8BPQ
